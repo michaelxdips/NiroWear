@@ -13,7 +13,7 @@
 
 [Install](#install) · [Capabilities](#capabilities) · [Providers](#provider-setup) · [Architecture](#architecture) · [Build](#build-from-source) · [Evidence](#testing-and-evidence) · [Limitations](#known-limitations)
 
-[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.3.5 notes](docs/release/RELEASE_NOTES_0.3.5.md)
+[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.3.6 notes](docs/release/RELEASE_NOTES_0.3.6.md)
 
 </div>
 
@@ -45,14 +45,14 @@ Assistant answers render as a scrollable document adaptive across circular (`384
 
 Needs Wear OS 3+ (minSdk 30), 32- or 64-bit ARM, 3.6 MB of storage, and a provider key you own, typed on the watch or sent from a phone on the same Wi-Fi. No account, no relay, no server of ours.
 
-Verify the `0.3.5` (`versionCode 21`, `4,148,043 B`) release APK before installing:
+Verify the `0.3.6` (`versionCode 22`, `4,181,675 B`) release APK before installing:
 
 ```bash
-aapt2 dump badging app-release.apk | head -3    # versionCode=21, versionName=0.3.5
-sha256sum app-release.apk                       # c5ea10db79208050fa0694f25eb2ed6ea42900877c8c63aeab1f4ca007d6c254
+aapt2 dump badging app-release.apk | head -3    # versionCode=22, versionName=0.3.6
+sha256sum app-release.apk                       # 1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78
 ```
 
-Releases `0.1.1` through `0.3.5` share the `CN=NiroWear Release` signing certificate and upgrade in place. Earlier `0.1.0` builds used `CN=Android Debug` and must be uninstalled first, which clears device-bound keys and chats.
+Releases `0.1.1` through `0.3.6` share the `CN=NiroWear Release` signing certificate and upgrade in place. Earlier `0.1.0` builds used `CN=Android Debug` and must be uninstalled first, which clears device-bound keys and chats.
 
 ## Capabilities
 
@@ -77,7 +77,7 @@ Room stores raw assistant Markdown so future parser updates apply to saved threa
 - Voice recognition opens the platform speech recognizer and returns editable draft text; keyboard input consumes Android 15+ IME window insets under `adjustResize` (`targetSdk 37`) and saves Back-exit drafts atomically in Room (`composer_draft`, schema v3).
 - `Set up from phone` opens a 120-second single-use `https://` listener bound only to private LAN addresses, reachable via 1-tap `Open on phone` (`PhoneLauncher` / Wear OS `RemoteActivityHelper`), bezel-safe QR code, or displayed URL (legacy NFC HCE removed). Key payloads encrypt with ephemeral ECDH P-256 + AES-GCM before transmission, and the dark teal mobile pairing web UI adds 4 provider quick-select chips, Show/Hide + Paste on the API key field, collapsible security disclosure, and encrypted `Fetch models` discovery (`POST /<CAP>/models`).
 - `SecretStore` encrypts API keys using a non-exportable Android Keystore AES-256-GCM key with a version byte, 12-byte IV, and credential-reference AAD. Keystore decryption failure fails closed and prompts for re-entry; credential entry screens set `FLAG_SECURE`, and `allowBackup` is disabled.
-- English (`values/strings.xml`) and Indonesian (`values-in/strings.xml`) match at **158 keys** each (+ **11** `renderer_strings.xml` entries: `8` `<string>` + `3` `<plurals>` = **169** total; `v0.2.2` shipped 125 keys, `#83`/`v0.3.0` moved to 127, `v0.3.3` added 16, and `v0.3.5` added 15 wrist-UX keys). Stored error tokens resolve to localized strings at render time.
+- English (`values/strings.xml`) and Indonesian (`values-in/strings.xml`) match at **160 keys** each (+ **11** `renderer_strings.xml` entries: `8` `<string>` + `3` `<plurals>` = **171** total; `v0.2.2` shipped 125 keys, `#83`/`v0.3.0` moved to 127, `v0.3.3` added 16, `v0.3.5` added 15, and `v0.3.6` added 2). Stored error tokens resolve to localized strings at render time.
 
 ## Provider setup
 
@@ -137,15 +137,15 @@ Release signing keys come solely from environment variables (`NIROWEAR_KEYSTORE`
 
 Every figure below comes directly from recorded test XML, Gradle reports, and AVD/watch logs on this tree. Emulator checks ran on Wear OS 5 (`nirowear-b`, API 34, `466 x 466 px @ 320 dpi`, headless SwiftShader); dated Xiaomi Watch 2 hardware measurements sit in their own collapsible table below.
 
-### Release v0.3.5 verification summary
+### Release v0.3.6 verification summary
 
 | Gate | Result | Scope | Source |
 |---|---|---|---|
-| **JVM unit suite & Pairing JS** | **351 passed, 1 skipped** (352 tests / 53 suites, `0` failures, `LiveProviderSmokeTest` opt-in); Node v26 WebCrypto E2E pairing simulation OK | Host JVM (`-Xss1m`) & Node v26 | `app/build/test-results/testDebugUnitTest/*.xml` |
-| **Lint & ktlint** | `lintDebug`: **0 errors, 0 code warnings** (7 pinned dependency-update advisories); `ktlintCheck`: **0 violations** | Host | `app/build/reports/lint-results-debug.xml` |
-| **Locale parity** | **158** `strings.xml` + **11** `renderer_strings.xml` (`8` `<string>` + `3` `<plurals>`) = **169** matching entries per locale, 0 missing/extra | Host + AVD / Watch 2 | `IndonesianReaderNoticesTest`, `IndonesianHeaderAndInputTest` |
-| **CI instrumented smoke** | **10/10 classes** green, enforced on `main` (PR `#106`) | GitHub CI AVD (API 34) | `.github/workflows/ci.yml` |
-| **Watch 2 (`v0.3.5` signed & `v0.3.2` debug)** | Signed `v0.3.5` in-place upgrade over `v0.3.4`: `0 FATAL`, `versionCode 21`, non-`DEBUGGABLE`, cold **593 ms** median (`598, 522, 535, 593, 606 ms`, `WaitTime` **599 ms**), warm `HOT` **65 ms** (`77, 79, 61, 63, 65 ms`, `WaitTime` **71 ms**), **PSS 40,175 KB** (`RSS 125,224 KB`), Providers scroll **665 frames, 1 janky (0.15%)** (`P50 13 ms / P90 14 ms / P95 14 ms / P99 14 ms`), `Thermal Status: 0`, `nfc_has_nirowear=False`, Menu `Text size` verified; prior `v0.3.2` debug sweep `InputResultUiTest` **8/8**, `CompatibleChatTest` **4/4**, `ReaderNavigationTest` **7/7** | `Xiaomi Watch 2` (`v0.3.5` signed & `v0.3.2` debug) | `.private/watch2-v035/`, `.private/watch2-v032/` |
+| **JVM unit suite & Pairing JS** | **352 passed, 1 skipped** (353 tests / 53 suites, `0` failures, `LiveProviderSmokeTest` opt-in); Node v26 WebCrypto E2E pairing simulation OK | Host JVM (`-Xss1m`) & Node v26 | `app/build/test-results/testDebugUnitTest/*.xml` |
+| **Lint & ktlint** | `lintDebug`: **0 errors, 0 code warnings** (7 pinned dependency-update advisories); `ktlintCheck`: **0 violations**; **0** Kotlin compiler warnings | Host | `app/build/reports/lint-results-debug.xml` |
+| **Locale parity** | **160** `strings.xml` + **11** `renderer_strings.xml` (`8` `<string>` + `3` `<plurals>`) = **171** matching entries per locale, 0 missing/extra | Host + AVD / Watch 2 | `IndonesianReaderNoticesTest`, `IndonesianHeaderAndInputTest` |
+| **CI instrumented smoke** | **10/10 classes (28/28 tests)** green in `5m8s`, enforced on `main` (PR `#108`) | GitHub CI AVD (API 34) | `.github/workflows/ci.yml` |
+| **Watch 2 (`v0.3.6` signed & `v0.3.2` debug)** | Signed `v0.3.6` in-place upgrade over `v0.3.5`: `0 FATAL`, `versionCode 22`, non-`DEBUGGABLE`, cold **564 ms** median (`665, 632, 564, 551, 553 ms`, `WaitTime` **577 ms**), warm `HOT` **78 ms** (`78, 86, 71, 75, 84 ms`, `WaitTime` **82 ms**), idle Home **PSS 38,493 KB** (`RSS 120,752 KB`), post-Providers **PSS 51,852 KB**, Providers scroll **494 frames, 2 janky (0.40%, legacy 0.00%)** (`P50 5 ms / P90/P95/P99 14 ms`; GPU `P50 2 ms / P99 10 ms`), `Thermal Status: 0`, `nfc_has_nirowear=False`, Menu `Text size` verified; prior `v0.3.2` debug sweep `InputResultUiTest` **8/8**, `CompatibleChatTest` **4/4**, `ReaderNavigationTest` **7/7** | `Xiaomi Watch 2` (`v0.3.6` signed & `v0.3.2` debug) | `.private/watch2-v036/`, `.private/watch2-v032/` |
 | **AVD closeout baseline (`v0.3.0`)** | **11/11 classes (`19` tests, `0` failures)**; signed release cold **549 ms**, first frame **365.993 ms**, warm **37 ms**, scroll **2.92%** (`377` frames), PSS **30,836 KB** | `nirowear-b` (`versionCode 16`) | `.private/v030-release-avd/` |
 | **`O4` 5,000-msg upgrade** | Room v2->v3 (**200 convs / 5,000 msgs**) in **286.48 ms** | `nirowear-b` (schema probe) | Recorded AVD probe run (`nirowear-b`, local `feat/avd-gap-probes`) |
 | **`J5` / `J2` / `J4` probes** | Search **0.53 ms** med / **4.15 ms** P95, History scroll **2.23%** (`494` frames); torture debug scroll **6.09%** (`460` frames); 4 KB stream P95 **1.080 ms** | `nirowear-b` (debug + SwiftShader) | Recorded AVD probe run (`nirowear-b`), `ResponseParserStreamingPerfTest` |
@@ -189,6 +189,7 @@ Measurements recorded on physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `466 x 
 
 | Date & Build | Cold Start | Scroll / Render | Memory / Thermal | Suite & Defects |
 |---|---|---|---|---|
+| **2026-11-28 (`v0.3.6` signed release, `4,181,675 B`, `SHA-256 1b520644...09849f78`)** | **564 ms** median (`665, 632, 564, 551, 553 ms`; `WaitTime` **577 ms**; warm HOT **78 ms** median `78, 86, 71, 75, 84 ms`) | Providers 18-swipe `gfxinfo` **494 frames, 2 janky (0.40%, legacy 0.00%)** (P50 `5 ms`, P90 `14 ms`, P95 `14 ms`, P99 `14 ms`; GPU P50 `2 ms`, P99 `10 ms`) | Idle Home **PSS 38,493 KB**, `RSS 120,752 KB`, `SwapPss 375 KB`; post-Providers **PSS 51,852 KB**; battery `level 60`, `temp 325`; `Thermal Status: 0` | `v0.3.5 -> v0.3.6` in-place upgrade **`0 FATAL`**, `versionCode 22`, non-`DEBUGGABLE`, `nfc_has_nirowear=False`, Menu verified (`Providers / model`, `History`, `New chat`, `Text size`) |
 | **2026-11-28 (`v0.3.5` signed release, `4,148,043 B`, `SHA-256 c5ea10db...07d6c254`)** | **593 ms** median (`598, 522, 535, 593, 606 ms`; `WaitTime` **599 ms**; warm HOT **65 ms** median `77, 79, 61, 63, 65 ms`) | Providers 18-swipe `gfxinfo` **665 frames, 1 janky (0.15%)** (P50 `13 ms`, P90 `14 ms`, P95 `14 ms`, P99 `14 ms`) | **PSS 40,175 KB**, `RSS 125,224 KB`, `SwapPss 337 KB`; battery `level 71`, `temp 319`; `Thermal Status: 0` | `v0.3.4 -> v0.3.5` in-place upgrade **`0 FATAL`**, `versionCode 21`, non-`DEBUGGABLE`, `nfc_has_nirowear=False`, Menu verified (`Providers / model`, `History`, `New chat`, `Text size`) |
 | **2026-11-28 (`v0.3.4` signed release, `4,076,023 B`, `SHA-256 e1611d40...6d881d9c`)** | **520 ms** median (`554, 520, 492, 505, 611 ms`; `WaitTime` **526 ms**; warm HOT **64 ms** median `64, 82, 62, 63, 86 ms`) | Providers 18-swipe `gfxinfo` **216 frames, 0 janky (0.00%)** (P50 `5 ms`, P90 `5 ms`, P95 `6 ms`, P99 `8 ms`) | **PSS 26,134 KB**, `RSS 107,016 KB`, `SwapPss 375 KB`; battery `level 82`, `temp 326`; `Thermal Status: 0` | `v0.3.3 -> v0.3.4` in-place upgrade **`0 FATAL`**, `versionCode 20`, non-`DEBUGGABLE`, `nfc_has_nirowear=False`, 3-item Menu verified |
 | **2026-11-27 (`v0.3.3` signed release, `4,076,023 B`, `SHA-256 93fbbb70...995d4c44`)** | **516 ms** median (`598, 600, 516, 513, 511 ms`; `WaitTime` **550 ms**; warm HOT **79 ms** median `87, 74, 79, 76, 81 ms`) | Providers 18-swipe `gfxinfo` **209 frames, 0 janky (0.00%)** (P50 `5 ms`, P95 `6 ms`, P99 `10 ms`) | **PSS 22,060 KB**, `RSS 107,312 KB`, `SwapPss 363 KB`; battery `level 100`, `temp 346`; `Thermal Status: 0` | `v0.3.2 -> v0.3.3` in-place upgrade **`0 FATAL`**, `versionCode 19`, non-`DEBUGGABLE`, `nfc_has_nirowear=False`, 3-item Menu verified |
@@ -201,7 +202,7 @@ Measurements recorded on physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `466 x 
 
 ## Known limitations
 
-Physical Watch 2 signed `v0.3.5` telemetry (`593 ms` cold median, `65 ms` warm HOT median, `40,175 KB` PSS, `0.15%` scroll jank on Providers), owner live verification (`#27`), phone-browser pairing confirmation & redesigned `PAIRING_PAGE` (`#28`), `D5` rotary absence (`#47`), `D3` speech/TalkBack registration, and the `v0.3.2` Watch 2 instrumentation sweep (`#62`, `#84`) are recorded.
+Physical Watch 2 signed `v0.3.6` telemetry (`564 ms` cold median, `78 ms` warm HOT median, idle Home `38,493 KB` PSS, `0.40%` scroll jank with `5 ms` P50 frame time on Providers), owner live verification (`#27`), phone-browser pairing confirmation & redesigned `PAIRING_PAGE` (`#28`), `D5` rotary absence (`#47`), `D3` speech/TalkBack registration, and the `v0.3.2` Watch 2 instrumentation sweep (`#62`, `#84`) are recorded.
 
 On the shipping release APK, `allowBackup="false"` and `debuggable=false` block injecting a pre-populated v2 database directly onto disk without root (`O4` schema migration `2.json` -> `3.json` ran on `nirowear-b`).
 

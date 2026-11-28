@@ -5,11 +5,21 @@ Notable changes to NiroWear. Versions follow the published APK releases at
 
 ## Unreleased
 
-- **0.3.6 (final `0.3.x` polish, animation & delete UX cut):**
-  - Replaced Wear M3 `ScrollIndicator` with a draw-phase `WatchScrollIndicator` (idle `750 ms` fade-out, round arc + rectangular edge bar), hoisted reader scrim `Brush` constants, eliminated the last Kotlin source warning in `MainActivity`, and expanded `baseline-prof.txt` (`8,022 B` in release APK).
-  - Added `AnimatedContent` screen transitions, `AnimatedVisibility` on `Latest`, inline `Copy answer` / `Copy` -> `Copied ✓` morphing across answer actions and fenced code blocks, and a compact live local clock caption on the empty Home state.
-  - Rebuilt `HistoryScreen` deletion with centered `40.dp`-min rounded pills inside `AnimatedContent` + `FlowRow` (`Delete` -> `Tap again to delete` + `Cancel`, `5s` auto-disarm) so `384×384` wraps without clipping, and centered + error-tinted `Delete` with `5s` auto-disarm in `ProviderScreen`.
-  - Pre-tag host verification: `160` + `11` EN/`in-ID` parity, `:app:ktlintCheck` `0`, `:app:testDebugUnitTest` `353` tests / `53` suites (`352` passed, `1` skipped), `:app:lintDebug` `0` errors / `0` source warnings, and multi-size `384×384` / `466×466` / `360×402` emulator QA.
+(No unreleased changes yet.)
+
+## 0.3.6 — 2026-11-28
+
+- **Idle memory & draw-phase scroll performance (`WatchMetrics`, `MainActivity`, `ProviderScreen`, `baseline-prof.txt`):**
+  - Replaced Wear Material 3 `ScrollIndicator` allocations across Reader, History, and Providers with a draw-phase `WatchScrollIndicator` (`computeScrollThumb`) that fades in only while scrolling (`750 ms` idle fade-out, round bezel arc and rectangular edge bar, zero idle frames or offscreen layers).
+  - Hoisted `TopScrimBrush` / `BottomScrimBrush` in `MainActivity`, removed the redundant turn-heading cast warning (`0` Kotlin compiler warnings across `app/src`), and expanded `baseline-prof.txt` (`assets/dexopt/baseline.prof = 8,022 B`).
+- **Wear-native animations & micro-interactions (`MainActivity`, `DocumentBlock`):**
+  - Added smooth `AnimatedContent` screen transitions (`fadeIn`/`scaleIn` `150 ms`, `fadeOut`/`scaleOut` `110 ms`) across Reader, Providers, History, and Composer/Edit screens, `AnimatedVisibility` on `Latest`, inline `Copy answer` / `Copy` -> `Copied ✓` morphing (`1800 ms`), and a compact live local-clock caption on empty Home.
+- **Repaired & realigned two-step Delete buttons (`MainActivity`, `ProviderScreen`):**
+  - Rebuilt `HistoryScreen` deletion with centered `40.dp`-minimum rounded pills inside `AnimatedContent` + `FlowRow` (`Delete` -> `Tap again to delete` + `Cancel`, `5s` auto-disarm) wrapping cleanly at `384×384`, and centered + error-tinted `Delete` with `5s` auto-disarm in `ProviderScreen`.
+  - Bumped `versionCode` to `22` / `versionName` to `0.3.6`; EN/`in-ID` parity at `160` + `11` = `171` entries.
+- **Verification & physical Xiaomi Watch 2 telemetry (`v0.3.6`, `4,181,675 B`, SHA-256 `1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78`):**
+  - Host: `:app:ktlintCheck` `0`, `:app:testDebugUnitTest` `353` tests / `53` suites (`352` passed, `1` skipped `LiveProviderSmokeTest`, `0` failures), `:app:lintDebug` `0` errors / `0` source warnings (`7` dependency advisories); PR `#108` CI `jvm` (`6m23s`) + `instrumented` (`5m8s`) green; multi-size `384×384` / `466×466` / `360×402` emulator QA passed.
+  - Watch 2 in-place upgrade over signed `v0.3.5`: `0 FATAL`, `versionCode 22`, non-`DEBUGGABLE`, `nfc_has_nirowear=False`; cold start median `564 ms` (`WaitTime` `577 ms`), warm `HOT` median `78 ms` (`WaitTime` `82 ms`); idle Home `PSS 38,493 KB` (`RSS 120,752 KB`, `SwapPss 375 KB`), post-Providers `PSS 51,852 KB`; Providers 18-swipe `gfxinfo` `494` frames, `2` janky (`0.40%`, legacy `0.00%`, `P50 5 ms`, `P90/P95/P99 14 ms`); `Thermal Status: 0`.
 
 ## 0.3.5 — 2026-11-28
 
