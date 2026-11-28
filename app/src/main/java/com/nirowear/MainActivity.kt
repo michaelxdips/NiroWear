@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.text.format.DateFormat
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -14,11 +15,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +37,7 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -110,9 +119,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.Text
 import com.nirowear.chat.ChatViewModel
 import com.nirowear.chat.ReaderAction
@@ -138,17 +147,32 @@ import com.nirowear.renderer.renderUnitsFor
 import com.nirowear.renderer.unitRangeByBlock
 import com.nirowear.settings.ProviderScreen
 import com.nirowear.ui.NiroWearColorScheme
+import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.rememberWatchMetrics
 import com.nirowear.ui.roundEdgeTaper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 // ponytail: single-activity app; the reader publishes its crown handler here. Move to a
 // CompositionLocal if a second activity or split-screen reader ever exists.
 private var rotary: ((Float) -> Boolean)? = null
+
+private enum class ActiveScreen {
+    PROVIDERS,
+    HISTORY,
+    COMPOSER,
+    READER,
+}
+
+private val TopScrimBrush =
+    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent))
+
+private val BottomScrimBrush =
+    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f), Color.Black))
 
 @Composable
 internal fun BindSimpleRotaryScroll(listState: androidx.compose.foundation.lazy.LazyListState) {
@@ -728,1054 +752,1215 @@ private fun ChatReader(
         renderLab = false
     }
     Box(Modifier.fillMaxSize().background(Color.Black).semantics { isTraversalGroup = true }) {
-        if (providerScreen) {
-            ProviderScreen { providerScreen = false }
-        } else if (historyScreen) {
-            val conversations by chat.conversations.collectAsStateWithLifecycle(initialValue = emptyList())
-            HistoryScreen(
-                conversations = conversations,
-                generating = chatState.generating,
-                unsaved = chatState.unsaved,
-                currentId = chatState.conversationId,
-                listState = historyState,
-                onBack = { historyScreen = false },
-                onSelect = { id, messageId ->
-                    // A notice belongs to the screen that raised it (clipboard, voice). Leaving it
-                    // set pinned that line above every later conversation for the whole process.
-                    notice = ""
-                    if (id == null) {
-                        chat.newChat()
-                        following = true
-                        followNewConversation = false
-                    } else {
-                        // A search hit names a MESSAGE. Seed the reading anchor at it, otherwise the
-                        // reader fell back to block 0 and dumped the user at the top of a long
-                        // conversation after the row promised that message. contentHash = -1 never
-                        // matches, so the restore lands on the message's first block rather than a
-                        // saved scroll offset.
-                        if (messageId != null) anchors[id] = ReaderAnchor(messageId, 0, 0, -1, false)
-                        if (id != chatState.conversationId) chat.open(id)
-                        // Re-arm the restore effect even for the conversation already open, where the
-                        // id is unchanged and nothing else would make it run.
-                        restoredConversation = null
-                        following = false
-                        followNewConversation = false
-                    }
-                    historyScreen = false
-                    renderLab = false
-                },
-                onDelete = { id ->
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    anchors.remove(id)
-                    if (id == chatState.conversationId) {
-                        following = true
-                        followNewConversation = false
-                    }
-                    chat.deleteConversation(id)
-                },
-            )
-        } else if (editing) {
-            val composing = editedId != null
-            val editorField = if (composing) editField else chat.composerField
-            val editorText = editorField.text
-
-            fun showReader() {
-                editing = false
-                renderLab = false
-                sectionMenu = false
-                following = true
-                followNewConversation = chatState.conversationId == null
-                notice = ""
-                editedId = null
+        val activeScreen =
+            when {
+                providerScreen -> ActiveScreen.PROVIDERS
+                historyScreen -> ActiveScreen.HISTORY
+                editing -> ActiveScreen.COMPOSER
+                else -> ActiveScreen.READER
             }
+        AnimatedContent(
+            targetState = activeScreen,
+            transitionSpec = {
+                (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.96f)) togetherWith
+                    (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.98f))
+            },
+            label = "screen",
+        ) { screen ->
+            when (screen) {
+                ActiveScreen.PROVIDERS -> {
+                    ProviderScreen { providerScreen = false }
+                    return@AnimatedContent
+                }
 
-            // IME Send and the app's button take the same guarded path.
-            fun submitEditor() {
-                if (editorText.isBlank() || chat.composerBusy || chatState.generating || chatState.unsaved) return
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                val editTarget = editedId
-                if (editTarget != null) {
-                    if (chat.edit(editTarget, editorText)) {
-                        anchors.remove(chatState.conversationId)
-                        lastEditAttempt = editTarget to editorText
-                        editField = TextFieldValue()
-                        showReader()
-                    }
-                } else {
-                    chat.composerBusy = true
-                    if (!chat.sendComposer(editorText) { saved ->
-                            chat.composerBusy = false
-                            if (saved) showReader() else notice = draftNotice
-                        }
-                    ) {
-                        chat.composerBusy = false
-                    }
-                }
-            }
-            val focusRequester = remember { FocusRequester() }
-            // Opening the editor used to need a SECOND tap on the field before the IME appeared, which
-            // is exactly the "wait for the keyboard" step the owner reported. Focus is requested as the
-            // editor composes, so one tap on Keyboard input starts typing.
-            LaunchedEffect(Unit) { focusRequester.requestFocus() }
-            Column(
-                // imePadding, not just adjustResize: this app targets SDK 37, so on Android 15+
-                // it is edge-to-edge by default and the IME arrives as an INSET the window no
-                // longer shrinks for. Without consuming it, the keyboard covered the field and the
-                // Send button on the 466 px dial.
-                Modifier.fillMaxSize().imePadding().padding(
-                    horizontal = metrics.composerHorizontalDp,
-                    vertical = metrics.composerVerticalDp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(stringResource(R.string.chat_prompt), modifier = Modifier.align(Alignment.CenterHorizontally))
-                // A save failure leaves this editor open on purpose, so its error has to be visible
-                // HERE — the reader's notice row is behind the editor and would never be seen.
-                if (notice.isNotEmpty()) {
-                    Text(notice, modifier = Modifier.align(Alignment.CenterHorizontally))
-                }
-                // The `semantics` lambda is not a composable scope.
-                val promptEditorLabel = stringResource(R.string.chat_prompt_editor)
-                BasicTextField(
-                    value = editorField,
-                    onValueChange = {
-                        // While a save is settling the snapshot must not move under it; the editor
-                        // closes only after that write lands, so a keystroke here would be lost.
-                        if (composing) {
-                            editField = it
-                        } else if (!chat.composerBusy) {
-                            chat.composerField = it
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0xFF283440), RoundedCornerShape(10.dp))
-                            .background(Color(0xFF161B22))
-                            // The field carries its own label. It used to rely on the visible
-                            // "Prompt" heading above it, so TalkBack reached an unlabelled edit box
-                            // and announced only "edit box" — the heading is a separate node and does
-                            // not describe the field it sits above.
-                            .semantics { contentDescription = promptEditorLabel }
-                            .focusRequester(focusRequester)
-                            .padding(8.dp),
-                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                    cursorBrush =
-                        androidx.compose.ui.graphics
-                            .SolidColor(Color.White),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submitEditor() }),
-                    // singleLine is what makes the ImeAction above real. A multi-line
-                    // BasicTextField is flagged TYPE_TEXT_FLAG_MULTI_LINE, so Gboard Wear shows a
-                    // return key and the framework routes Enter to a newline instead of onSend —
-                    // measured on the reference watch: with the flag off, a composing draft
-                    // "hello" plus KEYCODE_ENTER became "hello\n" and nothing was sent. The
-                    // keyboard is a full-screen overlay here, so the draft is read in the IME's own
-                    // composing strip anyway and losing soft wrap inside the hidden field costs
-                    // nothing, while the Send key it buys is the only reachable one.
-                    singleLine = true,
-                )
-                Button(
-                    onClick = { submitEditor() },
-                    enabled =
-                        editorText.isNotBlank() &&
-                            !chat.composerBusy &&
-                            !chatState.generating &&
-                            !chatState.unsaved,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Text(
-                        if (editedId ==
-                            null
-                        ) {
-                            stringResource(R.string.chat_send)
-                        } else {
-                            stringResource(R.string.chat_edit_resend)
+                ActiveScreen.HISTORY -> {
+                    val conversations by chat.conversations.collectAsStateWithLifecycle(initialValue = emptyList())
+                    HistoryScreen(
+                        conversations = conversations,
+                        generating = chatState.generating,
+                        unsaved = chatState.unsaved,
+                        currentId = chatState.conversationId,
+                        listState = historyState,
+                        onBack = { historyScreen = false },
+                        onSelect = { id, messageId ->
+                            // A notice belongs to the screen that raised it (clipboard, voice). Leaving it
+                            // set pinned that line above every later conversation for the whole process.
+                            notice = ""
+                            if (id == null) {
+                                chat.newChat()
+                                following = true
+                                followNewConversation = false
+                            } else {
+                                // A search hit names a MESSAGE. Seed the reading anchor at it, otherwise the
+                                // reader fell back to block 0 and dumped the user at the top of a long
+                                // conversation after the row promised that message. contentHash = -1 never
+                                // matches, so the restore lands on the message's first block rather than a
+                                // saved scroll offset.
+                                if (messageId != null) anchors[id] = ReaderAnchor(messageId, 0, 0, -1, false)
+                                if (id != chatState.conversationId) chat.open(id)
+                                // Re-arm the restore effect even for the conversation already open, where the
+                                // id is unchanged and nothing else would make it run.
+                                restoredConversation = null
+                                following = false
+                                followNewConversation = false
+                            }
+                            historyScreen = false
+                            renderLab = false
+                        },
+                        onDelete = { id ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            anchors.remove(id)
+                            if (id == chatState.conversationId) {
+                                following = true
+                                followNewConversation = false
+                            }
+                            chat.deleteConversation(id)
                         },
                     )
+                    return@AnimatedContent
                 }
-            }
-        } else {
-            val liveBlocksShown = renderLab || !chatState.unsaved || historyBlocks.isEmpty()
-            val source =
-                if (!renderLab) {
-                    if (liveBlocksShown) chatState.rawMarkdown.orEmpty() else ""
-                } else {
-                    when (section) {
-                        "Unicode" -> {
-                            "## Unicode and symbols" +
-                                fixture.substringAfter("## Unicode and symbols").substringBefore("## Inline math")
-                        }
 
-                        "Math" -> {
-                            "## Inline math" + fixture.substringAfter("## Inline math").substringBefore("## Code")
-                        }
+                ActiveScreen.COMPOSER -> {
+                    val composing = editedId != null
+                    val editorField = if (composing) editField else chat.composerField
+                    val editorText = editorField.text
 
-                        "Code" -> {
-                            "## Code" + fixture.substringAfter("## Code").substringBefore("## Table")
-                        }
-
-                        "Table" -> {
-                            "## Table" + fixture.substringAfter("## Table").substringBefore("## Very long URL")
-                        }
-
-                        "Partial syntax" -> {
-                            "**unfinished bold\n\n`unfinished code\n\n\\[\\frac{1"
-                        }
-
-                        else -> {
-                            fixture
-                        }
+                    fun showReader() {
+                        editing = false
+                        renderLab = false
+                        sectionMenu = false
+                        following = true
+                        followNewConversation = chatState.conversationId == null
+                        notice = ""
+                        editedId = null
                     }
-                }
-            var blocks by remember(
-                renderLab,
-                section,
-                chatState.conversationId,
-            ) { mutableStateOf<List<ContentBlock>>(emptyList()) }
-            LaunchedEffect(source, renderLab, section, chatState.conversationId) {
-                blocks =
-                    if (source.isEmpty()) {
-                        emptyList()
-                    } else {
-                        kotlinx.coroutines.withContext(parseDispatcher) { ResponseParser.parse(source) }
-                    }
-            }
-            // Keyed by the list's own stable key string, not by the block value. `ContentBlock.Paragraph`
-            // is a data class holding the whole inline run, so a value key hashed the entire streaming
-            // paragraph on every layout write and inserted a fresh entry per parse; `retainAll` then
-            // re-hashed every block of the conversation once per frame. A String key is an identity
-            // compare, and it also removes the duplicate keys a value key produced for two identical
-            // blocks inside one message.
-            val blockHeights =
-                remember(chatState.conversationId, LocalDensity.current) {
-                    if (BuildConfig.DEBUG) {
-                        androidx.compose.runtime.mutableStateMapOf<String, Int>()
-                    } else {
-                        HashMap<String, Int>()
-                    }
-                }
-            LaunchedEffect(renderUnits) {
-                if (blockHeights.size > renderUnits.size + 16) {
-                    blockHeights.keys.retainAll(renderUnits.mapTo(HashSet()) { it.key })
-                }
-            }
-            val spacingPx = with(LocalDensity.current) { 12.dp.roundToPx() }
-            // Height of a trailing action row (`ReaderAction` is a 48 dp box); used to leave room for
-            // the Retry row below the answer instead of scrolling the answer itself off screen.
-            val trailingRowPx = with(LocalDensity.current) { 48.dp.roundToPx() }
-            val answerId = storedMessages.lastOrNull()?.takeIf { it.role == "ASSISTANT" }?.id
-            // Find the row BY ID rather than taking the last KEY. `parsedRows` is a LinkedHashMap keyed by
-            // the row itself, and `previous + parsed` keeps an existing key's position, so after History
-            // A→B→A nothing moved, the last key was B's message, `takeIf` failed and the row read as
-            // absent: the STOPPED/error status paragraph was counted as answer content again.
-            val answerRow =
-                remember(answerId, parsedRows) {
-                    answerId?.let { id -> parsedRows.keys.firstOrNull { it.id == id } }
-                }
-            val transientStopped = chatState.interrupted && !chatState.generating && storedMessages.isEmpty()
-            // ONE source of truth for which trailing rows exist. The follow effect counts them and the
-            // LazyColumn emits them, and the two had drifted: the count ignored the unsaved-answer row
-            // and the provider-error row, and it counted live blocks even while they were suppressed —
-            // so auto-follow stopped short of the real last item.
-            val transientErrorShown =
-                !renderLab && chatState.error != null && storedMessages.none { it.error == chatState.error }
-            val unsavedRowShown = !renderLab && chatState.unsaved
-            val providerErrorShown = providerState.error != null
-            // "Ask anything" needs the conversation's parse to have run first: `storedMessages` is
-            // cleared on every observe(id), so opening a 40-message conversation flashed the empty
-            // prompt and then repopulated it. No conversation, or a parse that found nothing, is the
-            // only honest moment to invite the user to start.
-            val emptyPromptShown =
-                !renderLab && storedMessages.isEmpty() && chatState.rawMarkdown == null &&
-                    (chatState.conversationId == null || parsedConversation == chatState.conversationId)
-            val retryRowShown =
-                !renderLab && !chatState.generating && !chatState.unsaved &&
-                    storedMessages.lastOrNull()?.role == "ASSISTANT"
-            val streamingRowShown = !renderLab && (chatState.generating || transientStopped)
-            val noticeRowShown = notice.isNotEmpty()
-            // Memoised like its two neighbours: it used to allocate an index list, a filter result and
-            // two more copies on every recomposition, i.e. once per checkpoint emission.
-            val answerIndices =
-                remember(historyBlocks, answerId, answerRow?.status, answerRow?.error) {
-                    if (answerId == null) {
-                        emptyList()
-                    } else {
-                        historyBlocks.indices.filter { historyBlocks[it].first == answerId }.drop(1).let {
-                            if (answerRow?.status == "STOPPED" || answerRow?.error != null) it.dropLast(1) else it
-                        }
-                    }
-                }
-            var measuredAnswer by remember(answerId, following, chatState.generating) { mutableStateOf(false) }
-            LaunchedEffect(
-                blocks,
-                historyBlocks,
-                // blockHeights is deliberately NOT a key. It is written once per rendered block from
-                // onSizeChanged, and `blockHeights.toMap()` produced a new map on every write, so
-                // every measurement restarted this effect and re-ran the whole scroll decision. The
-                // map is read inside the effect instead, where it is a snapshot read, so new heights
-                // are seen without relaunching.
-                following,
-                renderLab,
-                sectionMenu,
-                chatState.generating,
-                restoredConversation,
-                footerHeight,
-                answerId,
-                chatState.error,
-                chatState.interrupted,
-                // Trailing rows are appended AFTER the answer's last unit. They were not keys, so a
-                // newly visible Retry/streaming row never re-ran the follow decision and could sit
-                // entirely below the fold.
-                retryRowShown,
-                streamingRowShown,
-            ) {
-                if (!renderLab && !sectionMenu && following &&
-                    (chatState.conversationId == null || restoredConversation == chatState.conversationId) &&
-                    (chatState.rawMarkdown != null || storedMessages.isNotEmpty())
-                ) {
-                    val count =
-                        renderUnits.size +
-                            (if (liveBlocksShown) blocks.size else 0) +
-                            (if (noticeRowShown) 1 else 0) +
-                            (if (transientErrorShown) 1 else 0) +
-                            (if (unsavedRowShown) 1 else 0) +
-                            (if (providerErrorShown) 1 else 0) +
-                            (if (emptyPromptShown) 1 else 0) +
-                            (if (retryRowShown) 1 else 0) +
-                            (if (streamingRowShown) 1 else 0)
 
-                    // Everything above is a BLOCK index; the list is indexed by UNIT. A long code
-                    // fence or a big table is many units, so a block's first item is its anchor and
-                    // its last item is what "scroll to the bottom of this block" means.
-                    fun firstUnit(blockIndex: Int): Int? =
-                        unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.first
-
-                    fun lastUnit(blockIndex: Int): Int? =
-                        unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.last
-
-                    val noticeItems = if (notice.isNotEmpty()) 1 else 0
-                    val firstAnswer = answerIndices.firstOrNull()?.let(::firstUnit)?.plus(noticeItems)
-                    if (!chatState.generating && !measuredAnswer && firstAnswer != null) {
-                        measuredAnswer = true
-                        listState.scrollToItem(firstAnswer)
-                        androidx.compose.runtime.withFrameNanos { }
-                    }
-                    // Every unit of the answer, not one per block: a flattened table or fence spans
-                    // several items and a per-block height would undercount it and scroll short.
-                    val heights =
-                        answerIndices.flatMap { blockIndex ->
-                            val range = unitRanges.getOrNull(blockIndex) ?: IntRange.EMPTY
-                            range.map { unit -> blockHeights[renderUnits.getOrNull(unit)?.key] }
+                    // IME Send and the app's button take the same guarded path.
+                    fun submitEditor() {
+                        if (editorText.isBlank() || chat.composerBusy || chatState.generating ||
+                            chatState.unsaved
+                        ) {
+                            return
                         }
-                    val viewport =
-                        listState.layoutInfo.let {
-                            (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding).coerceAtLeast(1)
-                        }
-                    val answerFits =
-                        heights.isNotEmpty() && heights.all { it != null } &&
-                            heights.sumOf { it ?: 0 } + spacingPx * (heights.size - 1) <= viewport - spacingPx * 2
-                    if (!chatState.generating && answerRow?.status == "STOPPED") {
-                        // Keep the single persisted status before Retry visible; never follow a detached reader.
-                        listState.scrollToItem(
-                            (lastUnit(historyBlocks.lastIndex) ?: (count - 1)) + noticeItems,
-                        )
-                    } else if (answerFits && firstAnswer != null) {
-                        listState.scrollToItem(firstAnswer)
-                    } else if (listState.canScrollForward) {
-                        val lastContent = answerIndices.lastOrNull()
-                        val lastContentUnit = lastContent?.let(::lastUnit)
-                        val height = lastContentUnit?.let { blockHeights[renderUnits.getOrNull(it)?.key] }
-                        if (!chatState.generating && lastContentUnit != null && height != null) {
-                            // The Retry action is a trailing list item, and aligning the answer's last
-                            // unit to the viewport bottom left it below the fold: measured "No safe
-                            // touch target: Retry response" with the reader node ending at y=302 and
-                            // the row at 268..364. Scrolling to the tail instead pushed the partial
-                            // answer off screen ("Partial content retained 1.3"), so leave exactly the
-                            // trailing row's height below the answer: both stay visible.
-                            val trailing = if (retryRowShown) trailingRowPx + spacingPx else 0
-                            listState.scrollToItem(
-                                lastContentUnit + noticeItems,
-                                (height - viewport + spacingPx + trailing).coerceAtLeast(0),
-                            )
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val editTarget = editedId
+                        if (editTarget != null) {
+                            if (chat.edit(editTarget, editorText)) {
+                                anchors.remove(chatState.conversationId)
+                                lastEditAttempt = editTarget to editorText
+                                editField = TextFieldValue()
+                                showReader()
+                            }
                         } else {
-                            listState.scrollToItem((count - 1).coerceAtLeast(0))
-                        }
-                    }
-                }
-            }
-            LaunchedEffect(notice) {
-                if (notice.isNotEmpty() && !sectionMenu && !renderLab && !editing) {
-                    following = false
-                    listState.scrollToItem(0)
-                }
-            }
-            val rotaryScope = rememberCoroutineScope()
-            val rotaryList =
-                if (sectionMenu) {
-                    menuState
-                } else if (renderLab) {
-                    labState
-                } else {
-                    listState
-                }
-            // The crown scrolls whichever list owns the screen; cleared when the editor takes over.
-            DisposableEffect(sectionMenu, renderLab, editing) {
-                val handler: (Float) -> Boolean = { delta ->
-                    if (editing) {
-                        false
-                    } else {
-                        // Only detach when the crown can actually move the list backwards: an upward
-                        // tick on a conversation that fits on screen scrolled nothing, yet it used to
-                        // hide following and raise the jump-to-latest arrow over an unmoved reader.
-                        if (delta < 0f && !renderLab && !sectionMenu && rotaryList.canScrollBackward) {
-                            following = false
-                            followNewConversation = false
-                        }
-                        rotaryScope.launch {
-                            rotaryList.scrollBy(delta)
-                            if (!renderLab && !sectionMenu) {
-                                if (delta > 0f && !rotaryList.canScrollForward) {
-                                    following = true
+                            chat.composerBusy = true
+                            if (!chat.sendComposer(editorText) { saved ->
+                                    chat.composerBusy = false
+                                    if (saved) showReader() else notice = draftNotice
                                 }
-                                saveReaderPosition()
+                            ) {
+                                chat.composerBusy = false
                             }
                         }
-                        true
                     }
-                }
-                rotary = handler
-                onDispose { if (rotary === handler) rotary = null }
-            }
-            val activeListState =
-                if (sectionMenu) {
-                    menuState
-                } else if (renderLab) {
-                    labState
-                } else {
-                    listState
-                }
-            val baseDensity = LocalDensity.current
-            val readerDensity =
-                remember(baseDensity, providerState.textSize) {
-                    Density(baseDensity.density, baseDensity.fontScale * providerState.textSize.scale)
-                }
-            val copyToClipboard: (String) -> Unit = { value ->
-                val clipboard =
-                    screenContext.getSystemService(
-                        android.content.Context.CLIPBOARD_SERVICE,
-                    ) as android.content.ClipboardManager
-                val clip = android.content.ClipData.newPlainText("NiroWear", value)
-                markClipSensitive(clip)
-                clipboard.setPrimaryClip(clip)
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                notice = copiedNotice
-            }
-            val navMenuLabel = stringResource(R.string.chat_nav_menu)
-            val readerLabel = stringResource(R.string.chat_reader_description)
-            val menuLabel = stringResource(R.string.chat_menu)
-            val menuScope = rememberCoroutineScope()
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    // Bounds keep the 48 dp touch target while adapting width to the display chord
-                    // so two-line headers stay inside the circular dial without bezel clipping.
-                    .widthIn(min = 120.dp, max = metrics.headerMaxWidthDp)
-                    .heightIn(min = metrics.headerHeightDp)
-                    .semantics {
-                        traversalIndex = 0f
-                        contentDescription = menuLabel
-                    }.clickable(role = Role.Button) {
-                        if (!sectionMenu) saveReaderPosition()
-                        sectionMenu = !sectionMenu
-                    },
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                Text(
-                    if (renderLab) {
-                        "RenderLab · $section"
-                    } else {
-                        providerState.selected?.let { "${it.displayName} · ${it.selectedModelId}" }
-                            ?: stringResource(R.string.chat_header_add_provider)
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = metrics.headerHeightDp)
-                            .padding(start = 12.dp, top = metrics.headerInnerTopDp, end = 12.dp, bottom = 4.dp)
-                            .wrapContentHeight(Alignment.CenterVertically),
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    // Two lines at 2.0x instead of one clipped line. The parent's contentDescription
-                    // still carries the full text for TalkBack, so nothing is lost if it wraps.
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(top = metrics.headerHeightDp)
-                        .semantics {
-                            traversalIndex = 1f
-                            contentDescription =
-                                if (sectionMenu) {
-                                    navMenuLabel
-                                } else if (renderLab) {
-                                    // Debug-only RenderLab surface, deliberately not translated.
-                                    "RenderLab reader"
-                                } else {
-                                    readerLabel
-                                }
-                            if (BuildConfig.DEBUG) {
-                                stateDescription =
-                                    "viewport=${listState.layoutInfo.let {
-                                        (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
-                                            .coerceAtLeast(1)
-                                    }};answer=" +
-                                    answerIndices.joinToString(",") { blockIndex ->
-                                        val range = unitRanges.getOrNull(blockIndex) ?: IntRange.EMPTY
-                                        if (range.isEmpty()) {
-                                            "unknown"
-                                        } else {
-                                            range
-                                                .sumOf { unit ->
-                                                    blockHeights[renderUnits.getOrNull(unit)?.key] ?: 0
-                                                }.toString()
-                                        }
-                                    } +
-                                    ";index=${listState.firstVisibleItemIndex}" +
-                                    ";offset=${listState.firstVisibleItemScrollOffset}" +
-                                    ";forward=${listState.canScrollForward}" +
-                                    // Forward extent in PIXELS above content bottom padding.
-                                    ";remaining=" +
-                                    listState.layoutInfo.let { info ->
-                                        val last = info.visibleItemsInfo.lastOrNull()
-                                        if (last == null) {
-                                            0
-                                        } else {
-                                            (last.offset + last.size) -
-                                                (info.viewportEndOffset - info.afterContentPadding)
-                                        }
-                                    } +
-                                    ";scrolling=${listState.isScrollInProgress}" +
-                                    ";following=$following" +
-                                    ";footer=$footerHeight" +
-                                    ";visible=${listState.layoutInfo.visibleItemsInfo.joinToString {
-                                        "${it.index}:${it.offset}:${it.size}"
-                                    }}"
-                            }
-                        },
-                state = activeListState,
-                contentPadding =
-                    PaddingValues(
-                        start = if (sectionMenu) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
-                        end = if (sectionMenu) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
-                        top = 4.dp,
-                        bottom =
-                            if (sectionMenu) {
-                                metrics.listVerticalDp
-                            } else {
-                                with(baseDensity) { footerHeight.toDp() } + 8.dp
-                            },
-                    ),
-                verticalArrangement = Arrangement.spacedBy(if (sectionMenu) 4.dp else 12.dp),
-            ) {
-                if (sectionMenu) {
-                    item {
-                        Button(enabled = !chatState.generating, onClick = {
-                            providerScreen = true
-                            sectionMenu = false
-                        }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.chat_menu_providers)) }
-                    }
-                    item {
-                        Button(onClick = {
-                            historyScreen = true
-                            sectionMenu = false
-                        }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.chat_history)) }
-                    }
-                    item {
-                        // `unsaved` implies generating == false, so the old gate enabled this button exactly in
-                        // the state where ChatViewModel.newChat() refuses: the tap closed the menu and
-                        // nothing else happened, with no explanation.
-                        Button(enabled = !chatState.generating && !chatState.unsaved, onClick = {
-                            chat.newChat()
-                            renderLab = false
-                            sectionMenu = false
-                            following = true
-                            followNewConversation = false
-                        }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.chat_new_chat)) }
-                    }
-                    item {
-                        val sizeName =
-                            stringResource(
-                                when (providerState.textSize) {
-                                    ReaderTextSize.COMPACT -> R.string.chat_text_size_compact
-                                    ReaderTextSize.STANDARD -> R.string.chat_text_size_standard
-                                    ReaderTextSize.LARGE -> R.string.chat_text_size_large
-                                },
-                            )
-                        OutlinedButton(
-                            onClick = {
-                                val next = providerState.textSize.next()
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                menuScope.launch {
-                                    (screenContext.applicationContext as NiroApplication)
-                                        .settings
-                                        .setTextSize(
-                                            next,
-                                        )
+                    val focusRequester = remember { FocusRequester() }
+                    // Opening the editor used to need a SECOND tap on the field before the IME appeared, which
+                    // is exactly the "wait for the keyboard" step the owner reported. Focus is requested as the
+                    // editor composes, so one tap on Keyboard input starts typing.
+                    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                    Column(
+                        // imePadding, not just adjustResize: this app targets SDK 37, so on Android 15+
+                        // it is edge-to-edge by default and the IME arrives as an INSET the window no
+                        // longer shrinks for. Without consuming it, the keyboard covered the field and the
+                        // Send button on the 466 px dial.
+                        Modifier.fillMaxSize().imePadding().padding(
+                            horizontal = metrics.composerHorizontalDp,
+                            vertical = metrics.composerVerticalDp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.chat_prompt),
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                        )
+                        // A save failure leaves this editor open on purpose, so its error has to be visible
+                        // HERE — the reader's notice row is behind the editor and would never be seen.
+                        if (notice.isNotEmpty()) {
+                            Text(notice, modifier = Modifier.align(Alignment.CenterHorizontally))
+                        }
+                        // The `semantics` lambda is not a composable scope.
+                        val promptEditorLabel = stringResource(R.string.chat_prompt_editor)
+                        BasicTextField(
+                            value = editorField,
+                            onValueChange = {
+                                // While a save is settling the snapshot must not move under it; the editor
+                                // closes only after that write lands, so a keystroke here would be lost.
+                                if (composing) {
+                                    editField = it
+                                } else if (!chat.composerBusy) {
+                                    chat.composerField = it
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.chat_text_size, sizeName), fontSize = 13.sp) }
-                    }
-                    if (providerState.profiles.size >= 2) {
-                        item {
-                            Text(
-                                stringResource(R.string.chat_quick_switch_header),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                            )
-                        }
-                        items(providerState.profiles, key = { "switch-${it.id}" }) { p ->
-                            val isSelected = p.id == providerState.selectedId
-                            val label = "${p.displayName} · ${p.selectedModelId}"
-                            if (isSelected) {
-                                Button(
-                                    enabled = !chatState.generating,
-                                    onClick = { sectionMenu = false },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            } else {
-                                OutlinedButton(
-                                    enabled = !chatState.generating,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        menuScope.launch {
-                                            (screenContext.applicationContext as NiroApplication)
-                                                .settings
-                                                .select(
-                                                    p.id,
-                                                )
-                                        }
-                                        sectionMenu = false
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(label, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                    if (BuildConfig.DEBUG) {
-                        items(listOf("Full fixture", "Unicode", "Math", "Code", "Table", "Partial syntax")) { name ->
-                            Button(onClick = {
-                                section = name
-                                renderLab = true
-                                sectionMenu = false
-                            }, modifier = Modifier.fillMaxWidth()) { Text(name) }
-                        }
-                        item {
-                            Button(onClick = {
-                                renderLab = false
-                                sectionMenu = false
-                                following = true
-                                chat.start("RenderLab streaming fixture", fixture)
-                            }, enabled = !chatState.generating, modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    "Stream fixture",
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    if (noticeRowShown) {
-                        item {
-                            Text(
-                                notice,
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier =
-                                    Modifier.semantics {
-                                        liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
-                                    },
-                            )
-                        }
-                    }
-                    // The newest USER row is already rendered from Room. Painting the composer
-                    // prompt again as a second copy ("You · hold to edit" heading plus this line)
-                    // showed every question twice.
-                    if (!renderLab && parsedConversation == chatState.conversationId) {
-                        itemsIndexed(
-                            renderUnits,
-                            key = { _, unit -> unit.key },
-                            contentType = { _, unit ->
-                                when (unit) {
-                                    is com.nirowear.renderer.RenderUnit.Whole -> unit.block::class
-                                    else -> unit::class
-                                }
-                            },
-                        ) { _, unit ->
-                            val messageId = historyBlocks.getOrNull(unit.blockIndex)?.first
-                            val message = messageId?.let { messageById[it] }
-                            val isTurnHeader =
-                                unit is com.nirowear.renderer.RenderUnit.Whole &&
-                                    unit.block is ContentBlock.Heading &&
-                                    unit.block.level == 4 &&
-                                    historyBlocks.getOrNull(unit.blockIndex - 1)?.first != messageId
-                            val editable = message?.role == "USER" && !chatState.generating && !chatState.unsaved
-                            val editLabel =
-                                if (editable) stringResource(R.string.chat_edit_message) else null
-                            val openEditor: () -> Unit = {
-                                message?.let { target ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    saveReaderPosition()
-                                    // Use a dedicated edit slot so abandoning an edit never alters the unsent draft.
-                                    editField = fieldOf(target.rawContent)
-                                    editedId = target.id
-                                    editing = true
-                                }
-                            }
-                            val currentOpenEditor by rememberUpdatedState(openEditor)
-                            val editModifier =
-                                if (editable) {
-                                    Modifier
-                                        .pointerInput(messageId) {
-                                            detectTapGestures(onLongPress = { currentOpenEditor() })
-                                        }
-                                        // Do not set mergeDescendants = true; reader bounds track
-                                        // individual child nodes.
-                                        .semantics {
-                                            onLongClick(label = editLabel, action = {
-                                                currentOpenEditor()
-                                                true
-                                            })
-                                        }
-                                } else {
-                                    Modifier
-                                }
-                            val codeSource =
-                                (historyBlocks.getOrNull(unit.blockIndex)?.second as? ContentBlock.Code)?.source
-                            Box(
+                            modifier =
                                 Modifier
-                                    .roundEdgeTaper(activeListState, unit.key, metrics.isRound)
-                                    .onSizeChanged {
-                                        if (blockHeights[unit.key] != it.height) {
-                                            blockHeights[unit.key] = it.height
-                                        }
-                                    }.then(editModifier),
-                            ) {
-                                CompositionLocalProvider(LocalDensity provides readerDensity) {
-                                    if (isTurnHeader) {
-                                        val headingBlock = unit.block as ContentBlock.Heading
-                                        val headerText = headingBlock.content.joinToString("") { it.text }
-                                        val isUserTurn = message?.role == "USER"
-                                        Column(Modifier.fillMaxWidth()) {
-                                            if (unit.blockIndex > 0) {
-                                                Box(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(bottom = 8.dp)
-                                                        .height(1.dp)
-                                                        .background(MaterialTheme.colorScheme.outlineVariant),
-                                                )
-                                            }
-                                            Text(
-                                                headerText,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color =
-                                                    if (isUserTurn) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    },
-                                                modifier = Modifier.semantics { heading() },
-                                            )
-                                        }
-                                    } else {
-                                        RenderUnitView(
-                                            unit,
-                                            readerTextMeasurer,
-                                            onCopyCode = copyToClipboard,
-                                            fullCodeSource = codeSource,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (liveBlocksShown) {
-                        items(blocks, contentType = { it::class }) { block ->
-                            CompositionLocalProvider(LocalDensity provides readerDensity) {
-                                DocumentBlock(block, readerTextMeasurer, onCopyCode = copyToClipboard)
-                            }
-                        }
-                    }
-                    // One copy of the transient failure only. The same string also renders on
-                    // the persisted assistant row (:255-266), so a bare `error?.let` prints it
-                    // twice once the row exists. Cleared history (edit/retry/new chat) keeps the
-                    // transient row as the only copy.
-                    if (transientErrorShown) {
-                        transientErrorText?.let { message -> item { Text(message, fontSize = 14.sp) } }
-                    }
-                    if (unsavedRowShown) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = {
-                                    copyToClipboard(chatState.rawMarkdown.orEmpty())
-                                }) { Text(stringResource(R.string.chat_copy_unsaved)) }
-                                Button(
-                                    enabled = !chatState.generating,
-                                    onClick = { chat.retrySaving() },
-                                ) { Text(stringResource(R.string.chat_retry_saving)) }
-                            }
-                        }
-                    }
-                    if (providerErrorShown) {
-                        providerErrorText?.let { message ->
-                            item { Text(message, fontSize = 14.sp) }
-                        }
-                    }
-                    if (emptyPromptShown) {
-                        item {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    stringResource(R.string.chat_ask_anything),
-                                    fontSize = if (compactChrome) 16.sp else 18.sp,
-                                )
-                                Text(
-                                    if (providerState.selected == null) {
-                                        stringResource(R.string.chat_empty_add_provider)
-                                    } else {
-                                        stringResource(R.string.chat_empty_start)
-                                    },
-                                    fontSize = if (compactChrome) 13.sp else 14.sp,
-                                    lineHeight = if (compactChrome) 17.sp else 20.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                    if (retryRowShown) {
-                        item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                ReaderAction(retry = true, onClick = {
-                                    anchors.remove(chatState.conversationId)
-                                    following = true
-                                    chat.retry()
-                                })
-                                val answerToCopy = answerRow?.rawContent.orEmpty()
-                                if (answerToCopy.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = { copyToClipboard(answerToCopy) },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    ) {
-                                        Text(copyAnswerLabel, fontSize = 12.sp, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if (streamingRowShown) {
-                        item {
-                            val waitingFirstDelta =
-                                chatState.generating &&
-                                    answerRow?.rawContent.isNullOrBlank() &&
-                                    chatState.rawMarkdown.isNullOrEmpty()
-                            val pulseAlpha =
-                                if (waitingFirstDelta) {
-                                    val transition = rememberInfiniteTransition(label = "thinking")
-                                    val animated by
-                                        transition.animateFloat(
-                                            initialValue = 0.45f,
-                                            targetValue = 1.0f,
-                                            animationSpec =
-                                                infiniteRepeatable(
-                                                    animation = tween(750),
-                                                    repeatMode = RepeatMode.Reverse,
-                                                ),
-                                            label = "thinkingAlpha",
-                                        )
-                                    animated
-                                } else {
-                                    1f
-                                }
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0xFF283440), RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF161B22))
+                                    // The field carries its own label. It used to rely on the visible
+                                    // "Prompt" heading above it, so TalkBack reached an unlabelled edit box
+                                    // and announced only "edit box" — the heading is a separate node and does
+                                    // not describe the field it sits above.
+                                    .semantics { contentDescription = promptEditorLabel }
+                                    .focusRequester(focusRequester)
+                                    .padding(8.dp),
+                            textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+                            cursorBrush =
+                                androidx.compose.ui.graphics
+                                    .SolidColor(Color.White),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitEditor() }),
+                            // singleLine is what makes the ImeAction above real. A multi-line
+                            // BasicTextField is flagged TYPE_TEXT_FLAG_MULTI_LINE, so Gboard Wear shows a
+                            // return key and the framework routes Enter to a newline instead of onSend —
+                            // measured on the reference watch: with the flag off, a composing draft
+                            // "hello" plus KEYCODE_ENTER became "hello\n" and nothing was sent. The
+                            // keyboard is a full-screen overlay here, so the draft is read in the IME's own
+                            // composing strip anyway and losing soft wrap inside the hidden field costs
+                            // nothing, while the Send key it buys is the only reachable one.
+                            singleLine = true,
+                        )
+                        Button(
+                            onClick = { submitEditor() },
+                            enabled =
+                                editorText.isNotBlank() &&
+                                    !chat.composerBusy &&
+                                    !chatState.generating &&
+                                    !chatState.unsaved,
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                        ) {
                             Text(
-                                when {
-                                    waitingFirstDelta -> thinkingLabel
-                                    chatState.generating -> streamingLabel
-                                    else -> stoppedPartial
+                                if (editedId ==
+                                    null
+                                ) {
+                                    stringResource(R.string.chat_send)
+                                } else {
+                                    stringResource(R.string.chat_edit_resend)
                                 },
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                // Polite, not assertive: this node carries STATE, not answer text.
-                                modifier =
-                                    Modifier
-                                        .alpha(pulseAlpha)
-                                        .semantics {
-                                            liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
-                                        },
                             )
                         }
                     }
+                    return@AnimatedContent
+                }
+
+                ActiveScreen.READER -> {
+                    Unit
                 }
             }
-            if (!sectionMenu) {
+            Box(Modifier.fillMaxSize()) {
+                val liveBlocksShown = renderLab || !chatState.unsaved || historyBlocks.isEmpty()
+                val source =
+                    if (!renderLab) {
+                        if (liveBlocksShown) chatState.rawMarkdown.orEmpty() else ""
+                    } else {
+                        when (section) {
+                            "Unicode" -> {
+                                "## Unicode and symbols" +
+                                    fixture
+                                        .substringAfter(
+                                            "## Unicode and symbols",
+                                        ).substringBefore("## Inline math")
+                            }
+
+                            "Math" -> {
+                                "## Inline math" +
+                                    fixture.substringAfter("## Inline math").substringBefore("## Code")
+                            }
+
+                            "Code" -> {
+                                "## Code" + fixture.substringAfter("## Code").substringBefore("## Table")
+                            }
+
+                            "Table" -> {
+                                "## Table" +
+                                    fixture.substringAfter("## Table").substringBefore("## Very long URL")
+                            }
+
+                            "Partial syntax" -> {
+                                "**unfinished bold\n\n`unfinished code\n\n\\[\\frac{1"
+                            }
+
+                            else -> {
+                                fixture
+                            }
+                        }
+                    }
+                var blocks by remember(
+                    renderLab,
+                    section,
+                    chatState.conversationId,
+                ) { mutableStateOf<List<ContentBlock>>(emptyList()) }
+                LaunchedEffect(source, renderLab, section, chatState.conversationId) {
+                    blocks =
+                        if (source.isEmpty()) {
+                            emptyList()
+                        } else {
+                            kotlinx.coroutines.withContext(parseDispatcher) { ResponseParser.parse(source) }
+                        }
+                }
+                // Keyed by the list's own stable key string, not by the block value. `ContentBlock.Paragraph`
+                // is a data class holding the whole inline run, so a value key hashed the entire streaming
+                // paragraph on every layout write and inserted a fresh entry per parse; `retainAll` then
+                // re-hashed every block of the conversation once per frame. A String key is an identity
+                // compare, and it also removes the duplicate keys a value key produced for two identical
+                // blocks inside one message.
+                val blockHeights =
+                    remember(chatState.conversationId, LocalDensity.current) {
+                        if (BuildConfig.DEBUG) {
+                            androidx.compose.runtime.mutableStateMapOf<String, Int>()
+                        } else {
+                            HashMap<String, Int>()
+                        }
+                    }
+                LaunchedEffect(renderUnits) {
+                    if (blockHeights.size > renderUnits.size + 16) {
+                        blockHeights.keys.retainAll(renderUnits.mapTo(HashSet()) { it.key })
+                    }
+                }
+                val spacingPx = with(LocalDensity.current) { 12.dp.roundToPx() }
+                // Height of a trailing action row (`ReaderAction` is a 48 dp box); used to leave room for
+                // the Retry row below the answer instead of scrolling the answer itself off screen.
+                val trailingRowPx = with(LocalDensity.current) { 48.dp.roundToPx() }
+                val answerId = storedMessages.lastOrNull()?.takeIf { it.role == "ASSISTANT" }?.id
+                // Find the row BY ID rather than taking the last KEY. `parsedRows` is a LinkedHashMap keyed by
+                // the row itself, and `previous + parsed` keeps an existing key's position, so after History
+                // A→B→A nothing moved, the last key was B's message, `takeIf` failed and the row read as
+                // absent: the STOPPED/error status paragraph was counted as answer content again.
+                val answerRow =
+                    remember(answerId, parsedRows) {
+                        answerId?.let { id -> parsedRows.keys.firstOrNull { it.id == id } }
+                    }
+                val transientStopped =
+                    chatState.interrupted && !chatState.generating && storedMessages.isEmpty()
+                // ONE source of truth for which trailing rows exist. The follow effect counts them and the
+                // LazyColumn emits them, and the two had drifted: the count ignored the unsaved-answer row
+                // and the provider-error row, and it counted live blocks even while they were suppressed —
+                // so auto-follow stopped short of the real last item.
+                val transientErrorShown =
+                    !renderLab && chatState.error != null && storedMessages.none { it.error == chatState.error }
+                val unsavedRowShown = !renderLab && chatState.unsaved
+                val providerErrorShown = providerState.error != null
+                // "Ask anything" needs the conversation's parse to have run first: `storedMessages` is
+                // cleared on every observe(id), so opening a 40-message conversation flashed the empty
+                // prompt and then repopulated it. No conversation, or a parse that found nothing, is the
+                // only honest moment to invite the user to start.
+                val emptyPromptShown =
+                    !renderLab && storedMessages.isEmpty() && chatState.rawMarkdown == null &&
+                        (chatState.conversationId == null || parsedConversation == chatState.conversationId)
+                val retryRowShown =
+                    !renderLab && !chatState.generating && !chatState.unsaved &&
+                        storedMessages.lastOrNull()?.role == "ASSISTANT"
+                val streamingRowShown = !renderLab && (chatState.generating || transientStopped)
+                val noticeRowShown = notice.isNotEmpty()
+                // Memoised like its two neighbours: it used to allocate an index list, a filter result and
+                // two more copies on every recomposition, i.e. once per checkpoint emission.
+                val answerIndices =
+                    remember(historyBlocks, answerId, answerRow?.status, answerRow?.error) {
+                        if (answerId == null) {
+                            emptyList()
+                        } else {
+                            historyBlocks.indices.filter { historyBlocks[it].first == answerId }.drop(1).let {
+                                if (answerRow?.status == "STOPPED" ||
+                                    answerRow?.error != null
+                                ) {
+                                    it.dropLast(1)
+                                } else {
+                                    it
+                                }
+                            }
+                        }
+                    }
+                var measuredAnswer by remember(
+                    answerId,
+                    following,
+                    chatState.generating,
+                ) { mutableStateOf(false) }
+                LaunchedEffect(
+                    blocks,
+                    historyBlocks,
+                    // blockHeights is deliberately NOT a key. It is written once per rendered block from
+                    // onSizeChanged, and `blockHeights.toMap()` produced a new map on every write, so
+                    // every measurement restarted this effect and re-ran the whole scroll decision. The
+                    // map is read inside the effect instead, where it is a snapshot read, so new heights
+                    // are seen without relaunching.
+                    following,
+                    renderLab,
+                    sectionMenu,
+                    chatState.generating,
+                    restoredConversation,
+                    footerHeight,
+                    answerId,
+                    chatState.error,
+                    chatState.interrupted,
+                    // Trailing rows are appended AFTER the answer's last unit. They were not keys, so a
+                    // newly visible Retry/streaming row never re-ran the follow decision and could sit
+                    // entirely below the fold.
+                    retryRowShown,
+                    streamingRowShown,
+                ) {
+                    if (!renderLab && !sectionMenu && following &&
+                        (chatState.conversationId == null || restoredConversation == chatState.conversationId) &&
+                        (chatState.rawMarkdown != null || storedMessages.isNotEmpty())
+                    ) {
+                        val count =
+                            renderUnits.size +
+                                (if (liveBlocksShown) blocks.size else 0) +
+                                (if (noticeRowShown) 1 else 0) +
+                                (if (transientErrorShown) 1 else 0) +
+                                (if (unsavedRowShown) 1 else 0) +
+                                (if (providerErrorShown) 1 else 0) +
+                                (if (emptyPromptShown) 1 else 0) +
+                                (if (retryRowShown) 1 else 0) +
+                                (if (streamingRowShown) 1 else 0)
+
+                        // Everything above is a BLOCK index; the list is indexed by UNIT. A long code
+                        // fence or a big table is many units, so a block's first item is its anchor and
+                        // its last item is what "scroll to the bottom of this block" means.
+                        fun firstUnit(blockIndex: Int): Int? =
+                            unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.first
+
+                        fun lastUnit(blockIndex: Int): Int? =
+                            unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.last
+
+                        val noticeItems = if (notice.isNotEmpty()) 1 else 0
+                        val firstAnswer = answerIndices.firstOrNull()?.let(::firstUnit)?.plus(noticeItems)
+                        if (!chatState.generating && !measuredAnswer && firstAnswer != null) {
+                            measuredAnswer = true
+                            listState.scrollToItem(firstAnswer)
+                            androidx.compose.runtime.withFrameNanos { }
+                        }
+                        // Every unit of the answer, not one per block: a flattened table or fence spans
+                        // several items and a per-block height would undercount it and scroll short.
+                        val heights =
+                            answerIndices.flatMap { blockIndex ->
+                                val range = unitRanges.getOrNull(blockIndex) ?: IntRange.EMPTY
+                                range.map { unit -> blockHeights[renderUnits.getOrNull(unit)?.key] }
+                            }
+                        val viewport =
+                            listState.layoutInfo.let {
+                                (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
+                                    .coerceAtLeast(
+                                        1,
+                                    )
+                            }
+                        val answerFits =
+                            heights.isNotEmpty() && heights.all { it != null } &&
+                                heights.sumOf { it ?: 0 } + spacingPx * (heights.size - 1) <=
+                                viewport - spacingPx * 2
+                        if (!chatState.generating && answerRow?.status == "STOPPED") {
+                            // Keep the single persisted status before Retry visible; never follow a detached reader.
+                            listState.scrollToItem(
+                                (lastUnit(historyBlocks.lastIndex) ?: (count - 1)) + noticeItems,
+                            )
+                        } else if (answerFits && firstAnswer != null) {
+                            listState.scrollToItem(firstAnswer)
+                        } else if (listState.canScrollForward) {
+                            val lastContent = answerIndices.lastOrNull()
+                            val lastContentUnit = lastContent?.let(::lastUnit)
+                            val height = lastContentUnit?.let { blockHeights[renderUnits.getOrNull(it)?.key] }
+                            if (!chatState.generating && lastContentUnit != null && height != null) {
+                                // The Retry action is a trailing list item, and aligning the answer's last
+                                // unit to the viewport bottom left it below the fold: measured "No safe
+                                // touch target: Retry response" with the reader node ending at y=302 and
+                                // the row at 268..364. Scrolling to the tail instead pushed the partial
+                                // answer off screen ("Partial content retained 1.3"), so leave exactly the
+                                // trailing row's height below the answer: both stay visible.
+                                val trailing = if (retryRowShown) trailingRowPx + spacingPx else 0
+                                listState.scrollToItem(
+                                    lastContentUnit + noticeItems,
+                                    (height - viewport + spacingPx + trailing).coerceAtLeast(0),
+                                )
+                            } else {
+                                listState.scrollToItem((count - 1).coerceAtLeast(0))
+                            }
+                        }
+                    }
+                }
+                LaunchedEffect(notice) {
+                    if (notice.isNotEmpty() && !sectionMenu && !renderLab && !editing) {
+                        following = false
+                        listState.scrollToItem(0)
+                    }
+                }
+                val rotaryScope = rememberCoroutineScope()
+                val rotaryList =
+                    if (sectionMenu) {
+                        menuState
+                    } else if (renderLab) {
+                        labState
+                    } else {
+                        listState
+                    }
+                // The crown scrolls whichever list owns the screen; cleared when the editor takes over.
+                DisposableEffect(sectionMenu, renderLab, editing) {
+                    val handler: (Float) -> Boolean = { delta ->
+                        if (editing) {
+                            false
+                        } else {
+                            // Only detach when the crown can actually move the list backwards: an upward
+                            // tick on a conversation that fits on screen scrolled nothing, yet it used to
+                            // hide following and raise the jump-to-latest arrow over an unmoved reader.
+                            if (delta < 0f && !renderLab && !sectionMenu && rotaryList.canScrollBackward) {
+                                following = false
+                                followNewConversation = false
+                            }
+                            rotaryScope.launch {
+                                rotaryList.scrollBy(delta)
+                                if (!renderLab && !sectionMenu) {
+                                    if (delta > 0f && !rotaryList.canScrollForward) {
+                                        following = true
+                                    }
+                                    saveReaderPosition()
+                                }
+                            }
+                            true
+                        }
+                    }
+                    rotary = handler
+                    onDispose { if (rotary === handler) rotary = null }
+                }
+                val activeListState =
+                    if (sectionMenu) {
+                        menuState
+                    } else if (renderLab) {
+                        labState
+                    } else {
+                        listState
+                    }
+                val baseDensity = LocalDensity.current
+                val readerDensity =
+                    remember(baseDensity, providerState.textSize) {
+                        Density(baseDensity.density, baseDensity.fontScale * providerState.textSize.scale)
+                    }
+                val copyToClipboard: (String) -> Unit = { value ->
+                    val clipboard =
+                        screenContext.getSystemService(
+                            android.content.Context.CLIPBOARD_SERVICE,
+                        ) as android.content.ClipboardManager
+                    val clip = android.content.ClipData.newPlainText("NiroWear", value)
+                    markClipSensitive(clip)
+                    clipboard.setPrimaryClip(clip)
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    notice = copiedNotice
+                }
+                val navMenuLabel = stringResource(R.string.chat_nav_menu)
+                val readerLabel = stringResource(R.string.chat_reader_description)
+                val menuLabel = stringResource(R.string.chat_menu)
+                val menuScope = rememberCoroutineScope()
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(top = metrics.headerHeightDp)
-                        .height(14.dp)
-                        .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent))),
-                )
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(
-                            with(baseDensity) { footerHeight.toDp() }.coerceAtLeast(56.dp) + 16.dp,
-                        ).background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.88f),
-                                    Color.Black,
-                                ),
-                            ),
-                        ),
-                )
-                Column(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .semantics { traversalIndex = 2f }
-                        .onSizeChanged {
-                            footerHeight = it.height
-                        }.padding(
+                        // Bounds keep the 48 dp touch target while adapting width to the display chord
+                        // so two-line headers stay inside the circular dial without bezel clipping.
+                        .widthIn(min = 120.dp, max = metrics.headerMaxWidthDp)
+                        .heightIn(min = metrics.headerHeightDp)
+                        .semantics {
+                            traversalIndex = 0f
+                            contentDescription = menuLabel
+                        }.clickable(role = Role.Button) {
+                            if (!sectionMenu) saveReaderPosition()
+                            sectionMenu = !sectionMenu
+                        },
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Text(
+                        if (renderLab) {
+                            "RenderLab · $section"
+                        } else {
+                            providerState.selected?.let { "${it.displayName} · ${it.selectedModelId}" }
+                                ?: stringResource(R.string.chat_header_add_provider)
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = metrics.headerHeightDp)
+                                .padding(
+                                    start = 12.dp,
+                                    top = metrics.headerInnerTopDp,
+                                    end = 12.dp,
+                                    bottom = 4.dp,
+                                ).wrapContentHeight(Alignment.CenterVertically),
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        // Two lines at 2.0x instead of one clipped line. The parent's contentDescription
+                        // still carries the full text for TalkBack, so nothing is lost if it wraps.
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = metrics.headerHeightDp)
+                            .semantics {
+                                traversalIndex = 1f
+                                contentDescription =
+                                    if (sectionMenu) {
+                                        navMenuLabel
+                                    } else if (renderLab) {
+                                        // Debug-only RenderLab surface, deliberately not translated.
+                                        "RenderLab reader"
+                                    } else {
+                                        readerLabel
+                                    }
+                                if (BuildConfig.DEBUG) {
+                                    stateDescription =
+                                        "viewport=${listState.layoutInfo.let {
+                                            (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
+                                                .coerceAtLeast(1)
+                                        }};answer=" +
+                                        answerIndices.joinToString(",") { blockIndex ->
+                                            val range = unitRanges.getOrNull(blockIndex) ?: IntRange.EMPTY
+                                            if (range.isEmpty()) {
+                                                "unknown"
+                                            } else {
+                                                range
+                                                    .sumOf { unit ->
+                                                        blockHeights[renderUnits.getOrNull(unit)?.key] ?: 0
+                                                    }.toString()
+                                            }
+                                        } +
+                                        ";index=${listState.firstVisibleItemIndex}" +
+                                        ";offset=${listState.firstVisibleItemScrollOffset}" +
+                                        ";forward=${listState.canScrollForward}" +
+                                        // Forward extent in PIXELS above content bottom padding.
+                                        ";remaining=" +
+                                        listState.layoutInfo.let { info ->
+                                            val last = info.visibleItemsInfo.lastOrNull()
+                                            if (last == null) {
+                                                0
+                                            } else {
+                                                (last.offset + last.size) -
+                                                    (info.viewportEndOffset - info.afterContentPadding)
+                                            }
+                                        } +
+                                        ";scrolling=${listState.isScrollInProgress}" +
+                                        ";following=$following" +
+                                        ";footer=$footerHeight" +
+                                        ";visible=${listState.layoutInfo.visibleItemsInfo.joinToString {
+                                            "${it.index}:${it.offset}:${it.size}"
+                                        }}"
+                                }
+                            },
+                    state = activeListState,
+                    contentPadding =
+                        PaddingValues(
+                            start = if (sectionMenu) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
+                            end = if (sectionMenu) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
+                            top = 4.dp,
                             bottom =
-                                if (idleLatest ||
-                                    (chatState.generating && !renderLab && !following && !chatState.unsaved)
-                                ) {
-                                    metrics.footerBottomThreeIconsDp
+                                if (sectionMenu) {
+                                    metrics.listVerticalDp
                                 } else {
-                                    metrics.footerBottomTwoIconsDp
+                                    with(baseDensity) { footerHeight.toDp() } + 8.dp
                                 },
                         ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (sectionMenu) 4.dp else 12.dp),
                 ) {
-                    // The `semantics` lambdas below are not composable scopes.
-                    val keyboardInputLabel = stringResource(R.string.chat_keyboard_input)
-                    val voiceInputLabel = stringResource(R.string.chat_voice_input)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (chatState.generating && !renderLab) {
-                            // `unsaved` means the turn is over and only the save is retrying: there
-                            // is no stream to stop, and offering Stop there invited a cancel that
-                            // was reported as a storage failure.
-                            if (!chatState.unsaved) {
-                                if (!following) Spacer(Modifier.width(48.dp))
-                                // Minimums, not fixed sizes: at a 2.0x font scale "Stop" in a 72.dp box wraps
-                                // and clips inside a 48.dp height. The touch target stays 48 dp (the
-                                // platform minimum) while the label may grow.
-                                Button(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        chat.stop()
+                    if (sectionMenu) {
+                        item {
+                            Button(enabled = !chatState.generating, onClick = {
+                                providerScreen = true
+                                sectionMenu = false
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    stringResource(R.string.chat_menu_providers),
+                                )
+                            }
+                        }
+                        item {
+                            Button(onClick = {
+                                historyScreen = true
+                                sectionMenu = false
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    stringResource(R.string.chat_history),
+                                )
+                            }
+                        }
+                        item {
+                            // `unsaved` implies generating == false, so the old gate enabled this button exactly in
+                            // the state where ChatViewModel.newChat() refuses: the tap closed the menu and
+                            // nothing else happened, with no explanation.
+                            Button(enabled = !chatState.generating && !chatState.unsaved, onClick = {
+                                chat.newChat()
+                                renderLab = false
+                                sectionMenu = false
+                                following = true
+                                followNewConversation = false
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    stringResource(R.string.chat_new_chat),
+                                )
+                            }
+                        }
+                        item {
+                            val sizeName =
+                                stringResource(
+                                    when (providerState.textSize) {
+                                        ReaderTextSize.COMPACT -> R.string.chat_text_size_compact
+                                        ReaderTextSize.STANDARD -> R.string.chat_text_size_standard
+                                        ReaderTextSize.LARGE -> R.string.chat_text_size_large
                                     },
-                                    modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.chat_stop),
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
+                                )
+                            OutlinedButton(
+                                onClick = {
+                                    val next = providerState.textSize.next()
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    menuScope.launch {
+                                        (screenContext.applicationContext as NiroApplication)
+                                            .settings
+                                            .setTextSize(
+                                                next,
+                                            )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(stringResource(R.string.chat_text_size, sizeName), fontSize = 13.sp) }
+                        }
+                        if (providerState.profiles.size >= 2) {
+                            item {
+                                Text(
+                                    stringResource(R.string.chat_quick_switch_header),
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                                )
+                            }
+                            items(providerState.profiles, key = { "switch-${it.id}" }) { p ->
+                                val isSelected = p.id == providerState.selectedId
+                                val label = "${p.displayName} · ${p.selectedModelId}"
+                                if (isSelected) {
+                                    Button(
+                                        enabled = !chatState.generating,
+                                        onClick = { sectionMenu = false },
                                         modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center,
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        enabled = !chatState.generating,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            menuScope.launch {
+                                                (screenContext.applicationContext as NiroApplication)
+                                                    .settings
+                                                    .select(
+                                                        p.id,
+                                                    )
+                                            }
+                                            sectionMenu = false
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (BuildConfig.DEBUG) {
+                            items(
+                                listOf("Full fixture", "Unicode", "Math", "Code", "Table", "Partial syntax"),
+                            ) { name ->
+                                Button(onClick = {
+                                    section = name
+                                    renderLab = true
+                                    sectionMenu = false
+                                }, modifier = Modifier.fillMaxWidth()) { Text(name) }
+                            }
+                            item {
+                                Button(onClick = {
+                                    renderLab = false
+                                    sectionMenu = false
+                                    following = true
+                                    chat.start("RenderLab streaming fixture", fixture)
+                                }, enabled = !chatState.generating, modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        "Stream fixture",
                                     )
                                 }
                             }
-                            if (!following) ReaderAction(retry = false, onClick = { following = true })
-                        } else {
-                            val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            Box(
-                                Modifier
-                                    .size(48.dp)
-                                    .semantics { contentDescription = keyboardInputLabel }
-                                    // Keeps unsent draft intact on Back while dropping any stale edit target.
-                                    .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
-                                        saveReaderPosition()
-                                        openComposer(null)
-                                    }),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Image(
-                                    painterResource(R.drawable.ic_keyboard),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp),
-                                    colorFilter = ColorFilter.tint(iconColor),
+                        }
+                    } else {
+                        if (noticeRowShown) {
+                            item {
+                                Text(
+                                    notice,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier =
+                                        Modifier.semantics {
+                                            liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+                                        },
                                 )
                             }
-                            if (idleLatest) ReaderAction(retry = false, onClick = { following = true })
-                            Box(
-                                Modifier
-                                    .size(48.dp)
-                                    .semantics { contentDescription = voiceInputLabel }
-                                    .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
-                                        saveReaderPosition()
-                                        // A launch while a draft operation is settling could hand the
-                                        // recogniser a stale prompt; the guard makes that impossible.
-                                        if (chat.composerBusy) return@clickable
-                                        try {
-                                            voice.launch(
-                                                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                                    putExtra(
-                                                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-                                                    )
-                                                    putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
-                                                    // The UI is bilingual, so the recognizer is told
-                                                    // which of the two languages the screen is in
-                                                    // instead of inheriting the phone's default.
-                                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLanguage)
-                                                },
-                                            )
-                                        } catch (_: ActivityNotFoundException) {
-                                            notice = voiceUnavailable
-                                        } catch (_: SecurityException) {
-                                            notice = voiceBlocked
+                        }
+                        // The newest USER row is already rendered from Room. Painting the composer
+                        // prompt again as a second copy ("You · hold to edit" heading plus this line)
+                        // showed every question twice.
+                        if (!renderLab && parsedConversation == chatState.conversationId) {
+                            itemsIndexed(
+                                renderUnits,
+                                key = { _, unit -> unit.key },
+                                contentType = { _, unit ->
+                                    when (unit) {
+                                        is com.nirowear.renderer.RenderUnit.Whole -> unit.block::class
+                                        else -> unit::class
+                                    }
+                                },
+                            ) { _, unit ->
+                                val messageId = historyBlocks.getOrNull(unit.blockIndex)?.first
+                                val message = messageId?.let { messageById[it] }
+                                val turnHeading =
+                                    ((unit as? com.nirowear.renderer.RenderUnit.Whole)?.block as? ContentBlock.Heading)
+                                        ?.takeIf {
+                                            it.level == 4 &&
+                                                historyBlocks.getOrNull(unit.blockIndex - 1)?.first != messageId
                                         }
-                                    }),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Image(
-                                    painterResource(R.drawable.ic_mic),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(24.dp),
-                                    colorFilter = ColorFilter.tint(iconColor),
+                                val editable =
+                                    message?.role == "USER" && !chatState.generating && !chatState.unsaved
+                                val editLabel =
+                                    if (editable) stringResource(R.string.chat_edit_message) else null
+                                val openEditor: () -> Unit = {
+                                    message?.let { target ->
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        saveReaderPosition()
+                                        // Use a dedicated edit slot so abandoning an edit never alters the unsent draft.
+                                        editField = fieldOf(target.rawContent)
+                                        editedId = target.id
+                                        editing = true
+                                    }
+                                }
+                                val currentOpenEditor by rememberUpdatedState(openEditor)
+                                val editModifier =
+                                    if (editable) {
+                                        Modifier
+                                            .pointerInput(messageId) {
+                                                detectTapGestures(onLongPress = { currentOpenEditor() })
+                                            }
+                                            // Do not set mergeDescendants = true; reader bounds track
+                                            // individual child nodes.
+                                            .semantics {
+                                                onLongClick(label = editLabel, action = {
+                                                    currentOpenEditor()
+                                                    true
+                                                })
+                                            }
+                                    } else {
+                                        Modifier
+                                    }
+                                val codeSource =
+                                    (
+                                        historyBlocks
+                                            .getOrNull(
+                                                unit.blockIndex,
+                                            )?.second as? ContentBlock.Code
+                                    )?.source
+                                Box(
+                                    Modifier
+                                        .roundEdgeTaper(activeListState, unit.key, metrics.isRound)
+                                        .onSizeChanged {
+                                            if (blockHeights[unit.key] != it.height) {
+                                                blockHeights[unit.key] = it.height
+                                            }
+                                        }.then(editModifier),
+                                ) {
+                                    CompositionLocalProvider(LocalDensity provides readerDensity) {
+                                        if (turnHeading != null) {
+                                            val headerText = turnHeading.content.joinToString("") { it.text }
+                                            val isUserTurn = message?.role == "USER"
+                                            Column(Modifier.fillMaxWidth()) {
+                                                if (unit.blockIndex > 0) {
+                                                    Box(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(bottom = 8.dp)
+                                                            .height(1.dp)
+                                                            .background(
+                                                                MaterialTheme.colorScheme.outlineVariant,
+                                                            ),
+                                                    )
+                                                }
+                                                Text(
+                                                    headerText,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color =
+                                                        if (isUserTurn) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                    modifier = Modifier.semantics { heading() },
+                                                )
+                                            }
+                                        } else {
+                                            RenderUnitView(
+                                                unit,
+                                                readerTextMeasurer,
+                                                onCopyCode = copyToClipboard,
+                                                fullCodeSource = codeSource,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (liveBlocksShown) {
+                            items(blocks, contentType = { it::class }) { block ->
+                                CompositionLocalProvider(LocalDensity provides readerDensity) {
+                                    DocumentBlock(block, readerTextMeasurer, onCopyCode = copyToClipboard)
+                                }
+                            }
+                        }
+                        // One copy of the transient failure only. The same string also renders on
+                        // the persisted assistant row (:255-266), so a bare `error?.let` prints it
+                        // twice once the row exists. Cleared history (edit/retry/new chat) keeps the
+                        // transient row as the only copy.
+                        if (transientErrorShown) {
+                            transientErrorText?.let { message -> item { Text(message, fontSize = 14.sp) } }
+                        }
+                        if (unsavedRowShown) {
+                            item {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        copyToClipboard(chatState.rawMarkdown.orEmpty())
+                                    }) { Text(stringResource(R.string.chat_copy_unsaved)) }
+                                    Button(
+                                        enabled = !chatState.generating,
+                                        onClick = { chat.retrySaving() },
+                                    ) { Text(stringResource(R.string.chat_retry_saving)) }
+                                }
+                            }
+                        }
+                        if (providerErrorShown) {
+                            providerErrorText?.let { message ->
+                                item { Text(message, fontSize = 14.sp) }
+                            }
+                        }
+                        if (emptyPromptShown) {
+                            item {
+                                var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                                LaunchedEffect(Unit) {
+                                    while (true) {
+                                        delay(30_000L)
+                                        clockNow = System.currentTimeMillis()
+                                    }
+                                }
+                                val formattedClock =
+                                    remember(clockNow) {
+                                        DateFormat.getTimeFormat(screenContext).format(java.util.Date(clockNow))
+                                    }
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        stringResource(R.string.chat_ask_anything),
+                                        fontSize = if (compactChrome) 16.sp else 18.sp,
+                                    )
+                                    Text(
+                                        if (providerState.selected == null) {
+                                            stringResource(R.string.chat_empty_add_provider)
+                                        } else {
+                                            stringResource(R.string.chat_empty_start)
+                                        },
+                                        fontSize = if (compactChrome) 13.sp else 14.sp,
+                                        lineHeight = if (compactChrome) 17.sp else 20.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        formattedClock,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.outline,
+                                    )
+                                }
+                            }
+                        }
+                        if (retryRowShown) {
+                            item {
+                                var copiedAnswer by remember(answerRow?.id) { mutableStateOf(false) }
+                                LaunchedEffect(copiedAnswer) {
+                                    if (copiedAnswer) {
+                                        delay(1800L)
+                                        copiedAnswer = false
+                                    }
+                                }
+                                Row(
+                                    modifier =
+                                        Modifier.fillMaxWidth().wrapContentWidth(
+                                            Alignment.CenterHorizontally,
+                                        ),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    ReaderAction(retry = true, onClick = {
+                                        anchors.remove(chatState.conversationId)
+                                        following = true
+                                        chat.retry()
+                                    })
+                                    val answerToCopy = answerRow?.rawContent.orEmpty()
+                                    if (answerToCopy.isNotBlank()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                copiedAnswer = true
+                                                copyToClipboard(answerToCopy)
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                            colors =
+                                                ButtonDefaults.buttonColors(
+                                                    containerColor =
+                                                        if (copiedAnswer) {
+                                                            Color(
+                                                                0xFF102B24,
+                                                            )
+                                                        } else {
+                                                            Color.Transparent
+                                                        },
+                                                    contentColor =
+                                                        if (copiedAnswer) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
+                                                ),
+                                            border =
+                                                ButtonDefaults.outlinedButtonBorder(
+                                                    enabled = true,
+                                                    borderColor =
+                                                        if (copiedAnswer) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outline
+                                                        },
+                                                ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                        ) {
+                                            Text(
+                                                if (copiedAnswer) {
+                                                    stringResource(R.string.chat_copied_short)
+                                                } else {
+                                                    copyAnswerLabel
+                                                },
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (streamingRowShown) {
+                            item {
+                                val waitingFirstDelta =
+                                    chatState.generating &&
+                                        answerRow?.rawContent.isNullOrBlank() &&
+                                        chatState.rawMarkdown.isNullOrEmpty()
+                                val pulseAlpha =
+                                    if (waitingFirstDelta) {
+                                        val transition = rememberInfiniteTransition(label = "thinking")
+                                        val animated by
+                                            transition.animateFloat(
+                                                initialValue = 0.45f,
+                                                targetValue = 1.0f,
+                                                animationSpec =
+                                                    infiniteRepeatable(
+                                                        animation = tween(750),
+                                                        repeatMode = RepeatMode.Reverse,
+                                                    ),
+                                                label = "thinkingAlpha",
+                                            )
+                                        animated
+                                    } else {
+                                        1f
+                                    }
+                                Text(
+                                    when {
+                                        waitingFirstDelta -> thinkingLabel
+                                        chatState.generating -> streamingLabel
+                                        else -> stoppedPartial
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    // Polite, not assertive: this node carries STATE, not answer text.
+                                    modifier =
+                                        Modifier
+                                            .alpha(pulseAlpha)
+                                            .semantics {
+                                                liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+                                            },
                                 )
                             }
                         }
                     }
                 }
+                if (!sectionMenu) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = metrics.headerHeightDp)
+                            .height(14.dp)
+                            .background(TopScrimBrush),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(
+                                with(baseDensity) { footerHeight.toDp() }.coerceAtLeast(56.dp) + 16.dp,
+                            ).background(BottomScrimBrush),
+                    )
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .semantics { traversalIndex = 2f }
+                            .onSizeChanged {
+                                footerHeight = it.height
+                            }.padding(
+                                bottom =
+                                    if (idleLatest ||
+                                        (chatState.generating && !renderLab && !following && !chatState.unsaved)
+                                    ) {
+                                        metrics.footerBottomThreeIconsDp
+                                    } else {
+                                        metrics.footerBottomTwoIconsDp
+                                    },
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        // The `semantics` lambdas below are not composable scopes.
+                        val keyboardInputLabel = stringResource(R.string.chat_keyboard_input)
+                        val voiceInputLabel = stringResource(R.string.chat_voice_input)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (chatState.generating && !renderLab) {
+                                // `unsaved` means the turn is over and only the save is retrying: there
+                                // is no stream to stop, and offering Stop there invited a cancel that
+                                // was reported as a storage failure.
+                                if (!chatState.unsaved) {
+                                    if (!following) Spacer(Modifier.width(48.dp))
+                                    // Minimums, not fixed sizes: at a 2.0x font scale "Stop" in a 72.dp box wraps
+                                    // and clips inside a 48.dp height. The touch target stays 48 dp (the
+                                    // platform minimum) while the label may grow.
+                                    Button(
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            chat.stop()
+                                        },
+                                        modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.chat_stop),
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = !following,
+                                    enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
+                                    exit = fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.9f),
+                                ) {
+                                    ReaderAction(retry = false, onClick = { following = true })
+                                }
+                            } else {
+                                val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                Box(
+                                    Modifier
+                                        .size(48.dp)
+                                        .semantics { contentDescription = keyboardInputLabel }
+                                        // Keeps unsent draft intact on Back while dropping any stale edit target.
+                                        .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
+                                            saveReaderPosition()
+                                            openComposer(null)
+                                        }),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painterResource(R.drawable.ic_keyboard),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp),
+                                        colorFilter = ColorFilter.tint(iconColor),
+                                    )
+                                }
+                                AnimatedVisibility(
+                                    visible = idleLatest,
+                                    enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
+                                    exit = fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.9f),
+                                ) {
+                                    ReaderAction(retry = false, onClick = { following = true })
+                                }
+                                Box(
+                                    Modifier
+                                        .size(48.dp)
+                                        .semantics { contentDescription = voiceInputLabel }
+                                        .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
+                                            saveReaderPosition()
+                                            // A launch while a draft operation is settling could hand the
+                                            // recogniser a stale prompt; the guard makes that impossible.
+                                            if (chat.composerBusy) return@clickable
+                                            try {
+                                                voice.launch(
+                                                    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                                        putExtra(
+                                                            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                                            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+                                                        )
+                                                        putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
+                                                        // The UI is bilingual, so the recognizer is told
+                                                        // which of the two languages the screen is in
+                                                        // instead of inheriting the phone's default.
+                                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLanguage)
+                                                    },
+                                                )
+                                            } catch (_: ActivityNotFoundException) {
+                                                notice = voiceUnavailable
+                                            } catch (_: SecurityException) {
+                                                notice = voiceBlocked
+                                            }
+                                        }),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Image(
+                                        painterResource(R.drawable.ic_mic),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp),
+                                        colorFilter = ColorFilter.tint(iconColor),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                WatchScrollIndicator(state = activeListState, isRound = metrics.isRound)
             }
-            ScrollIndicator(state = activeListState, modifier = Modifier.align(Alignment.CenterEnd))
         }
     }
 }
@@ -1806,10 +1991,17 @@ private fun HistoryScreen(
     val app = context.applicationContext as NiroApplication
     val metrics = rememberWatchMetrics()
     val resources = LocalResources.current
+    val haptics = LocalHapticFeedback.current
     var query by rememberSaveable { mutableStateOf("") }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
     var searched by remember { mutableStateOf("") }
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(confirmDeleteId) {
+        if (confirmDeleteId != null) {
+            delay(5000L)
+            confirmDeleteId = null
+        }
+    }
     // Debounced so a fast typist does not issue one SQL query per keystroke on a watch.
     LaunchedEffect(query) {
         if (likeTerms(query).isEmpty()) {
@@ -1839,7 +2031,7 @@ private fun HistoryScreen(
                     horizontal = metrics.listHorizontalDp,
                     vertical = metrics.listVerticalDp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 Text(
@@ -1975,43 +2167,104 @@ private fun HistoryScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) { rowContent() }
                         }
-                        Row(
+                        AnimatedContent(
+                            targetState = isConfirmingDelete,
+                            transitionSpec = {
+                                (fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.94f)) togetherWith
+                                    (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.94f))
+                            },
+                            label = "historyDeleteState",
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (isConfirmingDelete) {
-                                        R.string.chat_history_delete_confirm
-                                    } else {
-                                        R.string.chat_history_delete
-                                    },
-                                ),
-                                fontSize = 12.sp,
-                                color =
-                                    if (isConfirmingDelete) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                modifier =
-                                    Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable(enabled = !generating && !unsaved, role = Role.Button) {
-                                            if (isConfirmingDelete) {
-                                                confirmDeleteId = null
-                                                onDelete(conversation.id)
-                                            } else {
-                                                confirmDeleteId = conversation.id
-                                            }
-                                        }.padding(horizontal = 10.dp, vertical = 4.dp),
-                            )
+                        ) { confirming ->
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val actionsEnabled = !generating && !unsaved
+                                if (confirming) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 40.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.error,
+                                                    RoundedCornerShape(999.dp),
+                                                ).background(Color(0xFF3A1214))
+                                                .clickable(enabled = actionsEnabled, role = Role.Button) {
+                                                    confirmDeleteId = null
+                                                    onDelete(conversation.id)
+                                                }.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.chat_history_delete_confirm),
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.error,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 40.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outline,
+                                                    RoundedCornerShape(999.dp),
+                                                ).background(Color(0xFF161B22))
+                                                .clickable(enabled = actionsEnabled, role = Role.Button) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    confirmDeleteId = null
+                                                }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.chat_cancel),
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 40.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.outlineVariant,
+                                                    RoundedCornerShape(999.dp),
+                                                ).background(Color(0xFF10141A))
+                                                .clickable(enabled = actionsEnabled, role = Role.Button) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    confirmDeleteId = conversation.id
+                                                }.padding(horizontal = 18.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.chat_history_delete),
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        ScrollIndicator(state = listState, modifier = Modifier.align(Alignment.CenterEnd))
+        WatchScrollIndicator(state = listState, isRound = metrics.isRound)
     }
 }
 

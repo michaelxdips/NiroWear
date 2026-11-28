@@ -127,6 +127,8 @@
     <string name="chat_quick_switch_header">Ganti provider</string>
     <string name="chat_copy_answer">Salin jawaban</string>
     <string name="chat_copy_code">Salin</string>
+    <string name="chat_copied_short">Disalin ✓</string>
+    <string name="chat_cancel">Batal</string>
     <string name="chat_thinking">Berpikir…</string>
     <string name="chat_history_empty">Belum ada percakapan</string>
     <string name="chat_history_delete">Hapus</string>
