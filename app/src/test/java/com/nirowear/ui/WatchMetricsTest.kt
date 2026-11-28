@@ -56,4 +56,21 @@ class WatchMetricsTest {
         assertEquals(8f, square.footerBottomThreeIconsDp.value, 0.01f)
         assertEquals(12f, square.qrHorizontalPaddingDp.value, 0.01f)
     }
+
+    @Test
+    fun scrollThumbHiddenWhenAllItemsFitAndBoundedWhenScrollable() {
+        assertEquals(null, computeScrollThumb(0, visibleCount = 0, totalCount = 5))
+        assertEquals(null, computeScrollThumb(0, visibleCount = 5, totalCount = 5))
+        assertEquals(null, computeScrollThumb(0, visibleCount = 6, totalCount = 4))
+
+        val top = computeScrollThumb(firstIndex = 0, visibleCount = 4, totalCount = 20)!!
+        assertEquals(0f, top.first, 0.001f)
+        assertEquals(0.20f, top.second, 0.001f)
+
+        val bottom = computeScrollThumb(firstIndex = 16, visibleCount = 4, totalCount = 20)!!
+        assertEquals(1f, bottom.first + bottom.second, 0.001f)
+
+        val huge = computeScrollThumb(firstIndex = 500, visibleCount = 2, totalCount = 1000)!!
+        assertEquals(0.14f, huge.second, 0.001f)
+    }
 }

@@ -55,12 +55,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.Button
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
-import androidx.wear.compose.material3.ScrollIndicator
 import androidx.wear.compose.material3.Text
 import com.nirowear.BindSimpleRotaryScroll
 import com.nirowear.BuildConfig
@@ -76,6 +78,7 @@ import com.nirowear.provider.ProviderProfile
 import com.nirowear.provider.ProviderType
 import com.nirowear.provider.SafeProviderException
 import com.nirowear.provider.SecretValue
+import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.rememberWatchMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -924,7 +927,13 @@ fun ProviderScreen(onBack: () -> Unit) {
                                 busy = false
                             }
                         }
-                    }) { Text(stringResource(R.string.provider_validate)) }
+                    }) {
+                        Text(
+                            stringResource(R.string.provider_validate),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
                 item {
                     val original = edit
@@ -946,7 +955,13 @@ fun ProviderScreen(onBack: () -> Unit) {
                                 saveProfile()
                             }
                         },
-                    ) { Text(stringResource(R.string.provider_save)) }
+                    ) {
+                        Text(
+                            stringResource(R.string.provider_save),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                     if (needsValidation && !validated && ready) {
                         Text(
                             stringResource(R.string.provider_not_validated),
@@ -958,9 +973,31 @@ fun ProviderScreen(onBack: () -> Unit) {
                 val deleting = edit
                 if (deleting != null) {
                     item {
+                        LaunchedEffect(confirmDelete) {
+                            if (confirmDelete) {
+                                delay(5000L)
+                                confirmDelete = false
+                            }
+                        }
                         OutlinedButton(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
+                            colors =
+                                ButtonDefaults.buttonColors(
+                                    containerColor =
+                                        if (confirmDelete) Color(0xFF3A1214) else Color.Transparent,
+                                    contentColor = MaterialTheme.colorScheme.error,
+                                ),
+                            border =
+                                ButtonDefaults.outlinedButtonBorder(
+                                    enabled = !busy,
+                                    borderColor =
+                                        if (confirmDelete) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                                        },
+                                ),
                             onClick = {
                                 if (!confirmDelete) {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -990,6 +1027,8 @@ fun ProviderScreen(onBack: () -> Unit) {
                                 stringResource(
                                     if (confirmDelete) R.string.provider_delete_confirm else R.string.provider_delete,
                                 ),
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -997,7 +1036,7 @@ fun ProviderScreen(onBack: () -> Unit) {
             }
             if (busy) item { Text(stringResource(R.string.provider_working), fontSize = 14.sp) }
         }
-        ScrollIndicator(state = listState, modifier = Modifier.align(Alignment.CenterEnd))
+        WatchScrollIndicator(state = listState, isRound = metrics.isRound)
     }
 }
 

@@ -5,7 +5,11 @@ Notable changes to NiroWear. Versions follow the published APK releases at
 
 ## Unreleased
 
-(No unreleased changes yet.)
+- **0.3.6 (final `0.3.x` polish, animation & delete UX cut):**
+  - Replaced Wear M3 `ScrollIndicator` with a draw-phase `WatchScrollIndicator` (idle `750 ms` fade-out, round arc + rectangular edge bar), hoisted reader scrim `Brush` constants, eliminated the last Kotlin source warning in `MainActivity`, and expanded `baseline-prof.txt` (`8,022 B` in release APK).
+  - Added `AnimatedContent` screen transitions, `AnimatedVisibility` on `Latest`, inline `Copy answer` / `Copy` -> `Copied ✓` morphing across answer actions and fenced code blocks, and a compact live local clock caption on the empty Home state.
+  - Rebuilt `HistoryScreen` deletion with centered `40.dp`-min rounded pills inside `AnimatedContent` + `FlowRow` (`Delete` -> `Tap again to delete` + `Cancel`, `5s` auto-disarm) so `384×384` wraps without clipping, and centered + error-tinted `Delete` with `5s` auto-disarm in `ProviderScreen`.
+  - Pre-tag host verification: `160` + `11` EN/`in-ID` parity, `:app:ktlintCheck` `0`, `:app:testDebugUnitTest` `353` tests / `53` suites (`352` passed, `1` skipped), `:app:lintDebug` `0` errors / `0` source warnings, and multi-size `384×384` / `466×466` / `360×402` emulator QA.
 
 ## 0.3.5 — 2026-11-28
 

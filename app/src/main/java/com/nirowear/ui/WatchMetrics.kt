@@ -1,16 +1,30 @@
 package com.nirowear.ui
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.material3.ColorScheme
+import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -209,3 +223,104 @@ internal fun Modifier.roundEdgeTaper(
             }
         }
     }
+
+internal fun computeScrollThumb(
+    firstIndex: Int,
+    visibleCount: Int,
+    totalCount: Int,
+): Pair<Float, Float>? {
+    if (totalCount <= 0 || visibleCount <= 0 || visibleCount >= totalCount) return null
+    val span = (visibleCount.toFloat() / totalCount.toFloat()).coerceIn(0.14f, 0.9f)
+    val maxFirst = (totalCount - visibleCount).coerceAtLeast(1)
+    val progress = (firstIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+    val start = progress * (1f - span)
+    return start to span
+}
+
+/**
+ * Lightweight, allocation-free scroll indicator for round and square Wear OS lists. Reads
+ * [LazyListState.layoutInfo] strictly in the draw phase and fades away when idle so resting views
+ * incur zero GPU/layer overhead.
+ */
+@Composable
+internal fun WatchScrollIndicator(
+    state: LazyListState,
+    isRound: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scrolling by remember(state) { derivedStateOf { state.isScrollInProgress } }
+    var shown by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(scrolling) {
+        if (scrolling) {
+            shown = true
+        } else {
+            delay(750L)
+            shown = false
+        }
+    }
+    val indicatorAlpha by animateFloatAsState(
+        targetValue = if (shown) 1f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "scrollIndicatorAlpha",
+    )
+    if (indicatorAlpha <= 0.01f) return
+    val trackColor = Color(0xFF9BA5AE)
+    val thumbColor = Color(0xFF7EE6CC)
+    Canvas(modifier.fillMaxSize()) {
+        val info = state.layoutInfo
+        val thumb =
+            computeScrollThumb(
+                firstIndex = state.firstVisibleItemIndex,
+                visibleCount = info.visibleItemsInfo.size,
+                totalCount = info.totalItemsCount,
+            ) ?: return@Canvas
+        val (startFrac, spanFrac) = thumb
+        val strokePx = 3.dp.toPx()
+        if (isRound) {
+            val inset = 5.dp.toPx()
+            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+            val topLeft = Offset(inset, inset)
+            val trackStart = -26f
+            val trackSweep = 52f
+            drawArc(
+                color = trackColor.copy(alpha = 0.28f * indicatorAlpha),
+                startAngle = trackStart,
+                sweepAngle = trackSweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+            drawArc(
+                color = thumbColor.copy(alpha = 0.92f * indicatorAlpha),
+                startAngle = trackStart + startFrac * trackSweep,
+                sweepAngle = spanFrac * trackSweep,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+            )
+        } else {
+            val x = size.width - 5.dp.toPx()
+            val trackHeight = size.height * 0.46f
+            val trackTop = (size.height - trackHeight) * 0.5f
+            val trackBottom = trackTop + trackHeight
+            drawLine(
+                color = trackColor.copy(alpha = 0.28f * indicatorAlpha),
+                start = Offset(x, trackTop),
+                end = Offset(x, trackBottom),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+            val thumbTop = trackTop + startFrac * trackHeight
+            val thumbBottom = thumbTop + spanFrac * trackHeight
+            drawLine(
+                color = thumbColor.copy(alpha = 0.92f * indicatorAlpha),
+                start = Offset(x, thumbTop),
+                end = Offset(x, thumbBottom),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}

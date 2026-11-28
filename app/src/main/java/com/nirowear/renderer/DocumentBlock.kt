@@ -27,7 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -348,16 +352,28 @@ private fun CodeHeaderBar(
         }
         Spacer(Modifier.weight(1f))
         if (showCopy) {
-            val copyLabel = resources.getString(com.nirowear.R.string.chat_copy_code)
+            var copied by remember { mutableStateOf(false) }
+            LaunchedEffect(copied) {
+                if (copied) {
+                    kotlinx.coroutines.delay(1800L)
+                    copied = false
+                }
+            }
+            val copyLabel =
+                resources.getString(
+                    if (copied) com.nirowear.R.string.chat_copied_short else com.nirowear.R.string.chat_copy_code,
+                )
             Text(
                 copyLabel,
                 fontSize = 12.sp,
-                color = Color(0xFF7EE6CC),
+                color = if (copied) Color(0xFF8EF0C8) else Color(0xFF7EE6CC),
                 modifier =
                     Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .clickable(role = Role.Button, onClick = onCopy)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                        .clickable(role = Role.Button) {
+                            copied = true
+                            onCopy()
+                        }.padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
     }
