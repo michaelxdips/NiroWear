@@ -78,11 +78,12 @@ class RendererTapAndPanTest {
         val activity = i.startActivitySync(Intent(i.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         try {
             for (direction in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+                val marker = "START_${direction.name}_"
                 i.runOnMainSync {
                     activity.setContent {
                         CompositionLocalProvider(LocalLayoutDirection provides direction) {
                             androidx.wear.compose.material3.MaterialTheme {
-                                DocumentBlock(ContentBlock.Code("", "START_" + "x".repeat(250) + "_END"))
+                                DocumentBlock(ContentBlock.Code("", marker + "x".repeat(250) + "_END"))
                             }
                         }
                     }
@@ -91,10 +92,13 @@ class RendererTapAndPanTest {
                 var scroller: AccessibilityNodeInfo? = null
                 while (SystemClock.uptimeMillis() < deadline) {
                     if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
-                    scroller = nodes(i.uiAutomation.rootInActiveWindow).firstOrNull { node ->
-                        node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+                    val tree = nodes(i.uiAutomation.rootInActiveWindow)
+                    if (tree.any { it.text?.contains(marker) == true }) {
+                        scroller = tree.firstOrNull { node ->
+                            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD }
+                        }
+                        if (scroller != null) break
                     }
-                    if (scroller != null) break
                     SystemClock.sleep(100)
                 }
                 assertNotNull("Missing horizontal scroll action for $direction", scroller)
