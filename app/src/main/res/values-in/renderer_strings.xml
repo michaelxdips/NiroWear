@@ -2,6 +2,9 @@
 <resources>
     <string name="renderer_link_cannot_open">Tautan tidak dapat dibuka</string>
     <string name="renderer_link_no_app">Tidak ada aplikasi yang dapat membuka tautan</string>
+    <string name="renderer_open_host_confirm">Buka tautan di %1$s?</string>
+    <string name="renderer_open_confirm">Buka</string>
+    <string name="renderer_open_cancel">Batal</string>
     <string name="renderer_math_description">Matematika: %1$s</string>
     <string name="renderer_quote">Kutipan</string>
     <string name="renderer_links">Tautan</string>

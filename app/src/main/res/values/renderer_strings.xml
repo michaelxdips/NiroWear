@@ -2,6 +2,9 @@
 <resources>
     <string name="renderer_link_cannot_open">Link cannot be opened</string>
     <string name="renderer_link_no_app">No app available to open link</string>
+    <string name="renderer_open_host_confirm">Open link on %1$s?</string>
+    <string name="renderer_open_confirm">Open</string>
+    <string name="renderer_open_cancel">Cancel</string>
     <string name="renderer_math_description">Math: %1$s</string>
     <string name="renderer_quote">Quote</string>
     <string name="renderer_links">Links</string>

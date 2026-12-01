@@ -1,5 +1,6 @@
 package com.nirowear.renderer
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,5 +35,12 @@ class OpenableLinkTest {
     @Test
     fun embeddedCredentialsAreRejected() {
         assertFalse(isOpenableLink("https://user:pass@example.com"))
+    }
+
+    @Test
+    fun linkHostLabelExtractsHostAndExplicitPort() {
+        assertEquals("example.com", linkHostLabel("https://Example.COM/path?q=1"))
+        assertEquals("192.168.1.50:11434", linkHostLabel("http://192.168.1.50:11434/v1"))
+        assertEquals(null, linkHostLabel("not a url ::"))
     }
 }
