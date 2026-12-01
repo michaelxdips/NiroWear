@@ -25,6 +25,7 @@ concurrency:
 jobs:
   build:
     name: build-and-sign
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -65,7 +66,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           # Same key inputs as ci.yml: everything that can change the toolchain is hashed.
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties', 'gradle/verification-metadata.xml') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Verify release notes exist for tag

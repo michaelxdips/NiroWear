@@ -21,7 +21,8 @@ updates:
       # Majors on a parser, a UI toolkit or the Kotlin plugin change behaviour, not just numbers.
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-      # The reader's rendering contract is pinned to commonmark 0.24.0 + jlatexmath-android 0.2.0.
+      # The reader's rendering contract is pinned to verified commonmark + jlatexmath-android versions;
+      # compose-bom 2026.11.01 requires compileSdk >= 37.1 and is held until platform upgrade (#125).
       - dependency-name: "org.commonmark:*"
       - dependency-name: "ru.noties:jlatexmath-android"
 

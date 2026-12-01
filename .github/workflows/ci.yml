@@ -7,6 +7,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Weekly full Wear OS 5 instrumented suite + lint sweep (#127).
+    - cron: '0 4 * * 1'
   workflow_dispatch:
     inputs:
       full_suite:
@@ -78,7 +81,7 @@ jobs:
             ~/.gradle/wrapper
           # Everything that can change the toolchain is part of the key, so a changed wrapper,
           # daemon JVM or build script cannot be served a stale dependency cache.
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties', 'gradle/verification-metadata.xml') }}
           restore-keys: gradle-${{ runner.os }}-
 
       # Run the full JVM test suite; the check below refuses to let an empty run pass.
@@ -175,7 +178,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-instrumented-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
+          key: gradle-${{ runner.os }}-instrumented-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties', 'gradle/verification-metadata.xml') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Install the emulator and the Wear OS system image
@@ -266,7 +269,7 @@ jobs:
           RAW=app/build/outputs/androidTest-results/connected/debug/smoke.txt
           mkdir -p "$(dirname "$RAW")"
           set +e
-          if [ "${{ inputs.full_suite }}" = "true" ]; then
+          if [ "${{ inputs.full_suite }}" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; then
             adb -s emulator-5554 shell am instrument -w -r \
               -e notAnnotation com.nirowear.HostDrivenGate \
               com.nirowear.test/androidx.test.runner.AndroidJUnitRunner | tee "$RAW"
@@ -281,7 +284,7 @@ jobs:
           # Both sides of the pipe are checked: a broken adb transport and a failed tee both lose the
           # evidence, and a lost record must never be read as a pass.
           test "${PIPE_CODES[0]}" = "0" -a "${PIPE_CODES[1]}" = "0" || { echo "::error::am instrument/tee exited ${PIPE_CODES[*]}"; exit 1; }
-          if [ "${{ inputs.full_suite }}" = "true" ]; then
+          if [ "${{ inputs.full_suite }}" = "true" ] || [ "${{ github.event_name }}" = "schedule" ]; then
             python3 scripts/instrumentation-xml.py "$RAW"
           else
             python3 scripts/instrumentation-xml.py "$RAW" --smoke-classes "$SMOKE"
