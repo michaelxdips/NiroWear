@@ -29,3 +29,9 @@ An enterprise proxy with a platform-installed CA can still decrypt by
 platform design; the app adds no bypass and no exception for it. If a
 provider ever needs pinning, it becomes a per-profile opt-in, not a
 global default — revisiting this ADR.
+
+## Amendment
+
+See [ADR-003 — Per-request cleartext guard for opt-in RFC1918 LAN endpoints](0003-lan-http-cleartext-guard.md)
+for how explicit `OPENAI_COMPATIBLE` LAN `http://` profiles (such as Ollama and LM Studio) are
+enforced via `ProviderHttp`'s fail-closed OkHttp interceptor while blocking all other cleartext.

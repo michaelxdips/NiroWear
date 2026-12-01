@@ -1,6 +1,6 @@
-# NiroWear privacy facts — stable 0.1.0
+# NiroWear privacy facts
 
-Technical disclosure draft, not an approved legal privacy policy or Play Data Safety declaration. Publisher/controller identity, public policy URL, jurisdiction/contact and channel approval remain external prerequisites.
+Technical disclosure summary (see [docs/adr/0002-local-storage-and-keystore-policy.md](../adr/0002-local-storage-and-keystore-policy.md) and [SECURITY.md](../../SECURITY.md)), not an approved legal privacy policy or Play Data Safety declaration. Publisher/controller identity, public policy URL, jurisdiction/contact and channel approval remain external prerequisites.
 
 ## On device
 
@@ -12,15 +12,15 @@ Backup is disabled. Uninstall or clear data removes application history/settings
 
 ## Network
 
-At user request, credentials and conversation context are sent directly to selected provider endpoint for discovery, validation or generation. Release requires HTTPS and platform certificate trust. No separate NiroWear relay/backend or analytics SDK is configured. Provider operator may process, retain or bill requests according to its own terms; third-party endpoint labels do not establish official upstream identity.
+At user request, credentials and recent conversation context (bounded by the 120k-char turn budget) are sent directly to the selected provider endpoint for discovery, validation or generation. Release enforces HTTPS with platform certificate trust everywhere via `ProviderHttp`, except when a user explicitly enables RFC1918 LAN `http://` (`allowLanHttp`) on an `OpenAI-compatible` profile for local gateways (e.g. Ollama / LM Studio; [ADR-003](../adr/0003-lan-http-cleartext-guard.md)). No separate NiroWear relay/backend or analytics SDK is configured. The manifest also declares `ACCESS_NETWORK_STATE`, `CHANGE_NETWORK_STATE`, and `ACCESS_LOCAL_NETWORK` solely so `Set up from phone` can wake and bind `TRANSPORT_WIFI` while pairing is open. Provider operators may process, retain or bill requests according to their own terms; third-party endpoint labels do not establish official upstream identity.
 
-OpenAI generation sets `store=false`; that does not establish universal zero-retention guarantees. Stop cancels local underlying HTTP call and preserves partial content. It does not guarantee remote computation/billing stops. No automatic HTTP request replay is configured.
+OpenAI generation sets `store=false` (and Gemini `store=false`); that does not establish universal zero-retention guarantees. Stop cancels the local underlying HTTP call and preserves partial content. It does not guarantee remote computation/billing stops. No automatic HTTP request replay is configured.
 
 ## Voice and links
 
-Voice input delegates to installed system recognition activity. Its microphone use, remote processing and privacy policy depend on system recognizer; NiroWear has no direct microphone permission in shipping manifest. Actual speech recognition is not accepted on physical hardware yet. Review recognizer-produced text before Send.
+Voice input delegates to the installed system recognition activity. Its microphone use, remote processing and privacy policy depend on the system recognizer; NiroWear has no direct microphone permission in the shipping manifest. Review recognizer-produced text before Send.
 
-External links delegate to Android/Wear handlers. Destination operator receives whatever its handler/navigation sends; NiroWear has no in-app browser. Final Wear/phone destination completion remains unverified in available environment.
+External links delegate to Android/Wear handlers; inline Markdown links show a destination-host confirmation prompt before launching an external handler. Destination operators receive whatever the handler/navigation sends; NiroWear has no in-app browser.
 
 ## Release requirements
 

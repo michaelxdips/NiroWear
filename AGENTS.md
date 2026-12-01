@@ -50,6 +50,7 @@ NiroWear must **not** add, unless explicitly requested later:
 - No oversized chat bubbles or avatars. Assistant output reads like a document, not a messenger bubble.
 - Keyboard and voice are both first-class entry points.
 - Long answers must stay readable.
+- Avoid desktop-only actions with no practical target on a smartwatch (such as general clipboard copy buttons; keep only emergency unsaved-data recovery). Gate optional power-user input modes (such as an in-app LaTeX/math symbol palette) behind a Menu setting toggle.
 
 ## Editing contract
 
@@ -80,6 +81,8 @@ Never create branches.
 
 **Architecture.** Prefer pragmatic Android architecture; avoid over-engineering. Keep one application module unless evidence proves otherwise.
 
+**Wear OS networking / pairing.** Never rely on wireless ADB keeping the Wi-Fi radio awake or on `NetworkInterface.getNetworkInterfaces()` order alone. Explicitly request `TRANSPORT_WIFI` via `ConnectivityManager.requestNetwork()`, read the IPv4 address from `LinkProperties`, exclude Bluetooth/P2P/hotspot/tunnel/CLAT interfaces (`bt-pan`, `p2p*`, `swlan*`, `ap*`, `v4-*`, `wg*`, `epdg*`), and bind/unbind the pairing `Network` cleanly on start and teardown.
+
 Preferred stack: Kotlin, Jetpack Compose, Compose for Wear OS Material 3, Coroutines + Flow/StateFlow, Room, DataStore where useful, OkHttp, kotlinx.serialization, Android Keystore, Gradle Kotlin DSL.
 
 ## Renderer contract
@@ -107,6 +110,8 @@ Partial content must remain visible after interruption.
 ## Verification discipline
 
 Never claim a build, test, emulator or device run succeeded unless it was actually executed and its output read. Quote literal numbers from result files, not from memory.
+
+Verify dependency, CVE, and R8 claims directly against `:app:dependencyInsight`, packaged APK `META-INF/*.properties` / `sdkDependencies.txt`, and `mapping.txt` rather than trusting third-party or summary reports. Verify pairing changes **off wireless ADB** with Bluetooth linked to a phone and Wi-Fi on Auto.
 
 Instrumentation tests are destructive. Guard the device identity before running them, and never run them against a watch holding real credentials or conversations.
 
