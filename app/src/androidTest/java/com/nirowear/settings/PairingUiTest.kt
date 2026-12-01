@@ -257,6 +257,17 @@ class PairingUiTest {
                 click("Add OpenAI")
                 scrollTo("Set up from phone")
                 click("Set up from phone")
+                // Wait for TRANSPORT_WIFI acquisition (or emulator LAN fallback) to start the listener
+                // before scrolling past the QR canvas: "https://" otherwise matches the OpenAI endpoint
+                // URL field while "Starting..." is still displayed.
+                val startDeadline = SystemClock.uptimeMillis() + 20_000
+                var pairingReady = false
+                while (SystemClock.uptimeMillis() < startDeadline && !pairingReady) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    pairingReady = find("Pairing QR code") != null
+                    if (!pairingReady) SystemClock.sleep(150)
+                }
+                assertTrue("Pairing screen did not become ready", pairingReady)
                 // Scroll past the QR canvas so the advertised HTTPS capability URL enters viewport.
                 scrollTo("https://")
                 val end = SystemClock.uptimeMillis() + 10_000
