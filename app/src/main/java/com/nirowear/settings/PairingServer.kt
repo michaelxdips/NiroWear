@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.Closeable
 import java.io.InputStream
+import java.math.BigInteger
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyFactory
@@ -23,7 +24,9 @@ import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.Base64
@@ -486,15 +489,18 @@ internal class PairingServer(
     private fun decodePoint(raw: ByteArray): ECPublicKey? {
         if (raw.size != 65 || raw[0] != 4.toByte()) return null
         val params = (pair.public as ECPublicKey).params
-        val x = java.math.BigInteger(1, raw.copyOfRange(1, 33))
-        val y = java.math.BigInteger(1, raw.copyOfRange(33, 65))
+        val x = BigInteger(1, raw.copyOfRange(1, 33))
+        val y = BigInteger(1, raw.copyOfRange(33, 65))
+        // Checked here rather than left to the provider: an off-curve peer point lets the ECDH step run
+        // on a different curve (invalid-curve attack), and not every platform provider refuses it.
+        if (!isOnCurve(x, y, params)) return null
         return runCatching {
             KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), params)) as ECPublicKey
         }.getOrNull()
     }
 
     private fun uncompressed(key: ECPublicKey): ByteArray {
-        fun fixed(value: java.math.BigInteger): ByteArray {
+        fun fixed(value: BigInteger): ByteArray {
             val raw = value.toByteArray()
             return when {
                 raw.size == 32 -> raw
@@ -557,6 +563,24 @@ internal class PairingServer(
     private fun unb64(text: String): ByteArray = Base64.getUrlDecoder().decode(text)
 
     internal companion object {
+        /**
+         * True when (x, y) is a point of the short Weierstrass curve `y^2 = x^3 + ax + b (mod p)`.
+         *
+         * Coordinates must be reduced into `[0, p)`: without that bound `x + p` satisfies the same
+         * congruence and one point would have two encodings. Only prime-field curves are accepted.
+         */
+        fun isOnCurve(
+            x: BigInteger,
+            y: BigInteger,
+            params: ECParameterSpec,
+        ): Boolean {
+            val p = (params.curve.field as? ECFieldFp)?.p ?: return false
+            if (x.signum() < 0 || y.signum() < 0 || x >= p || y >= p) return false
+            val lhs = (y * y).mod(p)
+            val rhs = (x * x * x + params.curve.a * x + params.curve.b).mod(p)
+            return lhs == rhs
+        }
+
         /**
          * Cap for the whole POST body.
          *
