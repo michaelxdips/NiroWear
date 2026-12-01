@@ -357,7 +357,7 @@ class PairingHostileTest {
         // The capability is single use, and requests are served concurrently now: "check consumed,
         // then assign" would let both of these succeed and persist two profiles from one capability.
         val saves = AtomicInteger(0)
-        val server = PairingServer("127.0.0.1") { saves.incrementAndGet() }.also { it.start() }
+        val server = PairingServer("127.0.0.1", requireSasConfirmation = false) { saves.incrementAndGet() }.also { it.start() }
         try {
             val cap = capability(server.url)
             val aes = sharedKey(server)

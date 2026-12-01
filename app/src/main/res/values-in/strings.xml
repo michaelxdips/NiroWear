@@ -81,6 +81,12 @@
     <string name="provider_pairing_connected">Ponsel terhubung.</string>
     <string name="provider_pairing_troubleshoot">Menunggu ponsel. Gunakan Wi-Fi yang sama, matikan VPN atau Wi-Fi tamu, lalu buka di Chrome atau Safari.</string>
     <string name="provider_pairing_invalid_payload">Ponsel mengirim pengaturan tidak valid. Periksa layar ponsel.</string>
+    <string name="provider_sas_prompt">Cocokkan kode di ponsel:</string>
+    <string name="provider_sas_confirm">Konfirmasi kode</string>
+    <string name="provider_sas_reject">Tolak</string>
+    <string name="provider_sas_confirmed">Kode dikonfirmasi. Selesaikan pengiriman di ponsel Anda.</string>
+    <string name="provider_sas_rejected">Kode ditolak. Muat ulang halaman ponsel atau batalkan.</string>
+    <string name="provider_local_network_denied">Izinkan akses jaringan lokal untuk terhubung melalui Wi-Fi.</string>
     <string name="provider_open_wifi_settings">Pengaturan Wi-Fi</string>
     <string name="provider_allow_lan_http_off">HTTP LAN (IP lokal): Mati</string>
     <string name="provider_allow_lan_http_on">HTTP LAN (IP lokal): Aktif</string>

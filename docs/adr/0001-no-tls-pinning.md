@@ -35,3 +35,7 @@ global default — revisiting this ADR.
 See [ADR-003 — Per-request cleartext guard for opt-in RFC1918 LAN endpoints](0003-lan-http-cleartext-guard.md)
 for how explicit `OPENAI_COMPATIBLE` LAN `http://` profiles (such as Ollama and LM Studio) are
 enforced via `ProviderHttp`'s fail-closed OkHttp interceptor while blocking all other cleartext.
+
+Local LAN pairing (`PairingServer`) authenticates the ephemeral P-256 ECDH session out-of-band via
+an HKDF-SHA256 6-digit Short Authentication String (SAS, `#111`) displayed on both the phone browser
+and the watch screen (`Confirm code` required before `/models` or `/pair` is accepted).

@@ -25,11 +25,14 @@ import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
+import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.util.Base64
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
@@ -84,12 +87,59 @@ internal class PairingServer(
     private val ttlMillis: Long = 300_000L,
     private val initialPreset: PairingPreset? = null,
     private val allowLocalHttp: Boolean = false,
+    private val requireSasConfirmation: Boolean = true,
     private val onFetchModels: ((PairingModelRequest) -> ModelDiscoveryResult)? = null,
     private val onClientConnected: (() -> Unit)? = null,
     private val onClientRejected: ((String) -> Unit)? = null,
+    private val onSasCode: ((String?) -> Unit)? = null,
     private val onAcceptPayload: ((PairingPayload) -> Boolean)? = null,
     private val onPayload: (PairingPayload) -> Unit = {},
 ) : Closeable {
+    private val sasLock = Any()
+    private var pendingSasPub: ByteArray? = null
+    private var pendingSasCode: String? = null
+    private var confirmedSasPub: ByteArray? = null
+    private var rejectedSasPub: ByteArray? = null
+
+    fun confirmSas(expectedCode: String): Boolean =
+        synchronized(sasLock) {
+            val pendingPub = pendingSasPub ?: return false
+            val pendingCode = pendingSasCode ?: return false
+            if (pendingCode != expectedCode) return false
+            confirmedSasPub = pendingPub.copyOf()
+            pendingSasPub = null
+            pendingSasCode = null
+            true
+        }
+
+    fun rejectSas() {
+        synchronized(sasLock) {
+            val target = pendingSasPub ?: confirmedSasPub
+            if (target != null) {
+                rejectedSasPub = target.copyOf()
+            }
+            pendingSasPub = null
+            pendingSasCode = null
+            confirmedSasPub = null
+        }
+        runCatching { onSasCode?.invoke(null) }
+    }
+
+    private fun sasStateFor(pub: ByteArray): String =
+        synchronized(sasLock) {
+            when {
+                confirmedSasPub?.let { MessageDigest.isEqual(it, pub) } == true -> "confirmed"
+                rejectedSasPub?.let { MessageDigest.isEqual(it, pub) } == true -> "rejected"
+                pendingSasPub?.let { MessageDigest.isEqual(it, pub) } == true -> "pending"
+                else -> "unknown"
+            }
+        }
+
+    private fun isSasConfirmed(pub: ByteArray): Boolean =
+        synchronized(sasLock) {
+            confirmedSasPub?.let { MessageDigest.isEqual(it, pub) } == true
+        }
+
     private val token = ByteArray(16).also { SecureRandom().nextBytes(it) }
     private val tokenB64 = b64(token)
     private val pair =
@@ -322,6 +372,14 @@ internal class PairingServer(
                 respond(client, 200, JSON, handshake())
             }
 
+            method == "POST" && path == "$prefix/verify" -> {
+                verifySas(client, body)
+            }
+
+            method == "POST" && path == "$prefix/status" -> {
+                sasStatus(client, body)
+            }
+
             method == "POST" && path == "$prefix/models" -> {
                 fetchModels(client, body)
             }
@@ -405,18 +463,88 @@ internal class PairingServer(
         return root
     }
 
+    /** Registers the phone's ephemeral key and displays a 6-digit SAS code on the watch (#111). */
+    private fun verifySas(
+        client: Socket,
+        body: ByteArray,
+    ) {
+        val root = verifyEnvelope(client, body) ?: return
+        if (root["v"]?.jsonPrimitive?.intOrNull != 1) return respond(client, 400, JSON, """{"ok":false}""")
+        val rawBrowserPub = unb64(root["pub"]?.stringOrNull() ?: return respond(client, 400, JSON, """{"ok":false}"""))
+        val browserKey =
+            decodePoint(rawBrowserPub) ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val agreement = KeyAgreement.getInstance("ECDH")
+        agreement.init(pair.private)
+        agreement.doPhase(browserKey, true)
+        val shared = agreement.generateSecret()
+        val sas =
+            try {
+                derivePairingSas(shared, token, watchPubBytes, rawBrowserPub)
+            } finally {
+                shared.fill(0)
+            }
+        var notifySas: String? = null
+        val (statusCode, state) =
+            synchronized(sasLock) {
+                val confirmed = confirmedSasPub
+                val rejected = rejectedSasPub
+                when {
+                    confirmed != null -> {
+                        if (MessageDigest.isEqual(confirmed, rawBrowserPub)) {
+                            200 to "confirmed"
+                        } else {
+                            409 to "ALREADY_PAIRED_PEER"
+                        }
+                    }
+
+                    rejected != null && MessageDigest.isEqual(rejected, rawBrowserPub) -> {
+                        403 to "SAS_REJECTED"
+                    }
+
+                    else -> {
+                        pendingSasPub = rawBrowserPub.copyOf()
+                        pendingSasCode = sas
+                        notifySas = sas
+                        200 to "pending"
+                    }
+                }
+            }
+        if (statusCode == 409 || statusCode == 403) {
+            return respond(client, statusCode, JSON, """{"ok":false,"code":"$state"}""")
+        }
+        notifySas?.let { code -> runCatching { onSasCode?.invoke(code) } }
+        respond(client, 200, JSON, """{"ok":true,"state":"$state"}""")
+    }
+
+    /** Reports whether the watch user confirmed or rejected this browser's SAS code (#111). */
+    private fun sasStatus(
+        client: Socket,
+        body: ByteArray,
+    ) {
+        val root = verifyEnvelope(client, body) ?: return
+        if (root["v"]?.jsonPrimitive?.intOrNull != 1) return respond(client, 400, JSON, """{"ok":false}""")
+        val rawBrowserPub =
+            runCatching { unb64(root["pub"]?.stringOrNull() ?: return respond(client, 400, JSON, """{"ok":false}""")) }
+                .getOrNull()
+                ?.takeIf { it.size == 65 && it[0] == 4.toByte() }
+                ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val state = sasStateFor(rawBrowserPub)
+        respond(client, 200, JSON, """{"ok":true,"state":"$state"}""")
+    }
+
     /** Encrypted non-consuming model discovery proxy so the browser avoids CORS and plaintext keys. */
     private fun fetchModels(
         client: Socket,
         body: ByteArray,
     ) {
         val root = verifyEnvelope(client, body) ?: return
-        val decrypted =
-            try {
-                decryptJson(root)
-            } catch (_: Exception) {
-                null
-            } ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val outcome = decryptJson(root)
+        when (outcome) {
+            is DecryptOutcome.Invalid -> return respond(client, 400, JSON, """{"ok":false}""")
+            is DecryptOutcome.SasRequired -> return respond(client, 403, JSON, """{"ok":false,"code":"SAS_REQUIRED"}""")
+            is DecryptOutcome.Plain -> Unit
+        }
+        val decrypted = outcome.text
         val request =
             when (val parsed = toModelRequestResult(decrypted)) {
                 is ValidationOutcome.Valid -> {
@@ -430,22 +558,22 @@ internal class PairingServer(
             }
         val fetcher =
             onFetchModels ?: return respond(client, 501, JSON, """{"ok":false,"code":"UNAVAILABLE"}""")
-        val outcome =
+        val discovery =
             runCatching { fetcher(request) }
                 .getOrElse { ModelDiscoveryResult.Unavailable(com.nirowear.provider.ProviderError.PROTOCOL) }
         val response =
-            when (outcome) {
+            when (discovery) {
                 is ModelDiscoveryResult.Models -> {
                     buildJsonObject {
                         put("ok", true)
-                        put("models", JsonArray(outcome.ids.map { JsonPrimitive(it) }))
+                        put("models", JsonArray(discovery.ids.map { JsonPrimitive(it) }))
                     }.toString()
                 }
 
                 is ModelDiscoveryResult.Unavailable -> {
                     buildJsonObject {
                         put("ok", false)
-                        put("code", outcome.error.name)
+                        put("code", discovery.error.name)
                     }.toString()
                 }
             }
@@ -459,12 +587,13 @@ internal class PairingServer(
         val root = verifyEnvelope(client, body) ?: return
         // Only a payload that actually decrypts and validates consumes the session. Marking it
         // consumed before validation let one garbage body burn the TTL and block the real phone.
-        val decrypted =
-            try {
-                decryptJson(root)
-            } catch (_: Exception) {
-                null
-            } ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val outcome = decryptJson(root)
+        when (outcome) {
+            is DecryptOutcome.Invalid -> return respond(client, 400, JSON, """{"ok":false}""")
+            is DecryptOutcome.SasRequired -> return respond(client, 403, JSON, """{"ok":false,"code":"SAS_REQUIRED"}""")
+            is DecryptOutcome.Plain -> Unit
+        }
+        val decrypted = outcome.text
         val payload =
             when (val parsed = toPayloadResult(decrypted)) {
                 is ValidationOutcome.Valid -> {
@@ -487,20 +616,39 @@ internal class PairingServer(
                 return respond(client, 503, JSON, """{"ok":false,"code":"WATCH_SAVE_FAILED"}""")
             }
             respond(client, 200, JSON, """{"ok":true}""")
-            runCatching { onPayload(payload) }
+            if (!closed) runCatching { onPayload(payload) }
         } else {
             respond(client, 200, JSON, """{"ok":true}""")
-            runCatching { onPayload(payload) }
+            if (!closed) runCatching { onPayload(payload) }
         }
     }
 
-    private fun decryptJson(root: JsonObject): String? {
-        if (root["v"]?.jsonPrimitive?.intOrNull != 1) return null
-        val rawBrowserPub = unb64(root["pub"]?.stringOrNull() ?: return null)
-        val browserKey = decodePoint(rawBrowserPub) ?: return null
-        val iv = unb64(root["iv"]?.stringOrNull() ?: return null)
-        val ciphertext = unb64(root["ct"]?.stringOrNull() ?: return null)
-        if (iv.size != 12 || ciphertext.size !in 17..MAX_BODY) return null
+    private sealed interface DecryptOutcome {
+        data object Invalid : DecryptOutcome
+
+        data object SasRequired : DecryptOutcome
+
+        data class Plain(
+            val text: String,
+        ) : DecryptOutcome
+    }
+
+    private fun decryptJson(root: JsonObject): DecryptOutcome {
+        if (root["v"]?.jsonPrimitive?.intOrNull != 1) return DecryptOutcome.Invalid
+        val rawBrowserPub =
+            runCatching { unb64(root["pub"]?.stringOrNull() ?: return DecryptOutcome.Invalid) }.getOrNull()
+                ?: return DecryptOutcome.Invalid
+        val browserKey = decodePoint(rawBrowserPub) ?: return DecryptOutcome.Invalid
+        val iv =
+            runCatching { unb64(root["iv"]?.stringOrNull() ?: return DecryptOutcome.Invalid) }.getOrNull()
+                ?: return DecryptOutcome.Invalid
+        val ciphertext =
+            runCatching { unb64(root["ct"]?.stringOrNull() ?: return DecryptOutcome.Invalid) }.getOrNull()
+                ?: return DecryptOutcome.Invalid
+        if (iv.size != 12 || ciphertext.size !in 17..MAX_BODY) return DecryptOutcome.Invalid
+        if (requireSasConfirmation && !isSasConfirmed(rawBrowserPub)) {
+            return DecryptOutcome.SasRequired
+        }
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(pair.private)
         agreement.doPhase(browserKey, true)
@@ -517,11 +665,13 @@ internal class PairingServer(
                 cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(derivedKey, "AES"), GCMParameterSpec(128, iv))
                 cipher.updateAAD(token)
                 cipher.doFinal(ciphertext)
+            } catch (_: Exception) {
+                return DecryptOutcome.Invalid
             } finally {
                 derivedKey.fill(0)
             }
         return try {
-            String(plain, Charsets.UTF_8)
+            DecryptOutcome.Plain(String(plain, Charsets.UTF_8))
         } finally {
             plain.fill(0)
         }
@@ -626,18 +776,12 @@ internal class PairingServer(
 
     private fun decodePoint(raw: ByteArray): ECPublicKey? {
         if (raw.size != 65 || raw[0] != 4.toByte()) return null
+        val params = (pair.public as ECPublicKey).params
         val x = BigInteger(1, raw.copyOfRange(1, 33))
         val y = BigInteger(1, raw.copyOfRange(33, 65))
-        if (x >= P256_P || y >= P256_P) return null
-        val lhs = y.multiply(y).mod(P256_P)
-        val rhs =
-            x
-                .pow(3)
-                .subtract(x.multiply(THREE))
-                .add(P256_B)
-                .mod(P256_P)
-        if (lhs != rhs) return null
-        val params = (pair.public as ECPublicKey).params
+        // Checked explicitly before KeyFactory/KeyAgreement: an off-curve peer point enables
+        // invalid-curve attacks on providers that omit on-curve validation (PR #134).
+        if (!isOnCurve(x, y, params)) return null
         return runCatching {
             KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), params)) as ECPublicKey
         }.getOrNull()
@@ -751,12 +895,8 @@ internal class PairingServer(
         const val GRACE_MILLIS = 5_000L
         const val REQUEST_MILLIS = 10_000L
 
-        private val P256_P =
-            BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
-        private val P256_B =
-            BigInteger("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b", 16)
-        private val THREE = BigInteger.valueOf(3)
         private val HKDF_INFO_PREFIX = "nirowear-pairing-v1".toByteArray(Charsets.US_ASCII)
+        private val HKDF_SAS_INFO_PREFIX = "nirowear-pairing-sas-v1".toByteArray(Charsets.US_ASCII)
 
         internal val PAIRING_SCRIPT_HASH: String by lazy {
             val start = PAIRING_PAGE.indexOf("<script>") + "<script>".length
@@ -765,6 +905,50 @@ internal class PairingServer(
             val digest = MessageDigest.getInstance("SHA-256").digest(script.toByteArray(Charsets.UTF_8))
             Base64.getEncoder().encodeToString(digest)
         }
+
+        internal fun isOnCurve(
+            x: BigInteger,
+            y: BigInteger,
+            params: ECParameterSpec,
+        ): Boolean {
+            val p = (params.curve.field as? ECFieldFp)?.p ?: return false
+            if (x.signum() < 0 || y.signum() < 0 || x >= p || y >= p) return false
+            val lhs = (y * y).mod(p)
+            val rhs = (x * x * x + params.curve.a * x + params.curve.b).mod(p)
+            return lhs == rhs
+        }
+
+        internal fun derivePairingSas(
+            sharedSecret: ByteArray,
+            salt: ByteArray,
+            watchPub: ByteArray,
+            browserPub: ByteArray,
+        ): String {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(salt, "HmacSHA256"))
+            val prk = mac.doFinal(sharedSecret)
+            var okm = ByteArray(0)
+            return try {
+                mac.init(SecretKeySpec(prk, "HmacSHA256"))
+                mac.update(HKDF_SAS_INFO_PREFIX)
+                mac.update(watchPub)
+                mac.update(browserPub)
+                mac.update(1.toByte())
+                okm = mac.doFinal()
+                val value =
+                    ((okm[0].toLong() and 0xFFL) shl 24) or
+                        ((okm[1].toLong() and 0xFFL) shl 16) or
+                        ((okm[2].toLong() and 0xFFL) shl 8) or
+                        (okm[3].toLong() and 0xFFL)
+                String.format(Locale.US, "%06d", value % 1_000_000L)
+            } finally {
+                prk.fill(0)
+                okm.fill(0)
+            }
+        }
+
+        internal fun formatSasCode(code: String): String =
+            if (code.length == 6) "${code.substring(0, 3)} ${code.substring(3, 6)}" else code
 
         internal fun derivePairingAesKey(
             sharedSecret: ByteArray,
@@ -859,6 +1043,14 @@ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;pad
 .dot{width:7px;height:7px;border-radius:50%;background:var(--warn);flex:none}
 .pill.ready .dot{background:var(--ok);box-shadow:0 0 8px rgba(142,240,200,.65)}
 .pill.err .dot{background:var(--err)}
+.sasBox{margin-bottom:14px;padding:12px 14px;border-radius:13px;background:#101E28;border:1px solid #2A4B63;text-align:center}
+.sasBox.confirmed{background:#102B24;border-color:#266957}
+.sasBox.rejected{background:#2C1418;border-color:#692B34}
+.sasLbl{font-size:12px;font-weight:600;color:#B8C7D9;letter-spacing:.01em}
+.sasCode{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:.12em;color:var(--teal);margin:6px 0 4px}
+.sasBox.confirmed .sasCode{color:var(--ok)}
+.sasBox.rejected .sasCode{color:var(--err)}
+.sasSub{font-size:12px;color:var(--muted)}
 .card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;box-shadow:0 16px 40px rgba(0,0,0,.45)}
 .chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
 .chip{appearance:none;background:var(--inset);color:var(--muted);border:1px solid var(--border);border-radius:9px;padding:8px 4px;font-size:12px;font-weight:600;cursor:pointer;text-align:center;margin:0;width:100%;transition:border-color .15s,background .15s,color .15s}
@@ -907,6 +1099,11 @@ details.sec p{font-size:12.5px;line-height:1.5;color:var(--muted);margin:9px 0 2
  </div>
 </div>
 <div class="pill" id="connPill"><span class="dot"></span><span id="connText">Connecting over local Wi-Fi · ECDH P-256</span></div>
+<div id="sasBox" class="sasBox hidden" aria-live="polite">
+ <div class="sasLbl">Confirm this code on your watch</div>
+ <div class="sasCode" id="sasCode">------</div>
+ <div class="sasSub" id="sasState">Tap Confirm on your watch before sending.</div>
+</div>
 <div class="card">
  <label for="type">Provider</label>
  <div class="chips" id="providerChips" role="group" aria-label="Quick provider">
@@ -930,18 +1127,18 @@ details.sec p{font-size:12.5px;line-height:1.5;color:var(--muted);margin:9px 0 2
   <button id="toggleKey" type="button" class="miniBtn" aria-label="Show API key">Show</button>
   <button id="pasteKey" type="button" class="miniBtn" aria-label="Paste from clipboard">Paste</button>
  </div>
- <button id="fetchModels" type="button" class="secondary"><span id="fetchSpin" class="spin hidden"></span><span id="fetchLabel">Fetch models</span></button>
+ <button id="fetchModels" type="button" class="secondary" disabled><span id="fetchSpin" class="spin hidden"></span><span id="fetchLabel">Fetch models</span></button>
  <div id="modelPickBox" class="hidden">
   <input id="modelFilter" class="hidden" placeholder="Filter fetched models...">
   <select id="models"></select>
  </div>
  <label for="model">Model ID</label><input id="model" placeholder="required — e.g. gpt-4o-mini" autocapitalize="off" spellcheck="false">
- <button id="go" type="button" class="primary">Send to watch</button>
+ <button id="go" type="button" class="primary" disabled>Send to watch</button>
  <div id="out" role="status" aria-live="polite"></div>
 </div>
 <details class="sec">
  <summary>Security &amp; self-signed certificate</summary>
- <p>Same Wi-Fi only. The watch serves its own certificate, so your browser warns that it is not trusted — accept it to load this page. Nothing is sent until you press Fetch models or Send. Encrypted with ECDH P-256 + AES-GCM, but the handshake is unauthenticated — confirm the URL on the watch matches. Prefer manual entry on untrusted networks.</p>
+ <p>Same Wi-Fi only. The watch serves its own certificate, so your browser warns that it is not trusted — accept it to load this page. Nothing is sent until you confirm the 6-digit verification code on the watch and press Fetch models or Send. Encrypted with ECDH P-256 + HKDF-SHA256 + AES-256-GCM; matching the 6-digit code verifies no interceptor sits between your phone and watch.</p>
 </details>
 </div>
 <script>
@@ -956,7 +1153,7 @@ var PRESETS={
  GEMINI:{name:'Gemini',base:'https://generativelanguage.googleapis.com/v1beta'},
  OPENAI_COMPATIBLE:{name:'Custom provider',base:''}
 };
-var ready=null,allModels=[],lastType='OPENAI',sent=false;
+var ready=null,sasConfirmed=false,sasTimer=null,allModels=[],lastType='OPENAI',sent=false;
 // The capability token is the first path segment the user was given. Reading it from our own URL
 // keeps it out of the handshake response, so an unauthenticated caller can never learn it.
 var CAP=decodeURIComponent(location.pathname.split('/')[1]||'');
@@ -1055,6 +1252,42 @@ el('modelFilter').oninput=renderModels;
 el('models').onchange=function(){
  if(el('models').value){el('model').value=el('models').value;}
 };
+function fmtSas(code){return code&&code.length===6?(code.slice(0,3)+' '+code.slice(3)):code;}
+function markSasConfirmed(){
+ if(sasConfirmed)return;
+ sasConfirmed=true;
+ if(sasTimer){clearInterval(sasTimer);sasTimer=null;}
+ el('sasBox').className='sasBox confirmed';
+ el('sasState').textContent='Code confirmed on watch';
+ el('connPill').className='pill ready';
+ el('connText').textContent='Local Wi-Fi · ECDH P-256 + SAS verified';
+ if(!sent){el('fetchModels').disabled=false;el('go').disabled=false;}
+}
+function markSasRejected(){
+ sasConfirmed=false;
+ if(sasTimer){clearInterval(sasTimer);sasTimer=null;}
+ el('sasBox').className='sasBox rejected';
+ el('sasState').textContent='Code rejected on watch. Reload page or restart pairing.';
+ el('connPill').className='pill err';
+ el('connText').textContent='Code rejected on watch';
+ el('fetchModels').disabled=true;
+ el('go').disabled=true;
+}
+async function pollSas(){
+ if(!ready||sasConfirmed||sent)return;
+ try{
+  var body=JSON.stringify({v:1,t:b64u(ready.aad),pub:ready.pub});
+  var r=await fetch('/'+CAP+'/status',{method:'POST',headers:{'Content-Type':'application/json'},body:body});
+  if(r.status===401||r.status===410){
+   if(sasTimer){clearInterval(sasTimer);sasTimer=null;}
+   setStatus('Pairing expired. Restart pairing on the watch.','err');
+   return;
+  }
+  var st=await r.json();
+  if(st&&st.state==='confirmed'){markSasConfirmed();}
+  else if(st&&st.state==='rejected'){markSasRejected();}
+ }catch(ignore){}
+}
 async function init(){
  if(!CAP){throw new Error('missing capability');}
  syncLanOption();
@@ -1077,14 +1310,39 @@ async function init(){
  var prefix=new TextEncoder().encode('nirowear-pairing-v1');
  var info=new Uint8Array(prefix.length+wRaw.length+mRaw.length);
  info.set(prefix,0);info.set(wRaw,prefix.length);info.set(mRaw,prefix.length+wRaw.length);
- var hkdf=await crypto.subtle.importKey('raw',shared,'HKDF',false,['deriveKey']);
+ var hkdf=await crypto.subtle.importKey('raw',shared,'HKDF',false,['deriveKey','deriveBits']);
  var aes=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:unb64u(CAP),info:info},
   hkdf,{name:'AES-GCM',length:256},false,['encrypt']);
- ready={aes:aes,pub:b64u(mRaw),aad:unb64u(CAP)};
- el('connPill').className='pill ready';
- el('connText').textContent='Local Wi-Fi · ECDH P-256 ready';
+ var sasPrefix=new TextEncoder().encode('nirowear-pairing-sas-v1');
+ var sasInfo=new Uint8Array(sasPrefix.length+wRaw.length+mRaw.length);
+ sasInfo.set(sasPrefix,0);sasInfo.set(wRaw,sasPrefix.length);sasInfo.set(mRaw,sasPrefix.length+wRaw.length);
+ var sasBits=new Uint8Array(await crypto.subtle.deriveBits(
+  {name:'HKDF',hash:'SHA-256',salt:unb64u(CAP),info:sasInfo},hkdf,32));
+ var sasNum=(((sasBits[0]<<24)|(sasBits[1]<<16)|(sasBits[2]<<8)|sasBits[3])>>>0)%1000000;
+ var sasCode=String(sasNum).padStart(6,'0');
+ ready={aes:aes,pub:b64u(mRaw),aad:unb64u(CAP),sas:sasCode};
+ el('sasBox').className='sasBox';
+ el('sasCode').textContent=fmtSas(sasCode);
+ var vRes=await fetch('/'+CAP+'/verify',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({v:1,t:b64u(ready.aad),pub:ready.pub})});
+ var vJson=null;try{vJson=await vRes.json();}catch(ignore){}
+ if(!vRes.ok){
+  if(vJson&&vJson.code==='ALREADY_PAIRED_PEER'){throw new Error('paired peer');}
+  if(vJson&&vJson.code==='SAS_REJECTED'){markSasRejected();return;}
+  throw new Error('verify failed');
+ }
+ if(vJson&&vJson.state==='confirmed'){
+  markSasConfirmed();
+ }else{
+  el('connPill').className='pill';
+  el('connText').textContent='Confirm code '+fmtSas(sasCode)+' on watch';
+  sasTimer=setInterval(pollSas,1000);
+ }
 }
 function codeText(code){
+ if(code==='SAS_REQUIRED')return 'Confirm the 6-digit code on your watch first.';
+ if(code==='ALREADY_PAIRED_PEER')return 'Another phone session was already confirmed on the watch. Restart pairing if unexpected.';
+ if(code==='SAS_REJECTED')return 'Code rejected on watch. Reload page or restart pairing.';
  if(code==='HTTPS_REQUIRED')return 'HTTPS is required unless Allow HTTP for local LAN IP is checked for a private 192.168/10/172.16-31 host.';
  if(code==='BASE_IS_ENDPOINT')return 'Enter the API base URL (e.g. /v1), not a full endpoint path.';
  if(code==='INVALID_URL')return 'Enter a valid Base URL without query parameters or credentials.';
@@ -1127,16 +1385,17 @@ function validateFields(requireModel){
  return null;
 }
 function fetchErrorText(code){
- if(code==='INVALID_CREDENTIAL')return 'API key rejected. Enter model ID manually or fix key.';
- if(code==='PERMISSION_DENIED')return 'Provider permission denied. Enter model ID manually.';
- if(code==='NETWORK_UNAVAILABLE')return 'Watch cannot reach provider. Check watch network.';
- if(code==='TIMEOUT')return 'Provider timed out. Enter model ID manually.';
- return 'Models unavailable. Enter model ID manually.';
+ if(code==='SAS_REQUIRED')return 'Confirm the 6-digit code on your watch first.';
+ if(code==='INVALID_CREDENTIAL')return 'Watch is still paired, but the provider rejected the API key. Enter Model ID below or fix key.';
+ if(code==='PERMISSION_DENIED')return 'Watch is still paired, but provider permission was denied. Enter Model ID below.';
+ if(code==='NETWORK_UNAVAILABLE')return 'Watch is still paired, but cannot reach provider over Wi-Fi. Type Model ID below and tap Send to watch.';
+ if(code==='TIMEOUT')return 'Watch is still paired, but provider timed out. Type Model ID below and tap Send to watch.';
+ return 'Watch is still paired, but models are unavailable. Type Model ID below and tap Send to watch.';
 }
 el('fetchModels').onclick=async function(){
  if(sent)return;
  var btn=el('fetchModels'),spin=el('fetchSpin'),lbl=el('fetchLabel');
- if(!ready){setStatus('Still connecting. Wait a moment and try again.','warn');return;}
+ if(!ready||!sasConfirmed){setStatus('Confirm the 6-digit code on your watch first.','warn');return;}
  var localErr=validateFields(false);
  if(localErr){setStatus(localErr,'err');return;}
  var base=el('base').value.trim(),key=el('key').value.trim();
@@ -1166,16 +1425,16 @@ el('fetchModels').onclick=async function(){
  }catch(e){
   if(sent)return;
   clearModels();
-  setStatus('Could not fetch models. Enter model ID manually.','err');
+  setStatus('Watch is still paired, but model lookup failed. Type Model ID below and tap Send to watch.','warn');
  }finally{
   spin.className='spin hidden';
   lbl.textContent='Fetch models';
-  if(!sent)btn.disabled=false;
+  if(!sent&&sasConfirmed)btn.disabled=false;
  }
 };
 el('go').onclick=async function(){
  var btn=el('go'),fetchBtn=el('fetchModels');
- if(!ready){setStatus('Still connecting. Wait a moment and try again.','warn');return;}
+ if(!ready||!sasConfirmed){setStatus('Confirm the 6-digit code on your watch first.','warn');return;}
  var localErr=validateFields(true);
  if(localErr){setStatus(localErr,'err');return;}
  var base=el('base').value.trim(),model=el('model').value.trim(),key=el('key').value.trim();
