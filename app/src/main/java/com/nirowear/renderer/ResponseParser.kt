@@ -206,7 +206,7 @@ object ResponseParser {
             }
             if (end < 0 || (needsSpace && end < line.length && line[end] != ' ')) break
             depth++
-            index = if (end < line.length) end + 1 else line.length
+            index = if (end < line.length && line[end] == ' ') end + 1 else end
             if (depth >= MAX_CONTAINER_DEPTH) {
                 // Drop the REST of the markers, not just the first 48: leaving them lets the library
                 // recurse exactly as far as before (`">".repeat(200_000)` is one marker run with no

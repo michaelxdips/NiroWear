@@ -880,13 +880,14 @@ private fun ChatReader(
                         if (showMathPalette) {
                             keyboardController?.hide()
                         } else {
+                            // Opening the editor or dismissing the math palette focuses once after
+                            // BasicTextField is composed so one tap on Keyboard starts typing (#133).
                             focusRequester.requestFocus()
+                            keyboardController?.show()
                         }
                     }
                     BackHandler(showMathPalette) {
                         showMathPalette = false
-                        focusRequester.requestFocus()
-                        keyboardController?.show()
                     }
                     if (showMathPalette) {
                         val sendReady =
@@ -908,17 +909,11 @@ private fun ChatReader(
                             },
                             onBackToKeyboard = {
                                 showMathPalette = false
-                                focusRequester.requestFocus()
-                                keyboardController?.show()
                             },
                             onSend = { submitEditor() },
                         )
                         return@AnimatedContent
                     }
-                    // Opening the editor used to need a SECOND tap on the field before the IME appeared, which
-                    // is exactly the "wait for the keyboard" step the owner reported. Focus is requested as the
-                    // editor composes, so one tap on Keyboard input starts typing.
-                    LaunchedEffect(Unit) { focusRequester.requestFocus() }
                     Column(
                         // imePadding, not just adjustResize: this app targets SDK 37, so on Android 15+
                         // it is edge-to-edge by default and the IME arrives as an INSET the window no

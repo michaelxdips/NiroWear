@@ -9,12 +9,20 @@
 # Only what is actually needed is declared. Room ships its own consumer rule for the generated
 # *_Impl constructor it looks up by name, and okhttp-android ships one too; the app uses
 # kotlinx.serialization only as a JSON tree API (no @Serializable, so no reflective serializer
-# lookup) and calls JLaTeXMath directly rather than by name.
+# lookup). JLaTeXMath's PredefMacros.<clinit>() looks up NewCommandMacro reflectively via
+# MacroInfo("org.scilab.forge.jlatexmath.NewCommandMacro", "executeMacro", ...) for matrix,
+# pmatrix, bmatrix, cases, aligned, align, and related environments (#133).
 
 # Keep line numbers: a stack trace is the only diagnostic this app can get, since it ships no crash
 # reporter. Renaming the source file is fine and keeps some size back.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# JLaTeXMath reflective macro runner for matrix / cases / aligned environments (has no consumer rules).
+-keep class org.scilab.forge.jlatexmath.NewCommandMacro {
+    public <init>();
+    public java.lang.String executeMacro(org.scilab.forge.jlatexmath.TeXParser, java.lang.String[]);
+}
 
 # Platform SQLite framework driver kept explicitly; Room's AAR consumer rules cover Room itself,
 # and AndroidKeyStore is a framework provider API rather than an app class.

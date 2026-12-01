@@ -152,4 +152,9 @@ class ResponseParserTest {
                 .single() as ContentBlock.Table
         assertEquals("a |", table.rows.single().single().joinToString("") { it.text })
     }
+
+    @Test fun capContainersDoesNotDropFirstTextCharacterOnGluedQuotes() {
+        val paragraph = ResponseParser.parse(">".repeat(95) + "hello").single() as ContentBlock.Paragraph
+        assertEquals("hello", paragraph.content.joinToString("") { it.text })
+    }
 }

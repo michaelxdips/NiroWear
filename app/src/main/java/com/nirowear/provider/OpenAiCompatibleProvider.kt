@@ -210,19 +210,23 @@ class CompatibleStreamDecoder {
                     val refusalEl = delta["refusal"]
                     val reasoningEl = delta["reasoning_content"] ?: delta["reasoning"]
                     val finishEl = choice["finish_reason"]
-                    val extractedContent = extractCompatibleContent(contentEl)
+                    val extractedContent = extractCompatibleContent(contentEl, includeReasoning = false)
+                    val hasContentReasoning =
+                        !extractCompatibleContent(contentEl, includeReasoning = true).isNullOrBlank()
+                    val hasReasoningField =
+                        !extractCompatibleContent(reasoningEl, includeReasoning = true).isNullOrBlank()
                     require(
                         (contentEl == null || contentEl == JsonNull || extractedContent != null) &&
                             (refusalEl == null || refusalEl == JsonNull || refusalEl.stringOrNull() != null) &&
                             (finishEl == null || finishEl == JsonNull || finishEl.stringOrNull() != null),
                     )
                     val text = extractedContent?.takeIf { it.isNotEmpty() } ?: refusalEl.stringOrNull()
-                    val finish = finishEl.stringOrNull()
+                    val finish = finishEl.stringOrNull()?.takeIf { it.isNotBlank() }
                     if (!text.isNullOrEmpty()) hasText = true
                     buildList {
                         if (!text.isNullOrEmpty()) {
                             add(StreamEvent.TextDelta(text))
-                        } else if (finish == null && !extractCompatibleContent(reasoningEl).isNullOrEmpty()) {
+                        } else if (finish == null && (hasContentReasoning || hasReasoningField)) {
                             add(StreamEvent.Working)
                         }
                         when (finish) {
@@ -276,7 +280,10 @@ class CompatibleStreamDecoder {
             listOf(StreamEvent.Failure(ProviderError.PROTOCOL))
         }
 
-    private fun extractCompatibleContent(element: kotlinx.serialization.json.JsonElement?): String? {
+    private fun extractCompatibleContent(
+        element: kotlinx.serialization.json.JsonElement?,
+        includeReasoning: Boolean,
+    ): String? {
         if (element == null || element == JsonNull) return null
         element.stringOrNull()?.let { return it }
         if (element is JsonArray && element.isNotEmpty()) {
@@ -284,11 +291,19 @@ class CompatibleStreamDecoder {
             for (part in element) {
                 val obj = part as? JsonObject ?: return null
                 val partType = obj["type"]?.let { it.stringOrNull() ?: return null }
-                if (partType != null && partType != "text" && partType != "output_text" && partType != "reasoning") {
+                val isReasoningPart = partType == "reasoning" || partType == "thinking"
+                if (partType != null &&
+                    partType != "" &&
+                    partType != "text" &&
+                    partType != "output_text" &&
+                    !isReasoningPart
+                ) {
                     return null
                 }
                 val partText = obj["text"]?.stringOrNull() ?: return null
-                sb.append(partText)
+                if (includeReasoning == isReasoningPart) {
+                    sb.append(partText)
+                }
             }
             return sb.toString()
         }
