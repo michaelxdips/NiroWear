@@ -61,11 +61,24 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-// Decouple fast in-memory UI streaming (50 ms cadence, immediate first token) from durable SQLite
-// checkpoints (1000 ms) so streaming feels responsive while minimizing Room table write churn.
+// Decouple fast in-memory UI streaming from durable SQLite checkpoints, scaling intervals up
+// as the accumulated buffer grows (#119) so long answers avoid quadratic string-copy / DB churn.
 private const val UI_EMIT_INTERVAL_MS = 50L
-private const val UI_EMIT_INTERVAL_NS = UI_EMIT_INTERVAL_MS * 1_000_000L
 private const val CHECKPOINT_INTERVAL_MS = 1000L
+
+internal fun adaptiveUiEmitIntervalMs(length: Int): Long =
+    when {
+        length >= 131_072 -> 300L
+        length >= 32_768 -> 150L
+        else -> UI_EMIT_INTERVAL_MS
+    }
+
+internal fun adaptiveCheckpointIntervalMs(length: Int): Long =
+    when {
+        length >= 131_072 -> 5_000L
+        length >= 32_768 -> 2_500L
+        else -> CHECKPOINT_INTERVAL_MS
+    }
 
 /** Attempts before history gives up and shows the error: 1 s, 2 s, 4 s, then stop. */
 private const val MAX_HISTORY_RETRIES = 3L
@@ -172,6 +185,30 @@ internal fun isLivePersisted(
     // A finalized overlay whose row no longer exists in Room (deleted/truncated) must not be
     // resurrected into the transcript; only an unsaved row still marked STREAMING stays overlaid.
     return !sawId
+}
+
+/** Character budget for conversation history sent on each turn; stored history stays complete. */
+internal const val MAX_CONTEXT_CHARS = 120_000
+
+internal fun trimHistoryForContext(
+    rows: List<StoredMessage>,
+    maxChars: Int = MAX_CONTEXT_CHARS,
+): List<StoredMessage> {
+    if (rows.isEmpty()) return rows
+    var total = 0
+    var start = rows.size
+    for (i in rows.indices.reversed()) {
+        val len = rows[i].rawContent.length
+        if (start < rows.size && total + len > maxChars) break
+        total += len
+        start = i
+    }
+    // Never trim onto a leading ASSISTANT message: Anthropic Messages (and other strict turn APIs)
+    // reject conversations whose first turn is not USER.
+    while (start < rows.lastIndex && rows[start].role != ChatRole.USER.name) {
+        start++
+    }
+    return if (start == 0) rows else rows.subList(start, rows.size)
 }
 
 /** Single-pass merge of the in-memory streaming row onto [rows] for conversation [id]. */
@@ -559,15 +596,23 @@ class ChatViewModel(
                         }
                     currentCoroutineContext().ensureActive()
                     val admitted = chats.snapshot(conversationId)
-                    liveAnswer.value = admitted.last { it.id == newAssistantId }
+                    val assistantRow =
+                        admitted.lastOrNull { it.id == newAssistantId }
+                            ?: throw TurnRefused(FailureToken.SEND_FAILED)
+                    liveAnswer.value = assistantRow
                     streamingBaseRows.value = admitted
-                    val rows = admitted.filter { it.id != newAssistantId && it.rawContent.isNotEmpty() }
+                    val rows =
+                        trimHistoryForContext(
+                            admitted.filter { it.id != newAssistantId && it.rawContent.isNotEmpty() },
+                        )
                     var lastUiPublishNs = 0L
                     var publishedUiLength = 0
                     uiFlusher =
                         launch(Dispatchers.Default) {
                             while (isActive) {
-                                delay(UI_EMIT_INTERVAL_MS)
+                                val intervalMs =
+                                    synchronized(text) { adaptiveUiEmitIntervalMs(text.length) }
+                                delay(intervalMs)
                                 val snapshot =
                                     synchronized(text) {
                                         if (text.length == publishedUiLength) {
@@ -587,7 +632,9 @@ class ChatViewModel(
                         launch(Dispatchers.IO) {
                             var checkpointedLength = 0
                             while (isActive) {
-                                delay(CHECKPOINT_INTERVAL_MS)
+                                val intervalMs =
+                                    synchronized(text) { adaptiveCheckpointIntervalMs(text.length) }
+                                delay(intervalMs)
                                 val content =
                                     synchronized(text) {
                                         if (text.length == checkpointedLength) {
@@ -610,7 +657,12 @@ class ChatViewModel(
                         val provider =
                             app.provider(profile.type)
                                 ?: throw SafeProviderException(ProviderError.PROVIDER_UNSUPPORTED)
-                        val base = Endpoints.normalize(profile.baseUrl, com.nirowear.BuildConfig.DEBUG)
+                        val base =
+                            Endpoints.normalize(
+                                profile.baseUrl,
+                                com.nirowear.BuildConfig.DEBUG,
+                                profile.allowLanHttp && profile.type == ProviderType.OPENAI_COMPATIBLE,
+                            )
                         val continuation =
                             if (profile.type == ProviderType.OPENAI) {
                                 val saved =
@@ -627,15 +679,18 @@ class ChatViewModel(
                                     base,
                                     rows
                                         .mapIndexedNotNull { index, row ->
-                                            saved[row.id]?.let {
-                                                index to
-                                                    Json.parseToJsonElement(it.phases).jsonArray.map { element ->
-                                                        val part = element.jsonObject
-                                                        OpenAiPhase(
-                                                            part.getValue("length").jsonPrimitive.int,
-                                                            part["phase"]?.jsonPrimitive?.contentOrNull,
-                                                        )
-                                                    }
+                                            saved[row.id]?.let { entry ->
+                                                runCatching {
+                                                    val parsed =
+                                                        Json.parseToJsonElement(entry.phases).jsonArray.map { element ->
+                                                            val part = element.jsonObject
+                                                            OpenAiPhase(
+                                                                part.getValue("length").jsonPrimitive.int,
+                                                                part["phase"]?.jsonPrimitive?.contentOrNull,
+                                                            )
+                                                        }
+                                                    index to parsed
+                                                }.getOrNull()
                                             }
                                         }.toMap(),
                                 )
@@ -655,9 +710,11 @@ class ChatViewModel(
                                             synchronized(text) {
                                                 text.append(event.text)
                                                 val now = System.nanoTime()
+                                                val intervalNs =
+                                                    adaptiveUiEmitIntervalMs(text.length) * 1_000_000L
                                                 val thresholdPassed =
                                                     lastUiPublishNs == 0L ||
-                                                        now - lastUiPublishNs >= UI_EMIT_INTERVAL_NS
+                                                        now - lastUiPublishNs >= intervalNs
                                                 if (text.isNotEmpty() && thresholdPassed) {
                                                     lastUiPublishNs = now
                                                     publishedUiLength = text.length

@@ -1,0 +1,30 @@
+# Verification History
+
+Historical device, emulator, and benchmark records preserved from earlier releases (moved from
+[README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
+
+## Release `v0.3.6` baseline (2026-11-28)
+
+- **Watch 2 (`v0.3.6` signed release, `versionCode 22`, `4,181,675 B`, SHA-256 `1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78`)**:
+  - In-place upgrade over `v0.3.5`: `0 FATAL`, non-`DEBUGGABLE`, `nfc_has_nirowear=False`.
+  - Cold start **564 ms** median (`665, 632, 564, 551, 553 ms`; `WaitTime` **577 ms**); warm `HOT` **78 ms** median (`78, 86, 71, 75, 84 ms`; `WaitTime` **82 ms**).
+  - Memory: idle Home **PSS 38,493 KB** (`RSS 120,752 KB`, `SwapPss 375 KB`), post-Providers **PSS 51,852 KB**; `Thermal Status: 0`.
+  - Scroll (Providers 18-swipe `gfxinfo`): **494 frames, 2 janky (0.40%, legacy 0.00%)** (`P50 5 ms / P90/P95/P99 14 ms`; GPU `P50 2 ms / P99 10 ms`).
+- **AVD probes (`nirowear-b`, API 34, `466 x 466 px @ 320 dpi`, SwiftShader)**:
+  - `O4` Room v2 -> v3 migration (200 conversations / 5,000 messages) in **286.48 ms**.
+  - `J5` History search across 5,000 messages (50 queries): **0.53 ms** median, **4.15 ms** P95, **2.298 ms** warm max, **31.028 ms** first cold query; History scroll **2.23%** jank (`494` frames).
+  - `J2` 18-swipe torture fixture scroll: **6.09%** jank (`460` frames); `J4` 4 KB stream parse **0.463 ms** P50 / **1.080 ms** P95.
+
+## Xiaomi Watch 2 hardware runs (2026-11-16 through 2026-11-28)
+
+Measurements recorded on physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `466 x 466 px @ 320 dpi`, `armeabi-v7a`):
+
+| Date & Build | Cold Start | Scroll / Render | Memory / Thermal | Suite & Defects |
+|---|---|---|---|---|
+| **2026-11-28 (`v0.3.5` signed release, `4,148,043 B`)** | **593 ms** median (`WaitTime` **599 ms**; warm HOT **65 ms**) | Providers 18-swipe **665 frames, 1 janky (0.15%)** (`P50 13 ms / P99 14 ms`) | **PSS 40,175 KB**, `RSS 125,224 KB`; `Thermal Status: 0` | `v0.3.4 -> v0.3.5` in-place upgrade `0 FATAL`, `versionCode 21`, non-`DEBUGGABLE` |
+| **2026-11-28 (`v0.3.4` signed release, `4,076,023 B`)** | **520 ms** median (`WaitTime` **526 ms**; warm HOT **64 ms**) | Providers 18-swipe **216 frames, 0 janky (0.00%)** (`P50 5 ms / P99 8 ms`) | **PSS 26,134 KB**, `RSS 107,016 KB`; `Thermal Status: 0` | `v0.3.3 -> v0.3.4` in-place upgrade `0 FATAL`, `versionCode 20` |
+| **2026-11-27 (`v0.3.3` signed release, `4,076,023 B`)** | **516 ms** median (`WaitTime` **550 ms**; warm HOT **79 ms**) | Providers 18-swipe **209 frames, 0 janky (0.00%)** (`P50 5 ms / P99 10 ms`) | **PSS 22,060 KB**, `RSS 107,312 KB`; `Thermal Status: 0` | `v0.3.2 -> v0.3.3` in-place upgrade `0 FATAL`, `versionCode 19` |
+| **2026-11-26 (`v0.3.2` signed release, `3,778,806 B`)** | **721 ms** median (`WaitTime` **728 ms**) | — | — | `InputResultUiTest` **8/8**, `CompatibleChatTest` **4/4**, `ReaderNavigationTest` **7/7**, `PairingUiTest` **1/1**; `#62` & `#84` closed |
+| **2026-11-26 (`v0.3.1` signed release)** | **694 ms** median (warm HOT **71 ms**) | Idle `54` frames (`15 ms` P50, `25 ms` P95) | **PSS 31,575 KB**, `RSS 119,780 KB`; `Thermal Status: 0` | `20` UI/renderer classes + `measuredAnswers...` PASS |
+| **2026-11-17 (`23efc01` debug build)** | **4375.5 ms** median (fixed in `#65`) | Adreno scroll **761 frames, 9 janky (1.18%)** | 20-min stress **PSS 73,642 -> 76,949 KB** | **38/45** per-class sweep (`4` teardown crashes reconciled in `#84`) |
+| **2026-11-16 (`v0.2.1` signed release)** | **723 ms** median | — | — | **25/43** per-class (`11` ADB drops) |

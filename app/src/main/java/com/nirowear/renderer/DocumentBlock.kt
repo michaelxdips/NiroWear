@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
@@ -112,6 +113,15 @@ private fun paragraphDirectionMarker(content: List<InlineContent>): String {
  * the JVM, and the Android stub throws for every URI method there. A target that does not parse is
  * not openable, which is the safe direction — the renderer then does not paint it as tappable.
  */
+internal fun linkHostLabel(target: String): String? =
+    try {
+        val uri = java.net.URI(target)
+        val host = uri.host?.takeIf { it.isNotBlank() }?.lowercase() ?: return null
+        if (uri.port != -1) "$host:${uri.port}" else host
+    } catch (_: java.net.URISyntaxException) {
+        null
+    }
+
 internal fun isOpenableLink(target: String): Boolean =
     try {
         val uri = java.net.URI(target)
@@ -151,7 +161,6 @@ fun DocumentBlock(
     // 8-entry layout cache, so a 40-paragraph answer used to hold 40 caches of the same text. The
     // default keeps the old single-argument call site working; the reader passes its own.
     measurer: TextMeasurer = rememberTextMeasurer(),
-    onCopyCode: ((String) -> Unit)? = null,
 ) {
     when (block) {
         is ContentBlock.Paragraph -> {
@@ -210,11 +219,7 @@ fun DocumentBlock(
 
         is ContentBlock.Code -> {
             Column {
-                CodeHeaderBar(
-                    language = block.language.ifEmpty { null },
-                    showCopy = onCopyCode != null,
-                    onCopy = { onCopyCode?.invoke(block.source) },
-                )
+                CodeHeaderBar(language = block.language.ifEmpty { null })
                 CodeBlockScrollable(block.source)
             }
         }
@@ -336,47 +341,14 @@ internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
     }
 
 @Composable
-private fun CodeHeaderBar(
-    language: String?,
-    showCopy: Boolean,
-    onCopy: () -> Unit,
-) {
-    if (language == null && !showCopy) return
-    val resources = LocalResources.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-    ) {
-        if (language != null) {
-            Text(language, fontSize = 12.sp, color = Color(0xFFAACCCC))
-        }
-        Spacer(Modifier.weight(1f))
-        if (showCopy) {
-            var copied by remember { mutableStateOf(false) }
-            LaunchedEffect(copied) {
-                if (copied) {
-                    kotlinx.coroutines.delay(1800L)
-                    copied = false
-                }
-            }
-            val copyLabel =
-                resources.getString(
-                    if (copied) com.nirowear.R.string.chat_copied_short else com.nirowear.R.string.chat_copy_code,
-                )
-            Text(
-                copyLabel,
-                fontSize = 12.sp,
-                color = if (copied) Color(0xFF8EF0C8) else Color(0xFF7EE6CC),
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(role = Role.Button) {
-                            copied = true
-                            onCopy()
-                        }.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-        }
-    }
+private fun CodeHeaderBar(language: String?) {
+    if (language == null) return
+    Text(
+        language,
+        fontSize = 12.sp,
+        color = Color(0xFFAACCCC),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
+    )
 }
 
 /** Renders horizontally scrollable code with edge fades and slate cue bars only along directions that can pan. */
@@ -406,22 +378,16 @@ private fun CodeBlockScrollable(code: String) {
 internal fun RenderUnitView(
     unit: RenderUnit,
     measurer: TextMeasurer = rememberTextMeasurer(),
-    onCopyCode: ((String) -> Unit)? = null,
-    fullCodeSource: String? = null,
 ) {
     when (unit) {
         is RenderUnit.Whole -> {
-            DocumentBlock(unit.block, measurer, onCopyCode = onCopyCode)
+            DocumentBlock(unit.block, measurer)
         }
 
         is RenderUnit.CodeChunk -> {
             Column {
-                if (unit.key.endsWith("/c0") && (unit.language != null || onCopyCode != null)) {
-                    CodeHeaderBar(
-                        language = unit.language,
-                        showCopy = onCopyCode != null,
-                        onCopy = { onCopyCode?.invoke(fullCodeSource ?: unit.text) },
-                    )
+                if (unit.key.endsWith("/c0") && unit.language != null) {
+                    CodeHeaderBar(language = unit.language)
                 }
                 CodeBlockScrollable(unit.text)
             }
@@ -635,7 +601,7 @@ private fun LinkActions(links: List<String>) {
                         Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                     }
                 },
-            ) { Text(link, maxLines = 2) }
+            ) { Text(link, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
         if (links.size > shown.size) {
             Text(
@@ -685,6 +651,7 @@ private fun InlineRichText(
                     }.toMap()
             }
         }
+    var pendingInlineLink by remember(content) { mutableStateOf<String?>(null) }
     val text =
         remember(content, math, heading, context) {
             buildAnnotatedString {
@@ -713,10 +680,7 @@ private fun InlineRichText(
                             // separate accessible actions when they preserve paragraph flow.
                             withLink(
                                 LinkAnnotation.Clickable(link) {
-                                    openHttpLink(
-                                        context,
-                                        link,
-                                    )?.let { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                                    pendingInlineLink = link
                                 },
                             ) {
                                 append(BIDI_ISOLATE_OPEN)
@@ -733,35 +697,84 @@ private fun InlineRichText(
             }
         }
     val size = headingFontSize(heading)
-    if (inline.isNotEmpty()) {
-        // Compose foundation text supplies inline native math placeholders.
-        androidx.compose.foundation.text.BasicText(
-            text,
-            modifier =
-                modifier.fillMaxWidth().semantics {
-                    if (heading !=
-                        null
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (inline.isNotEmpty()) {
+            // Compose foundation text supplies inline native math placeholders.
+            androidx.compose.foundation.text.BasicText(
+                text,
+                modifier =
+                    Modifier.fillMaxWidth().semantics {
+                        if (heading != null) {
+                            heading()
+                        }
+                    },
+                inlineContent = inline,
+                style = TextStyle(color = Color.White, fontSize = size, lineHeight = 22.sp),
+            )
+        } else {
+            Text(
+                text,
+                modifier =
+                    Modifier.fillMaxWidth().semantics {
+                        if (heading != null) {
+                            heading()
+                        }
+                    },
+                fontSize = size,
+                lineHeight = 22.sp,
+            )
+        }
+        val confirmUrl = pendingInlineLink
+        if (confirmUrl != null) {
+            val hostLabel = linkHostLabel(confirmUrl) ?: confirmUrl
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF161B22))
+                        .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    LocalResources.current.getString(R.string.renderer_open_host_confirm, hostLabel),
+                    fontSize = 12.sp,
+                    color = Color(0xFFD0D7E2),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Button(
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        onClick = {
+                            pendingInlineLink = null
+                            openHttpLink(context, confirmUrl)?.let {
+                                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                            }
+                        },
                     ) {
-                        heading()
+                        Text(
+                            LocalResources.current.getString(R.string.renderer_open_confirm),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
                     }
-                },
-            inlineContent = inline,
-            style = TextStyle(color = Color.White, fontSize = size, lineHeight = 22.sp),
-        )
-    } else {
-        Text(
-            text,
-            modifier =
-                modifier.fillMaxWidth().semantics {
-                    if (heading !=
-                        null
+                    Button(
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        onClick = { pendingInlineLink = null },
                     ) {
-                        heading()
+                        Text(
+                            LocalResources.current.getString(R.string.renderer_open_cancel),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
                     }
-                },
-            fontSize = size,
-            lineHeight = 22.sp,
-        )
+                }
+            }
+        }
     }
 }
 

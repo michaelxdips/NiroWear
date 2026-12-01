@@ -58,7 +58,9 @@
 !THIRD_PARTY_NOTICES.md
 !CONTRIBUTING.md
 !docs/spec/**
+!docs/testing/**
 !docs/adr/**
+!docs/VERIFICATION_HISTORY.md
 !docs/release/PRIVACY.md
 !docs/release/BUILD_AND_RECOVERY.md
 # Published release notes, one file per cut. A pinned name dropped the next release's notes

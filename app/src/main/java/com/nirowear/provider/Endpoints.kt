@@ -13,9 +13,34 @@ object Endpoints {
     private val LOCAL_HTTP_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2")
     private val RESOURCE_SEGMENTS = setOf("messages", "models", "responses", "embeddings", "completions")
 
+    fun isRfc1918Ipv4(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        val octets = IntArray(4)
+        for (i in 0 until 4) {
+            val part = parts[i]
+            if (part.isEmpty() || part.length > 3) return false
+            if (part.length > 1 && part[0] == '0') return false
+            if (!part.all { it in '0'..'9' }) return false
+            val value = part.toIntOrNull() ?: return false
+            if (value !in 0..255) return false
+            octets[i] = value
+        }
+        val a = octets[0]
+        val b = octets[1]
+        return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168)
+    }
+
+    fun isPermittedCleartextHost(
+        host: String,
+        allowLocalHttp: Boolean = false,
+        allowLanHttp: Boolean = false,
+    ): Boolean = (allowLocalHttp && host in LOCAL_HTTP_HOSTS) || (allowLanHttp && isRfc1918Ipv4(host))
+
     fun normalize(
         raw: String,
         allowLocalHttp: Boolean = false,
+        allowLanHttp: Boolean = false,
     ): String {
         val url =
             try {
@@ -26,7 +51,7 @@ object Endpoints {
         require(url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null) {
             "Base URL cannot contain credentials, query or fragment"
         }
-        require(url.isHttps || (allowLocalHttp && url.host in LOCAL_HTTP_HOSTS)) {
+        require(url.isHttps || isPermittedCleartextHost(url.host, allowLocalHttp, allowLanHttp)) {
             "HTTPS required"
         }
         val segments = url.pathSegments.filter { it.isNotEmpty() }.toMutableList()
@@ -62,8 +87,9 @@ object Endpoints {
         base: String,
         resource: String,
         allowLocalHttp: Boolean = false,
+        allowLanHttp: Boolean = false,
     ): HttpUrl =
-        normalize(base, allowLocalHttp)
+        normalize(base, allowLocalHttp, allowLanHttp)
             .toHttpUrl()
             .newBuilder()
             .apply {

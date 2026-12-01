@@ -3,14 +3,14 @@ package com.nirowear.settings
 import com.nirowear.provider.ProviderType
 
 /**
- * Normalizes a pasted or typed API key.
- *
- * `SecretValue` requires printable ASCII only, so one stray newline or zero-width character from a
- * clipboard bridge becomes "Invalid credential format" with no indication of which byte was wrong.
- * Stripping is the correct repair here: no provider key contains whitespace, and the alternative
- * (rejecting the paste) makes the user hunt an invisible character on a 466 px screen.
+ * Trims surrounding whitespace and invisible boundary characters from a pasted or typed API key
+ * without silently mutating interior characters (#145).
  */
-internal fun sanitizeKey(raw: String): String = raw.filter { it.code in 33..126 }
+internal fun sanitizeKey(raw: String): String =
+    raw.trim { it.isWhitespace() || it == '\u200B' || it == '\uFEFF' || it == '\u00A0' }
+
+/** True when [trimmed] contains characters outside printable ASCII 33..126. */
+internal fun hasInvalidKeyChars(trimmed: String): Boolean = trimmed.any { it.code !in 33..126 }
 
 /** Provider implied by a key prefix, or null when the prefix is not distinctive. */
 internal fun providerForKey(key: String): ProviderType? =

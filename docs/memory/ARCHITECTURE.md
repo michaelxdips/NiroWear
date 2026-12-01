@@ -15,10 +15,7 @@ is profile ID plus model ID. Domain owns one system instruction. Adapters map it
 to native fields and reconstruct portable text history, without cross-provider
 opaque metadata. Minimal adapters: validate, listModels, streamChat. OpenAI-native
 Responses is separate from compatible Chat Completions; Gemini/Anthropic native.
-Room v2 auxiliary `openai_phases` preserves original assistant phase/visible-item
-lengths only for matching native OpenAI profile/model/endpoint. Raw history unchanged;
-no opaque reasoning persisted. Successful checkpoint and sidecar commit atomically;
-message deletion cascades. See ADR-021 and PROVIDERS.md for continuation classes.
+Room schema v3 adds `composer_draft` for Back-exit draft recovery alongside `conversations`, `messages`, and `openai_phases`. Requests are trimmed to `MAX_CONTEXT_CHARS` (120k chars, aligned to a USER start turn) while full history remains persisted on disk; see [ADR-002](../adr/0002-local-storage-and-keystore-policy.md). `PairingWifiSession` (`TRANSPORT_WIFI`), `PhoneLauncher` (`RemoteActivityHelper`), and `PairingServer` (300 s TTL, HKDF-SHA256) handle local phone setup; outbound HTTP is fail-closed in `ProviderHttp` (`ADR-003`).
 
 Room owns linear conversations/messages and transactional edit/truncate. DataStore
 owns profiles, selected profile/model and catalog settings. `credentialRef` resolves
@@ -74,10 +71,7 @@ Implemented adapters: compatible Chat Completions, native OpenAI Responses,
 Gemini GenerateContent, Anthropic Messages. NiroApplication routes types directly;
 native adapters share ProviderHttp HTTP/SSE framing but retain independent parsers.
 Compatible transport remains unchanged. No additional registry abstraction required.
-Profiles/catalog settings and secure-save settlement use DataStore; Room stores
-messages only. Each text delta checkpoints raw assistant text; terminal persistence
-runs NonCancellable before generation returns idle. Edit/retry reserve same generation
-admission before destructive history updates, after credential retrieval succeeds.
+Profiles/catalog settings and secure-save settlement use DataStore (including `textSize` and optional `mathKeyboardEnabled`); Room stores messages and `composer_draft`. Streaming decouples adaptive UI emissions (50–300 ms) from durable Room checkpoints (1000–5000 ms); terminal persistence runs `NonCancellable` before generation returns idle. Edit/retry reserve same generation admission before destructive history updates, after credential retrieval succeeds.
 
 ProviderSettings stages fresh encrypted candidates and validates replacements before
 atomic metadata promotion. Rejected/cancelled candidates removed; reference-aware

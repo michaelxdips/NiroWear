@@ -18,9 +18,9 @@ interface LlmProvider {
 }
 ```
 
-- `ProviderProfile` carries ID, type, display name, base URL, selected model ID and `credentialRef` — **never the key**.
-- History is provider-neutral USER/ASSISTANT raw content plus one domain-level system instruction. Each adapter maps that to its own wire fields.
-- Events are `TextDelta`, `Failure`, `Completed`. Add fields only when a feature needs them.
+- `ProviderProfile` carries ID, type, display name, base URL, selected model ID, `credentialRef`, and `allowLanHttp` (`OPENAI_COMPATIBLE` only) — **never the key**.
+- History is provider-neutral USER/ASSISTANT raw content trimmed within a 120k-character request budget (always starting on a USER turn) plus one domain-level system instruction. Each adapter maps that to its own wire fields.
+- Events are `TextDelta`, `Working`, `Truncated`, `OpenAiPhases`, `Failure`, and `Completed`. Add fields only when a feature needs them.
 - Errors are a closed set (`INVALID_CREDENTIAL`, `PERMISSION_DENIED`, `RATE_LIMITED`, `MODEL_UNAVAILABLE`, `NETWORK_UNAVAILABLE`, `TIMEOUT`, `PROTOCOL`, `SERVER`, `HTTP`, …). Each carries user-safe text; no raw provider payload reaches the UI or the log.
 
 ## Completion is protocol-specific
@@ -57,7 +57,7 @@ Rules:
 - No silent fallback model, ever.
 - Use capability metadata, not model-name heuristics.
 - Central URL construction handles slash/version variants; preserve an explicit custom path. Never probe or replay generation across guessed paths.
-- Release requires HTTPS with platform trust. Debug cleartext is limited to local test endpoints.
+- `ProviderHttp` enforces HTTPS with platform trust everywhere except debug localhost or explicit per-profile `allowLanHttp` restricted to literal RFC1918 IPv4 hosts (`10/8`, `172.16/12`, `192.168/16`) on `OPENAI_COMPATIBLE`. See [ADR-003](../adr/0003-lan-http-cleartext-guard.md).
 
 ## Mid-conversation switching
 

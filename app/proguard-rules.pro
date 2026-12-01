@@ -16,6 +16,6 @@
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
 
-# The Keystore and SQLite driver are platform classes reached through reflective factories; their
-# names must survive. (Their AARs' consumer rules cover the library side.)
+# Platform SQLite framework driver kept explicitly; Room's AAR consumer rules cover Room itself,
+# and AndroidKeyStore is a framework provider API rather than an app class.
 -keep class androidx.sqlite.db.framework.** { *; }

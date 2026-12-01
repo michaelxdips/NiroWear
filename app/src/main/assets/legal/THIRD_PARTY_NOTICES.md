@@ -8,7 +8,7 @@ Third-party components retain their own license terms. These notices do not gran
 | Material Keyboard/Voice vectors | [Apache-2.0](MATERIAL_ICONS_LICENSE.txt), [Google attribution and SVG conversion notice](MATERIAL_ICONS_NOTICE.txt) |
 | CommonMark and table/autolink extensions 0.24.0 | [BSD-2-Clause](COMMONMARK-BSD-2-Clause.txt), Copyright 2015 Atlassian Pty Ltd |
 | autolink-java 0.11.0 | [MIT](AUTOLINK-MIT.txt), Copyright 2015 Robin Stocker |
-| ZXing core 3.5.3 (pairing QR encode, and the decoder the JVM test scans the rendered pixels with) | [Apache-2.0](LICENSE-809fa1ed2145.txt), Copyright ZXing Authors |
+| ZXing core 3.5.4 (pairing QR encode, and the decoder the JVM test scans the rendered pixels with) | [Apache-2.0](LICENSE-809fa1ed2145.txt), Copyright ZXing Authors |
 | Kotlin standard library 2.3.21 | [Apache-2.0](KOTLIN-LICENSE.txt), [copyright](KOTLIN-COPYRIGHT.txt), [ThreeTenBP BSD terms](KOTLIN-THREETENBP-BSD-3-Clause.txt), [Boost terms](KOTLIN-BOOST-1.0.txt) |
 | kotlinx.coroutines 1.9.0 | [License](COROUTINES-LICENSE.txt), [NOTICE](COROUTINES-NOTICE.txt) |
 | kotlinx.serialization 1.11.0 | [License](SERIALIZATION-LICENSE.txt), [NOTICE](SERIALIZATION-NOTICE.txt) |
@@ -19,6 +19,6 @@ Third-party components retain their own license terms. These notices do not gran
 
 Public Suffix List source is supplied here and inside the APK. Its MPL obligations do not require publishing independent NiroWear application source.
 
-JLaTeXMath (ru.noties:jlatexmath-android, GPL-2.0) IS bundled in release builds: it typesets LaTeX and its font assets ship under assets/org/scilab/forge/jlatexmath/. The full GPL-2.0 text is packaged at assets/legal/GPL-2.0.txt, the library notice at assets/legal/JLATEXMATH-GPL.txt, and the bundled font licences at assets/legal/JLATEXMATH-OFL.txt, assets/legal/JLATEXMATH-KNUTH-LICENSE.txt and assets/legal/JLATEXMATH-DSROM-LICENSE.txt. MicroTeX is not bundled in this configuration.
+JLaTeXMath (ru.noties:jlatexmath-android:0.2.0, GPL-2.0 with independent-module linking exception) IS bundled in release builds: it typesets LaTeX and its font assets ship under assets/org/scilab/forge/jlatexmath/. The linking exception text in assets/legal/JLATEXMATH-GPL.txt explicitly permits linking this unmodified library with independent modules (NiroWear's MIT source) to distribute the resulting executable (the shipped APK) under NiroWear's terms, while GPL-2.0 governs JLaTeXMath itself. The full GPL-2.0 text is packaged at assets/legal/GPL-2.0.txt, the library notice and corresponding source details at assets/legal/JLATEXMATH-GPL.txt, and the bundled font licences at assets/legal/JLATEXMATH-OFL.txt, assets/legal/JLATEXMATH-KNUTH-LICENSE.txt and assets/legal/JLATEXMATH-DSROM-LICENSE.txt. MicroTeX is not bundled in this configuration.
 
 Keep applicable notices with copies of the application. Only the APK is a manually uploaded release asset; no separate legal ZIP or private audit archive is needed.

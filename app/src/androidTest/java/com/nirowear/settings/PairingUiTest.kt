@@ -217,11 +217,6 @@ class PairingUiTest {
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(mine.private)
         agreement.doPhase(watchKey, true)
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(agreement.generateSecret(), "AES"), GCMParameterSpec(128, iv))
-        cipher.updateAAD(token)
-        val ct = cipher.doFinal(json.toByteArray())
 
         fun fixed(value: java.math.BigInteger): ByteArray {
             val bytes = value.toByteArray()
@@ -233,6 +228,12 @@ class PairingUiTest {
         }
         val point = mine.public as ECPublicKey
         val pub = byteArrayOf(4) + fixed(point.w.affineX) + fixed(point.w.affineY)
+        val derived = PairingServer.derivePairingAesKey(agreement.generateSecret(), token, raw, pub)
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derived, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(token)
+        val ct = cipher.doFinal(json.toByteArray())
         return """{"v":1,"t":"${b64(token)}","pub":"${b64(pub)}","iv":"${b64(iv)}","ct":"${b64(ct)}"}"""
     }
 
@@ -256,6 +257,17 @@ class PairingUiTest {
                 click("Add OpenAI")
                 scrollTo("Set up from phone")
                 click("Set up from phone")
+                // Wait for TRANSPORT_WIFI acquisition (or emulator LAN fallback) to start the listener
+                // before scrolling past the QR canvas: "https://" otherwise matches the OpenAI endpoint
+                // URL field while "Starting..." is still displayed.
+                val startDeadline = SystemClock.uptimeMillis() + 20_000
+                var pairingReady = false
+                while (SystemClock.uptimeMillis() < startDeadline && !pairingReady) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    pairingReady = find("Pairing QR code") != null
+                    if (!pairingReady) SystemClock.sleep(150)
+                }
+                assertTrue("Pairing screen did not become ready", pairingReady)
                 // Scroll past the QR canvas so the advertised HTTPS capability URL enters viewport.
                 scrollTo("https://")
                 val end = SystemClock.uptimeMillis() + 10_000

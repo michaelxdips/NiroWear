@@ -15,7 +15,8 @@ internal fun lanAddress(): String? =
         NetworkInterface
             .getNetworkInterfaces()
             .asSequence()
-            .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !isMobileInterface(it.name) }
+            .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !isNonLanInterface(it.name) }
+            .sortedBy { interfacePriority(it.name) }
             .flatMap { it.inetAddresses.asSequence() }
             .filterIsInstance<Inet4Address>()
             .map { it.hostAddress.orEmpty() }
@@ -34,8 +35,25 @@ internal fun lanAddress(): String? =
  */
 private val MOBILE_INTERFACE_PREFIXES = listOf("rmnet", "ccmni", "pdp", "wwan", "dummy", "tun", "ppp")
 
+private val NON_LAN_INTERFACE_PREFIXES =
+    MOBILE_INTERFACE_PREFIXES +
+        listOf("bt-pan", "p2p", "ap", "swlan", "v4-", "epdg", "iwlan", "wg", "ipsec", "xfrm", "rndis", "ncm", "usb")
+
 internal fun isMobileInterface(name: String): Boolean =
     MOBILE_INTERFACE_PREFIXES.any { name.lowercase().startsWith(it) }
+
+internal fun isNonLanInterface(name: String): Boolean =
+    NON_LAN_INTERFACE_PREFIXES.any { name.lowercase().startsWith(it) }
+
+internal fun interfacePriority(name: String): Int {
+    val lower = name.lowercase()
+    return when {
+        lower.startsWith("wlan") -> 0
+        lower.startsWith("eth") -> 1
+        lower.startsWith("ap") || lower.startsWith("swlan") -> 3
+        else -> 2
+    }
+}
 
 /** True only for RFC1918 / link-local space. A public address earns an extra warning, not a block. */
 internal fun isPrivateAddress(host: String): Boolean {

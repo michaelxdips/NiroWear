@@ -8,6 +8,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full_suite:
+        description: 'Run full instrumented suite on emulator instead of smoke subset'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -61,6 +67,9 @@ jobs:
             echo "sdkmanager still unavailable; relying on the preinstalled platforms"
           fi
 
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
       - name: Cache Gradle
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -68,12 +77,11 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           # Everything that can change the toolchain is part of the key, so a changed wrapper,
-          # daemon JVM, catalog or build script cannot be served a stale dependency cache.
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties', 'gradle/libs.versions.toml') }}
+          # daemon JVM or build script cannot be served a stale dependency cache.
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # The 286-test JVM suite is published as of 2026-11-16, so this step is the gate it always
-      # claimed to be. The check below still refuses to let a run that produced no results pass.
+      # Run the full JVM test suite; the check below refuses to let an empty run pass.
       - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --console=plain
 
@@ -108,6 +116,10 @@ jobs:
 
       - name: Style
         run: ./gradlew :app:ktlintCheck --console=plain
+
+      - name: Verify pairing page script syntax
+        run: |
+          node -e "const fs=require('fs');const s=fs.readFileSync('app/src/main/java/com/nirowear/settings/PairingServer.kt','utf8');const m=[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)];if(m.length<2)process.exit(1);new Function(m[1][1]);console.log('Pairing JS syntax OK, chars:', m[1][1].length);"
 
       - name: Assemble debug and release
         run: ./gradlew :app:assembleDebug :app:assembleRelease --console=plain
@@ -219,11 +231,10 @@ jobs:
           adb shell wm size
           adb shell wm density
 
-      # The PR gate runs a NAMED smoke set, not the whole suite. Two classes do not finish on hardware
-      # (#50) and the full run was still executing 20+ minutes after boot on this AVD; a gate nobody
-      # waits for is not a gate. The full suite stays available through `workflow_dispatch` below and
-      # on the physical watch. Every class named here is one the local hardware run passed.
-      - name: Instrumented tests (smoke subset, #50 full suite is manual)
+      # The PR gate runs a NAMED smoke set (or the full suite on manual `workflow_dispatch` with
+      # `full_suite=true`), avoiding 20+ min PR queue waits while still exercising UI, Room migrations
+      # (#126), and pairing UI tests on the Wear OS 5 AVD.
+      - name: Instrumented tests (smoke subset, or full_suite via workflow_dispatch)
         run: |
           set -euo pipefail
           SMOKE="com.nirowear.chat.CompatibleChatTest"
@@ -234,6 +245,8 @@ jobs:
           SMOKE="$SMOKE,com.nirowear.chat.NativeProviderSwitchTest"
           SMOKE="$SMOKE,com.nirowear.security.ByokPersistenceTest"
           SMOKE="$SMOKE,com.nirowear.settings.SettingsRecoveryTest"
+          SMOKE="$SMOKE,com.nirowear.settings.PairingUiTest"
+          SMOKE="$SMOKE,com.nirowear.chat.OpenAiPhaseStorageTest"
           SMOKE="$SMOKE,com.nirowear.renderer.RendererTapAndPanTest"
           SMOKE="$SMOKE,com.nirowear.renderer.LinkActionsTest"
           echo "smoke classes: $SMOKE"
@@ -253,16 +266,26 @@ jobs:
           RAW=app/build/outputs/androidTest-results/connected/debug/smoke.txt
           mkdir -p "$(dirname "$RAW")"
           set +e
-          adb -s emulator-5554 shell am instrument -w -r -e class "$SMOKE" \
-            -e notAnnotation com.nirowear.HostDrivenGate \
-            com.nirowear.test/androidx.test.runner.AndroidJUnitRunner | tee "$RAW"
+          if [ "${{ inputs.full_suite }}" = "true" ]; then
+            adb -s emulator-5554 shell am instrument -w -r \
+              -e notAnnotation com.nirowear.HostDrivenGate \
+              com.nirowear.test/androidx.test.runner.AndroidJUnitRunner | tee "$RAW"
+          else
+            adb -s emulator-5554 shell am instrument -w -r -e class "$SMOKE" \
+              -e notAnnotation com.nirowear.HostDrivenGate \
+              com.nirowear.test/androidx.test.runner.AndroidJUnitRunner | tee "$RAW"
+          fi
           PIPE_CODES=("${PIPESTATUS[@]}")
           set -e
           echo "pipeline exits: ${PIPE_CODES[*]}"
           # Both sides of the pipe are checked: a broken adb transport and a failed tee both lose the
           # evidence, and a lost record must never be read as a pass.
           test "${PIPE_CODES[0]}" = "0" -a "${PIPE_CODES[1]}" = "0" || { echo "::error::am instrument/tee exited ${PIPE_CODES[*]}"; exit 1; }
-          python3 scripts/instrumentation-xml.py "$RAW" --smoke-classes "$SMOKE"
+          if [ "${{ inputs.full_suite }}" = "true" ]; then
+            python3 scripts/instrumentation-xml.py "$RAW"
+          else
+            python3 scripts/instrumentation-xml.py "$RAW" --smoke-classes "$SMOKE"
+          fi
 
       - name: Collect logcat
         if: always()

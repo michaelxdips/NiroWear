@@ -16,7 +16,39 @@ class LanAddressTest {
     fun mobileInterfacesAreRejected() {
         for (name in listOf("rmnet_data0", "rmnet0", "ccmni0", "pdp0", "wwan0", "dummy0", "tun0", "ppp0")) {
             assertTrue("$name must not be advertised", isMobileInterface(name))
+            assertTrue("$name must be excluded by non-LAN check", isNonLanInterface(name))
         }
+    }
+
+    @Test
+    fun bluetoothP2pClatAndTunnelInterfacesAreExcludedFromLanPairing() {
+        for (name in
+            listOf(
+                "bt-pan",
+                "bt-pan0",
+                "p2p0",
+                "p2p-wlan0-0",
+                "ap0",
+                "swlan0",
+                "v4-rmnet0",
+                "epdg0",
+                "iwlan0",
+                "wg0",
+                "ipsec0",
+                "xfrm0",
+                "rndis0",
+                "ncm0",
+                "usb0",
+            )
+        ) {
+            assertTrue("$name must be excluded from LAN pairing", isNonLanInterface(name))
+        }
+        for (name in listOf("wlan0", "eth0")) {
+            assertFalse("$name must not be excluded as non-LAN", isNonLanInterface(name))
+        }
+        assertTrue("wlan0 must beat eth0", interfacePriority("wlan0") < interfacePriority("eth0"))
+        assertTrue("eth0 must beat ap0", interfacePriority("eth0") < interfacePriority("ap0"))
+        assertTrue("wlan0 must beat ap0", interfacePriority("wlan0") < interfacePriority("ap0"))
     }
 
     @Test

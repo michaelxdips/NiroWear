@@ -54,7 +54,8 @@ object ResponseParser {
                                 return@InlineContentParser ParsedInline.none()
                             }
                             val contentStart = scanner.position()
-                            while (scanner.hasNext() && scanner.peek() != '\n') {
+                            var scanned = 0
+                            while (scanner.hasNext() && scanner.peek() != '\n' && scanned < MAX_INLINE_MATH_SCAN) {
                                 val end = scanner.position()
                                 val found = if (dollar) scanner.next('$') else scanner.next("\\)")
                                 if (found) {
@@ -71,9 +72,14 @@ object ResponseParser {
                                     break
                                 }
                                 if (scanner.next('\\')) {
-                                    if (scanner.hasNext() && scanner.peek() != '\n') scanner.next()
+                                    scanned++
+                                    if (scanner.hasNext() && scanner.peek() != '\n') {
+                                        scanner.next()
+                                        scanned++
+                                    }
                                 } else {
                                     scanner.next()
+                                    scanned++
                                 }
                             }
                             scanner.setPosition(start)
@@ -284,7 +290,15 @@ object ResponseParser {
     private fun splitTableRow(line: String): List<String> {
         var row = line.trim()
         if (row.startsWith("|")) row = row.substring(1)
-        if (row.endsWith("|")) row = row.substring(0, row.length - 1)
+        if (row.endsWith("|")) {
+            var backslashes = 0
+            var i = row.length - 2
+            while (i >= 0 && row[i] == '\\') {
+                backslashes++
+                i--
+            }
+            if (backslashes % 2 == 0) row = row.substring(0, row.length - 1)
+        }
         val cells = mutableListOf<String>()
         val cell = StringBuilder()
         var index = 0
@@ -574,8 +588,26 @@ object ResponseParser {
         return false
     }
 
-    fun parse(source: String): List<ContentBlock> {
-        val normalized = if (source.indexOf('\r') >= 0) source.replace("\r\n", "\n") else source
+    internal fun normalizeLineEndings(source: String): String {
+        if (source.indexOf('\r') < 0) return source
+        val out = StringBuilder(source.length)
+        var i = 0
+        while (i < source.length) {
+            val ch = source[i]
+            if (ch == '\r') {
+                out.append('\n')
+                if (i + 1 < source.length && source[i + 1] == '\n') i++
+            } else {
+                out.append(ch)
+            }
+            i++
+        }
+        return out.toString()
+    }
+
+    fun parse(source: String): List<ContentBlock> = parseNormalized(normalizeLineEndings(source))
+
+    private fun parseNormalized(normalized: String): List<ContentBlock> {
         if (!needsPreScan(normalized)) {
             val fastBlocks = ArrayList<ContentBlock>()
             appendBlocks(parser.parse(normalized), fastBlocks, scanTableOverflow(normalized))
@@ -914,6 +946,7 @@ object ResponseParser {
     internal data class IncrementalParseState(
         val prefix: String,
         val prefixBlocks: List<ContentBlock>,
+        val forcedStreamingSplit: Boolean = false,
     )
 
     /** CommonMark Type 1-5 HTML block openers that may span blank lines (`<textarea>`, `<?`, `<!`, etc.). */
@@ -1003,16 +1036,16 @@ object ResponseParser {
         previous: IncrementalParseState?,
         source: String,
     ): Pair<IncrementalParseState?, List<ContentBlock>> {
-        val normalized = if (source.indexOf('\r') >= 0) source.replace("\r\n", "\n") else source
+        val normalized = normalizeLineEndings(source)
         if (normalized.length < MIN_INCREMENTAL_PREFIX_CHARS) {
-            return null to parse(normalized)
+            return null to parseNormalized(normalized)
         }
         val base =
             if (previous != null &&
                 previous.prefix.isNotEmpty() &&
                 normalized.length > previous.prefix.length &&
                 normalized.startsWith(previous.prefix) &&
-                isSafeIncrementalBoundary(previous.prefix, normalized)
+                (previous.forcedStreamingSplit || isSafeIncrementalBoundary(previous.prefix, normalized))
             ) {
                 previous
             } else {
@@ -1022,25 +1055,49 @@ object ResponseParser {
         // `base.prefix` was already verified free of reference definitions and ends with '\n', so a
         // reference definition can only appear in `tail`. If one appears anywhere, re-parse in full.
         if (tail.indexOf("]:") >= 0 && containsReferenceDef(tail)) {
-            return null to parse(normalized)
+            return null to parseNormalized(normalized)
         }
         val tailCut = findSafePrefixCut(tail)
-        if (base != null && tailCut < MIN_INCREMENTAL_ADVANCE_CHARS) {
-            return base to (base.prefixBlocks + parse(tail))
-        }
         if (tailCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
             val addedPrefix = tail.substring(0, tailCut)
             val rest = tail.substring(tailCut)
-            val addedBlocks = parse(addedPrefix)
+            val addedBlocks = parseNormalized(addedPrefix)
             val nextPrefix = if (base != null) base.prefix + addedPrefix else addedPrefix
             val nextBlocks = if (base != null) base.prefixBlocks + addedBlocks else addedBlocks
-            return IncrementalParseState(nextPrefix, nextBlocks) to (nextBlocks + parse(rest))
+            return IncrementalParseState(nextPrefix, nextBlocks) to (nextBlocks + parseNormalized(rest))
         }
-        return null to parse(normalized)
+        if (tail.length > MAX_INCREMENTAL_TAIL_CHARS) {
+            val fallbackCut = findStreamingFallbackCut(tail)
+            if (fallbackCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                val addedPrefix = tail.substring(0, fallbackCut)
+                val rest = tail.substring(fallbackCut)
+                val addedBlocks = parseNormalized(addedPrefix)
+                val nextPrefix = if (base != null) base.prefix + addedPrefix else addedPrefix
+                val nextBlocks = if (base != null) base.prefixBlocks + addedBlocks else addedBlocks
+                return IncrementalParseState(nextPrefix, nextBlocks, forcedStreamingSplit = true) to
+                    (nextBlocks + parseNormalized(rest))
+            }
+        }
+        if (base != null) {
+            return base to (base.prefixBlocks + parseNormalized(tail))
+        }
+        return null to parseNormalized(normalized)
     }
 
+    private fun findStreamingFallbackCut(tail: String): Int {
+        val searchEnd = (tail.length - STREAMING_TAIL_KEEP_CHARS).coerceAtLeast(MIN_INCREMENTAL_ADVANCE_CHARS)
+        val nl = tail.lastIndexOf('\n', searchEnd)
+        if (nl >= MIN_INCREMENTAL_ADVANCE_CHARS) return nl + 1
+        val space = tail.lastIndexOf(' ', searchEnd)
+        if (space >= MIN_INCREMENTAL_ADVANCE_CHARS) return space + 1
+        return searchEnd
+    }
+
+    private const val MAX_INLINE_MATH_SCAN = 512
     private const val MIN_INCREMENTAL_PREFIX_CHARS = 384
     private const val MIN_INCREMENTAL_ADVANCE_CHARS = 384
+    private const val MAX_INCREMENTAL_TAIL_CHARS = 16_384
+    private const val STREAMING_TAIL_KEEP_CHARS = 2_048
 
     private fun isSafeContinuationStart(ch: Char): Boolean =
         ch != '\n' && ch != ' ' && ch != '\t' && ch != '>' && ch != '-' && ch != '*' &&

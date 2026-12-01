@@ -6,8 +6,8 @@ import org.junit.Assume
 import org.junit.Test
 
 /**
- * TEMPORARY live check, not committed: reads the endpoint, model and key from environment variables
- * so no credential appears in a command line, a file in the repo, or a log line.
+ * Opt-in live provider integration smoke test: reads endpoint, model, and key from environment
+ * variables (`NIROWEAR_LIVE_BASE`, `NIROWEAR_LIVE_KEY`) so no credential ever enters source or logs.
  */
 class LiveProviderSmokeTest {
     private fun report(line: String) {

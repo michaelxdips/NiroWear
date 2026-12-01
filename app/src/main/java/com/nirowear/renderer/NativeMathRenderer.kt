@@ -3,10 +3,14 @@ package com.nirowear.renderer
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.noties.jlatexmath.JLatexMathDrawable
+import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 import kotlin.math.sqrt
 
 /**
@@ -25,6 +29,11 @@ import kotlin.math.sqrt
  */
 object NativeMathRenderer : MathRenderer {
     private val mutex = Mutex() // JLaTeXMath maintains shared parser/font state.
+    private val layoutExecutor =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "nirowear-math-layout").apply { isDaemon = true }
+        }
+    private const val MATH_RENDER_TIMEOUT_MS = 1_500L
 
     /**
      * Last results, most recently used last. JLaTeXMath holds vector `TeXIcon` trees (no Bitmap
@@ -87,7 +96,7 @@ object NativeMathRenderer : MathRenderer {
                     return@withLock (entry as? CacheEntry.Hit)?.drawable
                 }
                 val first =
-                    layout(source, textSizePx) ?: run {
+                    layoutBounded(source, textSizePx) ?: run {
                         rememberMiss(source, textSizePx)
                         return@withLock null
                     }
@@ -112,11 +121,31 @@ object NativeMathRenderer : MathRenderer {
                     rememberMiss(source, textSizePx)
                     return@withLock null
                 }
-                layout(source, scaledSize)?.takeIf { fits(it) }?.let { remember(source, textSizePx, it) }
+                layoutBounded(source, scaledSize)?.takeIf { fits(it) }?.let { remember(source, textSizePx, it) }
                     ?: run {
                         rememberMiss(source, textSizePx)
                         null
                     }
+            }
+        }
+
+    private suspend fun layoutBounded(
+        source: String,
+        textSizePx: Float,
+    ): Drawable? =
+        withTimeoutOrNull(MATH_RENDER_TIMEOUT_MS) {
+            suspendCancellableCoroutine { cont ->
+                val future =
+                    layoutExecutor.submit<Drawable?> {
+                        layout(source, textSizePx)
+                    }
+                cont.invokeOnCancellation { future.cancel(true) }
+                try {
+                    val result = future.get()
+                    if (cont.isActive) cont.resume(result)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(null)
+                }
             }
         }
 

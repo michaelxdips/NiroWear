@@ -48,6 +48,16 @@ jobs:
           if [ -n "${CMDLINE:-}" ]; then echo "$CMDLINE" >> "$GITHUB_PATH"; fi
           ls "$ANDROID_HOME/build-tools" || true
 
+      - name: Accept SDK licences
+        run: |
+          set -euo pipefail
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
       - name: Cache Gradle
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -55,7 +65,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           # Same key inputs as ci.yml: everything that can change the toolchain is hashed.
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties', 'gradle/libs.versions.toml') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties', 'gradle/gradle-daemon-jvm.properties') }}
           restore-keys: gradle-${{ runner.os }}-
 
       - name: Verify release notes exist for tag
@@ -110,6 +120,11 @@ jobs:
           grep -q "certificate DN: CN=NiroWear Release" certs.txt \
             || { echo "::error::the APK is not signed by the release identity"; exit 1; }
           "$BUILD_TOOLS/aapt2" dump badging "$apk" | grep '^package:' | tee package.txt
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            expected_ver="${GITHUB_REF_NAME#v}"
+            grep -q "versionName='${expected_ver}'" package.txt \
+              || { echo "::error::APK versionName does not match tag $GITHUB_REF_NAME"; exit 1; }
+          fi
           sha256sum "$apk" | tee sha256.txt
           echo "### Signed artifact" >> "$GITHUB_STEP_SUMMARY"
           cat package.txt sha256.txt >> "$GITHUB_STEP_SUMMARY"
@@ -122,6 +137,13 @@ jobs:
           name: release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Upload R8 mapping file (#131)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
 
   publish:
     name: publish

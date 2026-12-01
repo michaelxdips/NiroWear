@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <!-- Enforced per-request in ProviderHttp/Endpoints: HTTPS everywhere except debug localhost or explicit RFC1918 LAN HTTP opt-in (see docs/adr/0003-lan-http-cleartext-guard.md). -->
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>

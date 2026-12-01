@@ -9,27 +9,32 @@ import org.junit.Test
 
 class CredentialEntryTest {
     @Test
-    fun sanitizeStripsWhitespaceAndInvisibleCharacters() {
-        // Clipboard bridges routinely append a newline; SecretValue rejects it with a message that
-        // does not name the offending character.
+    fun sanitizeTrimsEdgesOnlyAndFlagsInteriorInvalidChars() {
+        // Boundary newlines/whitespace/BOM/ZWSP from clipboard bridges are trimmed.
         assertEquals("sk-proj-abc", sanitizeKey("sk-proj-abc\n"))
         assertEquals("sk-proj-abc", sanitizeKey(" sk-proj-abc\r\n"))
         assertEquals("sk-proj-abc", sanitizeKey("sk-proj-abc\u200B"))
-        assertEquals("sk-ant-api03-xyz", sanitizeKey("sk-ant-api03-xyz\t"))
+        assertEquals("sk-ant-api03-xyz", sanitizeKey("\uFEFFsk-ant-api03-xyz\t"))
+
+        // Interior invalid characters are preserved so the user can see and fix them (#145).
+        val dirty = sanitizeKey("AIza\u00A0abc")
+        assertEquals("AIza\u00A0abc", dirty)
+        assertTrue(hasInvalidKeyChars(dirty))
+        assertFalse(hasInvalidKeyChars("sk-proj-valid_123"))
     }
 
     @Test
     fun sanitizeKeepsEveryPrintableAsciiCharacter() {
         val key = "sk-" + (33..126).map { it.toChar() }.joinToString("")
         assertEquals(key, sanitizeKey(key))
+        assertFalse(hasInvalidKeyChars(key))
     }
 
     @Test
-    fun sanitizeResultAlwaysSatisfiesSecretValueContract() {
-        // The invariant that matters: whatever the user pastes, the normalized key is storable.
-        listOf("  ", "\n\n", "AIza\u00A0abc", "sk-proj-x\n\n").forEach { raw ->
+    fun cleanTrimmedKeysSatisfySecretValueContract() {
+        listOf("  ", "\n\n", "sk-proj-x\n\n").forEach { raw ->
             val cleaned = sanitizeKey(raw)
-            if (cleaned.isNotEmpty()) {
+            if (cleaned.isNotEmpty() && !hasInvalidKeyChars(cleaned)) {
                 assertTrue(cleaned.all { it.code in 33..126 })
                 com.nirowear.provider.SecretValue(cleaned)
             }

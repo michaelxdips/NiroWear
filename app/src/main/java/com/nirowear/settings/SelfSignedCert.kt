@@ -41,18 +41,15 @@ internal object SelfSignedCert {
     private const val OID_SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
 
     /**
-     * Fixed validity window, deliberately NOT derived from the device clock.
-     *
-     * A Wear OS watch can boot with no real-time clock: `System.currentTimeMillis()` then reads the
-     * epoch, `now - 7 days` lands in 1969, and UTCTime has no way to express that — the two-digit
-     * year is read back as 2069, so the certificate arrives with notBefore AFTER notAfter and the
-     * phone refuses the page with ERR_CERT_DATE_INVALID. The wall clock is not the thing being
-     * asserted here anyway: the certificate is self-signed and unknown to every client, so its dates
-     * carry no trust. A fixed 2020..2049 window is inside UTCTime's range and covers any plausible
-     * phone clock, broken watch clock or not.
+     * Validity bounds: 366 days centered on the device clock when the clock is sane (>= 2025) so
+     * Safari/WebKit (398/825-day cap) and Chrome/Firefox accept it cleanly. When a watch boots at
+     * epoch 0 without RTC sync, falls back to a fixed 365-day UTCTime window (`2026-06-01..2027-06-01`)
+     * so `notBefore` never wraps past `notAfter` into 2069.
      */
-    private val NOT_BEFORE: Instant = Instant.parse("2020-01-01T00:00:00Z")
-    private val NOT_AFTER: Instant = Instant.parse("2049-12-31T23:59:59Z")
+    private val MIN_SANE_CLOCK: Instant = Instant.parse("2025-01-01T00:00:00Z")
+    private val MAX_SANE_CLOCK: Instant = Instant.parse("2048-12-31T00:00:00Z")
+    private val FALLBACK_NOT_BEFORE: Instant = Instant.parse("2026-06-01T00:00:00Z")
+    private val FALLBACK_NOT_AFTER: Instant = Instant.parse("2027-06-01T00:00:00Z")
 
     private val TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'").withZone(ZoneOffset.UTC)
     private val secureRandom = SecureRandom()
@@ -61,17 +58,26 @@ internal object SelfSignedCert {
         keyPair: KeyPair,
         host: String,
         address: InetAddress,
-    ): X509Certificate = parse(encode(keyPair, host, address))
+        now: () -> Instant = Instant::now,
+    ): X509Certificate = parse(encode(keyPair, host, address, now))
 
     /** The DER itself. Separate from [parse] so a test can name the failing bytes, not just the throw. */
     internal fun encode(
         keyPair: KeyPair,
         host: String,
         address: InetAddress,
+        now: () -> Instant = Instant::now,
     ): ByteArray {
+        val current = now()
+        val (notBefore, notAfter) =
+            if (!current.isBefore(MIN_SANE_CLOCK) && !current.isAfter(MAX_SANE_CLOCK)) {
+                current.minusSeconds(86_400L) to current.plusSeconds(365L * 86_400L)
+            } else {
+                FALLBACK_NOT_BEFORE to FALLBACK_NOT_AFTER
+            }
         val algorithm = der(0x30, oid(OID_ECDSA_SHA256))
         val name = der(0x30, der(0x31, der(0x30, oid(OID_CN) + der(0x0C, host.toByteArray(Charsets.UTF_8)))))
-        val validity = der(0x30, utcTime(NOT_BEFORE) + utcTime(NOT_AFTER))
+        val validity = der(0x30, utcTime(notBefore) + utcTime(notAfter))
         val sanEntries =
             if (host == address.hostAddress) {
                 der(0x87, address.address)

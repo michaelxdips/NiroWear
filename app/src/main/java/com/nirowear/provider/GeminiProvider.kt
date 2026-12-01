@@ -141,8 +141,11 @@ class GeminiProvider(
             }
         val url =
             Endpoints
-                .compatible(profile.baseUrl, "models/$model:streamGenerateContent", allowLocalHttp)
-                .newBuilder()
+                .compatible(
+                    profile.baseUrl,
+                    "models/$model:streamGenerateContent",
+                    allowLocalHttp,
+                ).newBuilder()
                 .addQueryParameter("alt", "sse")
                 .build()
         val wire =
@@ -168,10 +171,12 @@ class GeminiProvider(
     private fun authenticated(
         url: HttpUrl,
         secret: SecretValue,
+        allowLanHttp: Boolean = false,
     ) = Request
         .Builder()
         .url(url)
         .header("x-goog-api-key", secret.forRequest())
+        .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, allowLanHttp))
 }
 
 private fun geminiStatusError(

@@ -273,6 +273,7 @@ class AnthropicProvider(
     private fun authenticated(
         url: HttpUrl,
         secret: SecretValue,
+        allowLanHttp: Boolean = false,
     ) = Request
         .Builder()
         .url(url)
@@ -283,6 +284,7 @@ class AnthropicProvider(
         // send Bearer. Neither is wrong — do not "correct" one to the other without reading both.
         .header("x-api-key", secret.forRequest())
         .header("anthropic-version", ANTHROPIC_VERSION)
+        .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, allowLanHttp))
 }
 
 internal class AnthropicStreamDecoder {
@@ -353,8 +355,12 @@ internal class AnthropicStreamDecoder {
                         require(delta.getValue("type").jsonPrimitive.content == "text_delta")
                         val text = delta.getValue("text").jsonPrimitive
                         require(text.isString)
-                        if (text.content.isNotEmpty()) hasText = true
-                        listOf(StreamEvent.TextDelta(text.content))
+                        if (text.content.isNotEmpty()) {
+                            hasText = true
+                            listOf(StreamEvent.TextDelta(text.content))
+                        } else {
+                            emptyList()
+                        }
                     }
                 }
 

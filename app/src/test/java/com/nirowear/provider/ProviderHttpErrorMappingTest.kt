@@ -25,7 +25,12 @@ import java.util.concurrent.atomic.AtomicLong
  *   watch radio for ever while the answer made no progress.
  */
 class ProviderHttpErrorMappingTest {
-    private fun request(url: String) = Request.Builder().url(url).build()
+    private fun request(url: String) =
+        Request
+            .Builder()
+            .url(url)
+            .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp = true))
+            .build()
 
     /**
      * A thinking block is the provider WORKING, and the adapter must say so rather than go silent.
