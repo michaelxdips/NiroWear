@@ -144,4 +144,12 @@ class ResponseParserTest {
         assertNotNull("Non-definition ']:' in prose/code must keep incremental caching active", nextState)
         assertEquals(ResponseParser.parse(source), blocks)
     }
+
+    @Test fun trailingEscapedPipeInTableRowIsPreserved() {
+        val table =
+            ResponseParser
+                .parse("| Expr |\n|---|\n| a \\|\n")
+                .single() as ContentBlock.Table
+        assertEquals("a |", table.rows.single().single().joinToString("") { it.text })
+    }
 }

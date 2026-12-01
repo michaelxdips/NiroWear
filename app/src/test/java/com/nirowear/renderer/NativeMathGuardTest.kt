@@ -121,4 +121,13 @@ class NativeMathGuardTest {
         assertTrue("command-free math takes fast path and stays admitted", NativeMathGuard.isSafe("x^2 + y^2 = r^2"))
         assertFalse("command-free unbalanced braces still refused", NativeMathGuard.isSafe("x^{2 + y"))
     }
+
+    @Test
+    fun escapedBracesAndLineBreakBeforeTextDoNotTriggerLimitsOrForbiddenCommands() {
+        val manyEscapedBraces = "\\{x\\} ".repeat(140)
+        assertTrue("more than 128 escaped braces must pass", NativeMathGuard.isSafe(manyEscapedBraces))
+        assertTrue("LaTeX line break before 'def' (\\\\def) must pass", NativeMathGuard.isSafe("a \\\\def = b"))
+        assertFalse("actual \\def macro must remain blocked", NativeMathGuard.isSafe("\\def\\foo{bar}"))
+        assertFalse("three backslashes before def means newline + \\def, so must block", NativeMathGuard.isSafe("a \\\\\\def\\foo{bar}"))
+    }
 }

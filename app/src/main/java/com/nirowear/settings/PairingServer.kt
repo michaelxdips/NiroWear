@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.Closeable
 import java.io.InputStream
+import java.math.BigInteger
 import java.net.InetAddress
 import java.net.Socket
 import java.security.KeyFactory
@@ -32,6 +34,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.KeyAgreement
+import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -57,6 +60,7 @@ internal data class PairingPayload(
     val baseUrl: String,
     val modelId: String,
     val apiKey: String,
+    val allowLanHttp: Boolean = false,
 )
 
 internal data class PairingPreset(
@@ -64,22 +68,27 @@ internal data class PairingPreset(
     val name: String,
     val baseUrl: String,
     val modelId: String,
+    val allowLanHttp: Boolean = false,
 )
 
 internal data class PairingModelRequest(
     val type: ProviderType,
     val baseUrl: String,
     val apiKey: String,
+    val allowLanHttp: Boolean = false,
 )
 
 internal class PairingServer(
     private val host: String,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val ttlMillis: Long = 120_000,
+    private val ttlMillis: Long = 300_000L,
     private val initialPreset: PairingPreset? = null,
     private val allowLocalHttp: Boolean = false,
     private val onFetchModels: ((PairingModelRequest) -> ModelDiscoveryResult)? = null,
-    private val onPayload: (PairingPayload) -> Unit,
+    private val onClientConnected: (() -> Unit)? = null,
+    private val onClientRejected: ((String) -> Unit)? = null,
+    private val onAcceptPayload: ((PairingPayload) -> Boolean)? = null,
+    private val onPayload: (PairingPayload) -> Unit = {},
 ) : Closeable {
     private val token = ByteArray(16).also { SecureRandom().nextBytes(it) }
     private val tokenB64 = b64(token)
@@ -88,7 +97,10 @@ internal class PairingServer(
             .getInstance("EC")
             .apply { initialize(ECGenParameterSpec("secp256r1")) }
             .generateKeyPair()
-    private val deadline = clock() + ttlMillis
+    private val watchPubBytes = uncompressed(pair.public as ECPublicKey)
+
+    @Volatile private var deadline = clock() + ttlMillis
+    private val clientSeen = AtomicBoolean(false)
 
     // Bound to the address we advertise, not the wildcard: the listener must not be reachable on a
     // tethered or secondary interface the user never saw.
@@ -246,7 +258,7 @@ internal class PairingServer(
         // A per-read timeout alone lets one byte every 1.9 s hold the single worker for hours and
         // outlive the screen. The wall clock is the real bound.
         val requestDeadline = clock() + REQUEST_MILLIS
-        client.soTimeout = 2000
+        client.soTimeout = 5000
         val input = client.getInputStream()
         val head = readHead(input, requestDeadline) ?: return respond(client, 400, TEXT, "bad request")
         val lines = head.split("\r\n")
@@ -275,27 +287,62 @@ internal class PairingServer(
             } else {
                 ByteArray(0)
             }
-        // The whole session lives under an unguessable prefix. A caller without the capability gets
-        // 404 on every route, which is also the honest answer: there is nothing here for them.
-        //
-        // The prefix is compared in CONSTANT TIME. It used to be `path.startsWith(prefix)`, which
-        // returns at the first mismatching byte, so a peer on the same LAN could recover the 128-bit
-        // token by timing the 404s a byte at a time — the later MessageDigest.isEqual in pair() only
-        // protected the POST body after this shortcut had already leaked the prefix.
-        val segment = path.trimStart('/').substringBefore('/')
-        val presentedPrefix = runCatching { unb64(segment) }.getOrNull()
-        val authorised =
-            presentedPrefix != null &&
-                MessageDigest.isEqual(token, presentedPrefix) &&
-                path.length > segment.length + 1
+        // The whole session lives under an unguessable canonical capability prefix, compared in
+        // constant time so non-canonical Base64 aliases and prefix probes are both rejected equally.
         val prefix = "/$tokenB64"
+        val segment = path.trimStart('/').substringBefore('/')
+        val canonicalSegment =
+            MessageDigest.isEqual(
+                tokenB64.toByteArray(Charsets.US_ASCII),
+                segment.toByteArray(Charsets.US_ASCII),
+            )
+        if (method == "GET" && canonicalSegment && path == prefix) {
+            respond(
+                client,
+                302,
+                TEXT,
+                "",
+                extraHeaders = listOf("Location" to "$prefix/"),
+            )
+            return
+        }
+        val authorised = canonicalSegment && path.startsWith("$prefix/")
         when {
-            !authorised -> respond(client, 404, TEXT, "not found")
-            method == "GET" && path == "$prefix/" -> respond(client, 200, HTML, PAIRING_PAGE)
-            method == "GET" && path == "$prefix/handshake" -> respond(client, 200, JSON, handshake())
-            method == "POST" && path == "$prefix/models" -> fetchModels(client, body)
-            method == "POST" && path == "$prefix/pair" -> pair(client, body)
-            else -> respond(client, 404, TEXT, "not found")
+            !authorised -> {
+                respond(client, 404, TEXT, "not found")
+            }
+
+            method == "GET" && path == "$prefix/" -> {
+                markClientConnected()
+                respond(client, 200, HTML, PAIRING_PAGE)
+            }
+
+            method == "GET" && path == "$prefix/handshake" -> {
+                markClientConnected()
+                respond(client, 200, JSON, handshake())
+            }
+
+            method == "POST" && path == "$prefix/models" -> {
+                fetchModels(client, body)
+            }
+
+            method == "POST" && path == "$prefix/pair" -> {
+                pair(client, body)
+            }
+
+            else -> {
+                respond(client, 404, TEXT, "not found")
+            }
+        }
+    }
+
+    private fun markClientConnected() {
+        if (clientSeen.compareAndSet(false, true)) {
+            val now = clock()
+            if (now < deadline && ttlMillis >= 180_000L) {
+                deadline = maxOf(deadline, now + 180_000L)
+            }
+            runCatching { onClientConnected?.invoke() }
         }
     }
 
@@ -307,7 +354,7 @@ internal class PairingServer(
     private fun handshake(): String =
         buildJsonObject {
             put("v", 1)
-            put("pub", b64(uncompressed(pair.public as ECPublicKey)))
+            put("pub", b64(watchPubBytes))
             initialPreset?.let { preset ->
                 put(
                     "preset",
@@ -316,6 +363,7 @@ internal class PairingServer(
                         put("name", preset.name)
                         put("base", preset.baseUrl)
                         put("model", preset.modelId)
+                        put("allowLan", preset.allowLanHttp)
                     },
                 )
             }
@@ -343,9 +391,14 @@ internal class PairingServer(
                     respond(client, 400, JSON, """{"ok":false}""")
                     return null
                 }
-        val presented = runCatching { unb64(root.getValue("t").jsonPrimitive.content) }.getOrNull()
-        // Constant-time, before any crypto work: a wrong token must not even reach ECDH.
-        if (presented == null || !MessageDigest.isEqual(token, presented)) {
+        val presented = root["t"]?.stringOrNull()
+        // Constant-time canonical token check before any crypto work.
+        if (presented == null ||
+            !MessageDigest.isEqual(
+                tokenB64.toByteArray(Charsets.US_ASCII),
+                presented.toByteArray(Charsets.US_ASCII),
+            )
+        ) {
             respond(client, 401, JSON, """{"ok":false}""")
             return null
         }
@@ -358,13 +411,23 @@ internal class PairingServer(
         body: ByteArray,
     ) {
         val root = verifyEnvelope(client, body) ?: return
-        val request =
+        val decrypted =
             try {
-                decryptJson(root)?.let(::toModelRequest)
+                decryptJson(root)
             } catch (_: Exception) {
                 null
+            } ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val request =
+            when (val parsed = toModelRequestResult(decrypted)) {
+                is ValidationOutcome.Valid -> {
+                    parsed.value
+                }
+
+                is ValidationOutcome.Invalid -> {
+                    runCatching { onClientRejected?.invoke(parsed.code) }
+                    return respond(client, 400, JSON, """{"ok":false,"code":"${parsed.code}"}""")
+                }
             }
-        if (request == null) return respond(client, 400, JSON, """{"ok":false}""")
         val fetcher =
             onFetchModels ?: return respond(client, 501, JSON, """{"ok":false,"code":"UNAVAILABLE"}""")
         val outcome =
@@ -396,42 +459,66 @@ internal class PairingServer(
         val root = verifyEnvelope(client, body) ?: return
         // Only a payload that actually decrypts and validates consumes the session. Marking it
         // consumed before validation let one garbage body burn the TTL and block the real phone.
-        val payload =
+        val decrypted =
             try {
-                decryptJson(root)?.let(::toPayload)
+                decryptJson(root)
             } catch (_: Exception) {
                 null
+            } ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val payload =
+            when (val parsed = toPayloadResult(decrypted)) {
+                is ValidationOutcome.Valid -> {
+                    parsed.value
+                }
+
+                is ValidationOutcome.Invalid -> {
+                    runCatching { onClientRejected?.invoke(parsed.code) }
+                    return respond(client, 400, JSON, """{"ok":false,"code":"${parsed.code}"}""")
+                }
             }
-        // One generic 400 for every failure: a decrypt error must not tell an attacker which byte was
-        // wrong, and a rejected payload must never leave a half-written profile behind.
-        if (payload == null) return respond(client, 400, JSON, """{"ok":false}""")
         // Two clients can be served at once, so "check then assign" would let both of them save. Only
         // the winner of this CAS consumes the capability; the loser is refused exactly like a replay.
         if (!consumed.compareAndSet(false, true)) return respond(client, 401, JSON, """{"ok":false}""")
-        // Answer before handing the payload on: the consumer may close the listener from the
-        // callback, and the browser must not lose the confirmation to that race.
-        respond(client, 200, JSON, """{"ok":true}""")
-        runCatching { onPayload(payload) }
+        val acceptor = onAcceptPayload
+        if (acceptor != null) {
+            val accepted = runCatching { acceptor(payload) }.getOrDefault(false)
+            if (!accepted) {
+                consumed.set(false)
+                return respond(client, 503, JSON, """{"ok":false,"code":"WATCH_SAVE_FAILED"}""")
+            }
+            respond(client, 200, JSON, """{"ok":true}""")
+            runCatching { onPayload(payload) }
+        } else {
+            respond(client, 200, JSON, """{"ok":true}""")
+            runCatching { onPayload(payload) }
+        }
     }
 
     private fun decryptJson(root: JsonObject): String? {
         if (root["v"]?.jsonPrimitive?.intOrNull != 1) return null
-        val browserKey = decodePoint(unb64(root.getValue("pub").jsonPrimitive.content)) ?: return null
-        val iv = unb64(root.getValue("iv").jsonPrimitive.content)
-        val ciphertext = unb64(root.getValue("ct").jsonPrimitive.content)
+        val rawBrowserPub = unb64(root["pub"]?.stringOrNull() ?: return null)
+        val browserKey = decodePoint(rawBrowserPub) ?: return null
+        val iv = unb64(root["iv"]?.stringOrNull() ?: return null)
+        val ciphertext = unb64(root["ct"]?.stringOrNull() ?: return null)
         if (iv.size != 12 || ciphertext.size !in 17..MAX_BODY) return null
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(pair.private)
         agreement.doPhase(browserKey, true)
         val shared = agreement.generateSecret()
+        val derivedKey =
+            try {
+                derivePairingAesKey(shared, token, watchPubBytes, rawBrowserPub)
+            } finally {
+                shared.fill(0)
+            }
         val plain =
             try {
                 val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(shared, "AES"), GCMParameterSpec(128, iv))
+                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(derivedKey, "AES"), GCMParameterSpec(128, iv))
                 cipher.updateAAD(token)
                 cipher.doFinal(ciphertext)
             } finally {
-                shared.fill(0)
+                derivedKey.fill(0)
             }
         return try {
             String(plain, Charsets.UTF_8)
@@ -440,23 +527,65 @@ internal class PairingServer(
         }
     }
 
-    private fun toModelRequest(json: String): PairingModelRequest? =
-        runCatching {
+    private sealed interface ValidationOutcome<out T> {
+        data class Valid<T>(
+            val value: T,
+        ) : ValidationOutcome<T>
+
+        data class Invalid(
+            val code: String,
+        ) : ValidationOutcome<Nothing>
+    }
+
+    private fun validationCodeFor(error: Throwable): String =
+        when (error.message) {
+            "HTTPS required" -> "HTTPS_REQUIRED"
+
+            "Enter API base, not request endpoint" -> "BASE_IS_ENDPOINT"
+
+            "Enter valid HTTPS API base URL",
+            "Base URL cannot contain credentials, query or fragment",
+            -> "INVALID_URL"
+
+            "Invalid credential format" -> "INVALID_KEY"
+
+            "base and model required" -> "MODEL_REQUIRED"
+
+            else -> "BAD_PAYLOAD"
+        }
+
+    private fun toModelRequestResult(json: String): ValidationOutcome<PairingModelRequest> =
+        try {
             val root = Json.parseToJsonElement(json).jsonObject
             val rawType = requireNotNull(root["type"].stringOrNull())
             require(rawType.length <= 32)
             val type = ProviderType.valueOf(rawType)
+            val allowLan = (root["allowLan"] as? JsonPrimitive)?.booleanOrNull ?: false
             val baseRaw = requireNotNull(root["base"].stringOrNull()).trim()
-            require(baseRaw.isNotEmpty() && baseRaw.length <= 2048)
-            val normalizedBase = Endpoints.normalize(baseRaw, allowLocalHttp)
+            require(baseRaw.isNotEmpty() && baseRaw.length <= 2048) { "Enter valid HTTPS API base URL" }
+            val normalizedBase =
+                Endpoints.normalize(
+                    baseRaw,
+                    allowLocalHttp,
+                    allowLan && type == ProviderType.OPENAI_COMPATIBLE,
+                )
             val apiKey = requireNotNull(root["key"].stringOrNull())
-            require(apiKey.length <= 8192)
+            require(apiKey.length <= 8192) { "Invalid credential format" }
             SecretValue(apiKey)
-            PairingModelRequest(type = type, baseUrl = normalizedBase, apiKey = apiKey)
-        }.getOrNull()
+            ValidationOutcome.Valid(
+                PairingModelRequest(
+                    type = type,
+                    baseUrl = normalizedBase,
+                    apiKey = apiKey,
+                    allowLanHttp = allowLan && type == ProviderType.OPENAI_COMPATIBLE,
+                ),
+            )
+        } catch (error: Exception) {
+            ValidationOutcome.Invalid(validationCodeFor(error))
+        }
 
-    private fun toPayload(json: String): PairingPayload? =
-        runCatching {
+    private fun toPayloadResult(json: String): ValidationOutcome<PairingPayload> =
+        try {
             val root = Json.parseToJsonElement(json).jsonObject
 
             fun field(
@@ -468,33 +597,54 @@ internal class PairingServer(
                 return value
             }
             val type = ProviderType.valueOf(field("type", 32))
+            val allowLan = (root["allowLan"] as? JsonPrimitive)?.booleanOrNull ?: false
             val baseRaw = field("base", 2048).trim()
             val modelId = field("model", 256).trim()
-            require(baseRaw.isNotEmpty() && modelId.isNotBlank()) { "base and model required" }
-            val normalizedBase = Endpoints.normalize(baseRaw, allowLocalHttp)
+            require(baseRaw.isNotEmpty()) { "Enter valid HTTPS API base URL" }
+            require(modelId.isNotBlank()) { "base and model required" }
+            val normalizedBase =
+                Endpoints.normalize(
+                    baseRaw,
+                    allowLocalHttp,
+                    allowLan && type == ProviderType.OPENAI_COMPATIBLE,
+                )
             val apiKey = field("key", 8192)
             SecretValue(apiKey) // Storage contract stays the gate: throws on non-printable or blank.
-            PairingPayload(
-                type = type,
-                name = field("name", 100).trim(),
-                baseUrl = normalizedBase,
-                modelId = modelId,
-                apiKey = apiKey,
+            ValidationOutcome.Valid(
+                PairingPayload(
+                    type = type,
+                    name = field("name", 100).trim(),
+                    baseUrl = normalizedBase,
+                    modelId = modelId,
+                    apiKey = apiKey,
+                    allowLanHttp = allowLan && type == ProviderType.OPENAI_COMPATIBLE,
+                ),
             )
-        }.getOrNull()
+        } catch (error: Exception) {
+            ValidationOutcome.Invalid(validationCodeFor(error))
+        }
 
     private fun decodePoint(raw: ByteArray): ECPublicKey? {
         if (raw.size != 65 || raw[0] != 4.toByte()) return null
+        val x = BigInteger(1, raw.copyOfRange(1, 33))
+        val y = BigInteger(1, raw.copyOfRange(33, 65))
+        if (x >= P256_P || y >= P256_P) return null
+        val lhs = y.multiply(y).mod(P256_P)
+        val rhs =
+            x
+                .pow(3)
+                .subtract(x.multiply(THREE))
+                .add(P256_B)
+                .mod(P256_P)
+        if (lhs != rhs) return null
         val params = (pair.public as ECPublicKey).params
-        val x = java.math.BigInteger(1, raw.copyOfRange(1, 33))
-        val y = java.math.BigInteger(1, raw.copyOfRange(33, 65))
         return runCatching {
             KeyFactory.getInstance("EC").generatePublic(ECPublicKeySpec(ECPoint(x, y), params)) as ECPublicKey
         }.getOrNull()
     }
 
     private fun uncompressed(key: ECPublicKey): ByteArray {
-        fun fixed(value: java.math.BigInteger): ByteArray {
+        fun fixed(value: BigInteger): ByteArray {
             val raw = value.toByteArray()
             return when {
                 raw.size == 32 -> raw
@@ -510,16 +660,43 @@ internal class PairingServer(
         code: Int,
         type: String,
         body: String,
+        extraHeaders: List<Pair<String, String>> = emptyList(),
     ) {
         val bytes = body.toByteArray(Charsets.UTF_8)
+        val reason =
+            when (code) {
+                200 -> "OK"
+                302 -> "Found"
+                else -> "Error"
+            }
         val header =
-            "HTTP/1.1 $code ${if (code == 200) "OK" else "Error"}\r\n" +
-                "Content-Type: $type\r\nContent-Length: ${bytes.size}\r\n" +
-                "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+            buildString {
+                append("HTTP/1.1 ")
+                    .append(code)
+                    .append(' ')
+                    .append(reason)
+                    .append("\r\n")
+                append("Content-Type: ").append(type).append("\r\n")
+                append("Content-Length: ").append(bytes.size).append("\r\n")
+                append("Cache-Control: no-store\r\n")
+                append("X-Content-Type-Options: nosniff\r\n")
+                append("Referrer-Policy: no-referrer\r\n")
+                append("X-Frame-Options: DENY\r\n")
+                if (type == HTML) {
+                    append(
+                        "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; " +
+                            "script-src 'sha256-$PAIRING_SCRIPT_HASH'; img-src data:; connect-src 'self'\r\n",
+                    )
+                }
+                for ((k, v) in extraHeaders) {
+                    append(k).append(": ").append(v).append("\r\n")
+                }
+                append("Connection: close\r\n\r\n")
+            }
         runCatching {
             client.getOutputStream().apply {
                 write(header.toByteArray(Charsets.US_ASCII))
-                write(bytes)
+                if (bytes.isNotEmpty()) write(bytes)
                 flush()
             }
         }
@@ -572,7 +749,43 @@ internal class PairingServer(
         const val MAX_BODY = 16 * 1024
         const val MAX_HEAD = 8192
         const val GRACE_MILLIS = 5_000L
-        const val REQUEST_MILLIS = 5_000L
+        const val REQUEST_MILLIS = 10_000L
+
+        private val P256_P =
+            BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
+        private val P256_B =
+            BigInteger("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b", 16)
+        private val THREE = BigInteger.valueOf(3)
+        private val HKDF_INFO_PREFIX = "nirowear-pairing-v1".toByteArray(Charsets.US_ASCII)
+
+        internal val PAIRING_SCRIPT_HASH: String by lazy {
+            val start = PAIRING_PAGE.indexOf("<script>") + "<script>".length
+            val end = PAIRING_PAGE.indexOf("</script>", start)
+            val script = PAIRING_PAGE.substring(start, end)
+            val digest = MessageDigest.getInstance("SHA-256").digest(script.toByteArray(Charsets.UTF_8))
+            Base64.getEncoder().encodeToString(digest)
+        }
+
+        internal fun derivePairingAesKey(
+            sharedSecret: ByteArray,
+            salt: ByteArray,
+            watchPub: ByteArray,
+            browserPub: ByteArray,
+        ): ByteArray {
+            val mac = Mac.getInstance("HmacSHA256")
+            mac.init(SecretKeySpec(salt, "HmacSHA256"))
+            val prk = mac.doFinal(sharedSecret)
+            return try {
+                mac.init(SecretKeySpec(prk, "HmacSHA256"))
+                mac.update(HKDF_INFO_PREFIX)
+                mac.update(watchPub)
+                mac.update(browserPub)
+                mac.update(1.toByte())
+                mac.doFinal()
+            } finally {
+                prk.fill(0)
+            }
+        }
 
         /**
          * Handler threads allowed at once.
@@ -655,6 +868,8 @@ input,select{width:100%;padding:11px 12px;font-size:15px;border-radius:10px;bord
 input:focus,select:focus{border-color:var(--teal)}
 .keyRow{display:flex;gap:6px;align-items:stretch}
 .keyRow input{flex:1;min-width:0}
+.chkRow{display:flex;align-items:flex-start;gap:8px;margin-top:10px;font-size:12px;color:var(--muted);line-height:1.35}
+.chkRow input{width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--teal)}
 .miniBtn{width:auto;margin:0;padding:0 11px;border-radius:10px;border:1px solid var(--border);background:#18212B;color:#CFE7E1;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
 .miniBtn:hover{border-color:var(--border-hi)}
 button.primary{width:100%;margin-top:18px;padding:13px 16px;font-size:15.5px;border-radius:11px;border:0;background:var(--teal);color:var(--teal-ink);font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -708,6 +923,7 @@ details.sec p{font-size:12.5px;line-height:1.5;color:var(--muted);margin:9px 0 2
  </select>
  <label for="name">Name</label><input id="name" value="OpenAI">
  <label for="base">Base URL</label><input id="base" value="https://api.openai.com/v1" inputmode="url" autocapitalize="off" spellcheck="false">
+ <div id="allowLanRow" class="chkRow hidden"><input id="allowLan" type="checkbox"><label for="allowLan" style="margin:0;color:var(--muted);font-weight:500">Allow HTTP for local LAN IP (e.g. Ollama / LM Studio)</label></div>
  <label for="key">API key</label>
  <div class="keyRow">
   <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key">
@@ -787,6 +1003,11 @@ async function encryptBody(obj){
   ready.aes,new TextEncoder().encode(JSON.stringify(obj)));
  return JSON.stringify({v:1,t:b64u(ready.aad),pub:ready.pub,iv:b64u(iv),ct:b64u(ct)});
 }
+function syncLanOption(){
+ var show=el('type').value==='OPENAI_COMPATIBLE';
+ el('allowLanRow').className=show?'chkRow':'chkRow hidden';
+ if(!show){el('allowLan').checked=false;}
+}
 function onTypeChange(){
  var next=el('type').value;
  var prevP=PRESETS[lastType]||{name:'',base:''};
@@ -796,6 +1017,7 @@ function onTypeChange(){
  if(!b||b===prevP.base){el('base').value=nextP.base;}
  lastType=next;
  syncChips(next);
+ syncLanOption();
  clearModels();
 }
 el('type').onchange=onTypeChange;
@@ -835,23 +1057,74 @@ el('models').onchange=function(){
 };
 async function init(){
  if(!CAP){throw new Error('missing capability');}
+ syncLanOption();
  var hs=await (await fetch('/'+CAP+'/handshake')).json();
  if(hs.preset&&PRESETS[hs.preset.type]){
   el('type').value=hs.preset.type;
   lastType=hs.preset.type;
   syncChips(hs.preset.type);
+  syncLanOption();
   if(hs.preset.name){el('name').value=hs.preset.name;}
   if(typeof hs.preset.base==='string'){el('base').value=hs.preset.base;}
   if(hs.preset.model){el('model').value=hs.preset.model;}
+  if(hs.preset.allowLan){el('allowLan').checked=true;}
  }
  var wp=await crypto.subtle.importKey('raw',unb64u(hs.pub),{name:'ECDH',namedCurve:'P-256'},false,[]);
  var mine=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
  var shared=await crypto.subtle.deriveBits({name:'ECDH',public:wp},mine.privateKey,256);
- var aes=await crypto.subtle.importKey('raw',shared,{name:'AES-GCM'},false,['encrypt']);
- ready={aes:aes,pub:b64u(await crypto.subtle.exportKey('raw',mine.publicKey)),
-  aad:unb64u(CAP)};
+ var wRaw=unb64u(hs.pub);
+ var mRaw=new Uint8Array(await crypto.subtle.exportKey('raw',mine.publicKey));
+ var prefix=new TextEncoder().encode('nirowear-pairing-v1');
+ var info=new Uint8Array(prefix.length+wRaw.length+mRaw.length);
+ info.set(prefix,0);info.set(wRaw,prefix.length);info.set(mRaw,prefix.length+wRaw.length);
+ var hkdf=await crypto.subtle.importKey('raw',shared,'HKDF',false,['deriveKey']);
+ var aes=await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:unb64u(CAP),info:info},
+  hkdf,{name:'AES-GCM',length:256},false,['encrypt']);
+ ready={aes:aes,pub:b64u(mRaw),aad:unb64u(CAP)};
  el('connPill').className='pill ready';
  el('connText').textContent='Local Wi-Fi · ECDH P-256 ready';
+}
+function codeText(code){
+ if(code==='HTTPS_REQUIRED')return 'HTTPS is required unless Allow HTTP for local LAN IP is checked for a private 192.168/10/172.16-31 host.';
+ if(code==='BASE_IS_ENDPOINT')return 'Enter the API base URL (e.g. /v1), not a full endpoint path.';
+ if(code==='INVALID_URL')return 'Enter a valid Base URL without query parameters or credentials.';
+ if(code==='INVALID_KEY')return 'API key contains spaces or invalid characters.';
+ if(code==='MODEL_REQUIRED')return 'Model ID is required.';
+ if(code==='WATCH_SAVE_FAILED')return 'Watch could not save settings. Keep Pairing open and retry.';
+ return 'Rejected. Check Base URL/key or restart pairing.';
+}
+function isLanIp(h){
+ var p=h.split('.');if(p.length!==4)return false;
+ var a=Number(p[0]),b=Number(p[1]);
+ for(var i=0;i<4;i++){if(!/^(0|[1-9]\d{0,2})$/.test(p[i])||Number(p[i])>255)return false;}
+ return a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168);
+}
+function validateFields(requireModel){
+ var base=el('base').value.trim(),model=el('model').value.trim(),key=el('key').value.trim();
+ var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
+ if(!base||!key||(requireModel&&!model)){
+  return requireModel?'Base URL, Model ID, and API key are required.':'Enter Base URL and API key first.';
+ }
+ try{
+  var u=new URL(base);
+  if(u.protocol!=='https:'){
+   if(!(u.protocol==='http:'&&allowLan&&isLanIp(u.hostname))){
+    return codeText('HTTPS_REQUIRED');
+   }
+  }
+  if(u.search||u.hash||u.username||u.password){return codeText('INVALID_URL');}
+  var segs=u.pathname.toLowerCase().split('/').filter(Boolean);
+  for(var i=0;i<segs.length;i++){
+   if(['messages','models','responses','embeddings','completions'].indexOf(segs[i])>=0||segs[i].indexOf(':')>=0){
+    return codeText('BASE_IS_ENDPOINT');
+   }
+  }
+ }catch(e){return codeText('INVALID_URL');}
+ for(var j=0;j<key.length;j++){
+  var c=key.charCodeAt(j);
+  if(c<33||c>126){return codeText('INVALID_KEY');}
+ }
+ return null;
 }
 function fetchErrorText(code){
  if(code==='INVALID_CREDENTIAL')return 'API key rejected. Enter model ID manually or fix key.';
@@ -864,21 +1137,23 @@ el('fetchModels').onclick=async function(){
  if(sent)return;
  var btn=el('fetchModels'),spin=el('fetchSpin'),lbl=el('fetchLabel');
  if(!ready){setStatus('Still connecting. Wait a moment and try again.','warn');return;}
+ var localErr=validateFields(false);
+ if(localErr){setStatus(localErr,'err');return;}
  var base=el('base').value.trim(),key=el('key').value.trim();
- if(!base||!key){setStatus('Enter Base URL and API key first.','warn');return;}
+ var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
  btn.disabled=true;
  spin.className='spin';
  lbl.textContent='Fetching models...';
  setStatus('Fetching models...','info');
  try{
-  var body=await encryptBody({type:el('type').value,base:base,key:key});
+  var body=await encryptBody({type:el('type').value,base:base,key:key,allowLan:allowLan});
   var r=await fetch('/'+CAP+'/models',{method:'POST',headers:{'Content-Type':'application/json'},body:body});
   if(sent)return;
   if(r.status===401||r.status===410){setStatus('Pairing expired. Restart pairing on the watch.','err');return;}
-  if(!r.ok){setStatus('Check Base URL and API key format.','err');return;}
-  var res=await r.json();
+  var res=null;try{res=await r.json();}catch(ignore){}
+  if(!r.ok){setStatus(res&&res.code?codeText(res.code):'Check Base URL and API key format.','err');return;}
   if(sent)return;
-  if(res.ok&&Array.isArray(res.models)&&res.models.length>0){
+  if(res&&res.ok&&Array.isArray(res.models)&&res.models.length>0){
    allModels=res.models;
    el('modelPickBox').className='';
    el('modelFilter').className=allModels.length>12?'':'hidden';
@@ -886,7 +1161,7 @@ el('fetchModels').onclick=async function(){
    setStatus(allModels.length+' models loaded. Select one or enter below.','ok');
   }else{
    clearModels();
-   setStatus(fetchErrorText(res.code),'warn');
+   setStatus(fetchErrorText(res&&res.code),'warn');
   }
  }catch(e){
   if(sent)return;
@@ -901,16 +1176,27 @@ el('fetchModels').onclick=async function(){
 el('go').onclick=async function(){
  var btn=el('go'),fetchBtn=el('fetchModels');
  if(!ready){setStatus('Still connecting. Wait a moment and try again.','warn');return;}
+ var localErr=validateFields(true);
+ if(localErr){setStatus(localErr,'err');return;}
  var base=el('base').value.trim(),model=el('model').value.trim(),key=el('key').value.trim();
- if(!base||!model||!key){setStatus('Base URL, Model ID, and API key are required.','warn');return;}
+ var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
  btn.disabled=true;
  setStatus('Encrypting & sending to watch...','info');
  try{
   var body=await encryptBody({type:el('type').value,
-   name:el('name').value,base:base,model:model,key:key});
+   name:el('name').value,base:base,model:model,key:key,allowLan:allowLan});
   var r=await fetch('/'+CAP+'/pair',{method:'POST',headers:{'Content-Type':'application/json'},body:body});
-  setStatus(r.ok?'Sent. Finish on the watch.':'Rejected. Check Base URL/key or restart pairing.',r.ok?'ok':'err');
-  if(r.ok){sent=true;el('key').value='';fetchBtn.disabled=true;}else{btn.disabled=false;}
+  var res=null;try{res=await r.json();}catch(ignore){}
+  if(r.ok){
+   setStatus('Sent. Finish on the watch.','ok');
+   sent=true;el('key').value='';fetchBtn.disabled=true;
+  }else if(r.status===401||r.status===410){
+   setStatus('Pairing expired. Restart pairing on the watch.','err');
+   btn.disabled=false;
+  }else{
+   setStatus(res&&res.code?codeText(res.code):'Rejected. Check Base URL/key or restart pairing.','err');
+   btn.disabled=false;
+  }
  }catch(e){btn.disabled=false;setStatus('Could not send. Restart pairing on the watch.','err');}
 };
 init().catch(function(e){

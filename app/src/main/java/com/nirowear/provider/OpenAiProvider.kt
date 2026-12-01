@@ -24,7 +24,7 @@ class OpenAiProvider(
     client: OkHttpClient = providerHttpClient(),
     private val allowLocalHttp: Boolean = false,
 ) : LlmProvider {
-    private val http = ProviderHttp(client)
+    private val http = ProviderHttp(client, allowLargeTerminalFrame = true)
 
     override suspend fun validate(
         profile: ProviderProfile,
@@ -160,11 +160,13 @@ class OpenAiProvider(
         baseUrl: String,
         secret: SecretValue,
         path: String,
+        allowLanHttp: Boolean = false,
     ): Request.Builder =
         Request
             .Builder()
-            .url(Endpoints.compatible(baseUrl, path, allowLocalHttp))
+            .url(Endpoints.compatible(baseUrl, path, allowLocalHttp, allowLanHttp))
             .header("Authorization", "Bearer ${secret.forRequest()}")
+            .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, allowLanHttp))
 }
 
 /** Only response.completed with matching final text proves success; no DONE/EOF shortcut. */

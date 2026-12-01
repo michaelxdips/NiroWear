@@ -25,6 +25,7 @@ data class ProviderProfile(
     val baseUrl: String,
     val selectedModelId: String,
     val credentialRef: String,
+    val allowLanHttp: Boolean = false,
 )
 
 data class ChatMessage(

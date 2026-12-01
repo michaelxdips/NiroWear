@@ -1,6 +1,7 @@
 package com.nirowear.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -27,6 +28,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -61,6 +64,7 @@ data class ProviderSettingsState(
     val selectedId: String? = null,
     val error: String? = null,
     val textSize: ReaderTextSize = ReaderTextSize.STANDARD,
+    val mathKeyboardEnabled: Boolean = false,
 ) {
     val selected: ProviderProfile? get() = profiles.find { it.id == selectedId }
 }
@@ -73,6 +77,7 @@ class ProviderSettings(
     private val profilesKey = stringPreferencesKey("profiles_v1")
     private val selectedKey = stringPreferencesKey("selected_profile")
     private val textSizeKey = stringPreferencesKey("reader_text_size")
+    private val mathKeyboardKey = booleanPreferencesKey("math_keyboard_enabled")
     private val mutex = Mutex()
     val state =
         store.data
@@ -93,6 +98,7 @@ class ProviderSettings(
                         profiles = profiles,
                         selectedId = readableSelection(profiles, prefs[selectedKey]),
                         textSize = ReaderTextSize.fromStored(prefs[textSizeKey]),
+                        mathKeyboardEnabled = prefs[mathKeyboardKey] ?: false,
                     )
                 } catch (
                     _: Exception,
@@ -178,9 +184,14 @@ class ProviderSettings(
                 withContext(NonCancellable) {
                     store.edit { prefs ->
                         val raw = prefs[profilesKey] ?: "[]"
+                        val persisted =
+                            profile.copy(
+                                credentialRef = ref,
+                                allowLanHttp =
+                                    profile.allowLanHttp && profile.type == ProviderType.OPENAI_COMPATIBLE,
+                            )
                         val profiles =
-                            decode(raw).filterNot { it.id == profile.id } +
-                                profile.copy(credentialRef = ref)
+                            decode(raw).filterNot { it.id == profile.id } + persisted
                         // Preserve entries this build cannot decode instead of erasing them: an erased
                         // entry loses its credential reference, and cleanup would then delete its key.
                         prefs[profilesKey] = encodePreserving(profiles, raw)
@@ -235,6 +246,13 @@ class ProviderSettings(
             }
         }
 
+    suspend fun setMathKeyboardEnabled(enabled: Boolean) =
+        mutex.withLock {
+            store.edit { prefs ->
+                prefs[mathKeyboardKey] = enabled
+            }
+        }
+
     suspend fun delete(id: String) =
         mutex.withLock {
             withContext(Dispatchers.IO + NonCancellable) {
@@ -277,6 +295,7 @@ class ProviderSettings(
             put("base", p.baseUrl)
             put("model", p.selectedModelId)
             put("credentialRef", p.credentialRef)
+            if (p.allowLanHttp) put("allowLanHttp", true)
         }
 
     /**
@@ -340,13 +359,18 @@ class ProviderSettings(
         }
         val ref = field("credentialRef")
         require(credentialRefPattern.matches(ref)) { "Invalid credential reference" }
+        val type = ProviderType.valueOf(field("type"))
+        val allowLanHttp =
+            type == ProviderType.OPENAI_COMPATIBLE &&
+                ((p["allowLanHttp"] as? JsonPrimitive)?.booleanOrNull ?: false)
         return ProviderProfile(
             field("id"),
-            ProviderType.valueOf(field("type")),
+            type,
             field("name"),
             field("base"),
             field("model"),
             ref,
+            allowLanHttp = allowLanHttp,
         )
     }
 }

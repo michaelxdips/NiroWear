@@ -8,7 +8,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeoutException
 import kotlin.coroutines.resume
 
 /**
@@ -25,24 +27,29 @@ internal suspend fun openUrlOnPairedPhone(
                 .setData(url.toUri())
         val executor = Dispatchers.IO.asExecutor()
         val future = RemoteActivityHelper(context.applicationContext, executor).startRemoteActivity(intent, null)
-        suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { future.cancel(true) }
-            future.addListener(
-                {
-                    if (!continuation.isActive) return@addListener
-                    val outcome =
-                        try {
-                            future.get()
-                            Result.success(Unit)
-                        } catch (error: ExecutionException) {
-                            Result.failure(error.cause ?: error)
-                        } catch (error: Throwable) {
-                            Result.failure(error)
-                        }
-                    continuation.resume(outcome)
-                },
-                executor,
-            )
+        withTimeoutOrNull(8_000L) {
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { future.cancel(true) }
+                future.addListener(
+                    {
+                        if (!continuation.isActive) return@addListener
+                        val outcome =
+                            try {
+                                future.get()
+                                Result.success(Unit)
+                            } catch (error: ExecutionException) {
+                                Result.failure(error.cause ?: error)
+                            } catch (error: Throwable) {
+                                Result.failure(error)
+                            }
+                        continuation.resume(outcome)
+                    },
+                    executor,
+                )
+            }
+        } ?: run {
+            future.cancel(true)
+            Result.failure(TimeoutException("Phone launch timed out"))
         }
     } catch (cancelled: CancellationException) {
         throw cancelled

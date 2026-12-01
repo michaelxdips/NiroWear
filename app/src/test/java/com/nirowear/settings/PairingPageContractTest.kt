@@ -84,4 +84,11 @@ class PairingPageContractTest {
         assertTrue("sent flag must be set on successful pair", page.contains("sent=true"))
         assertTrue("fetchModels must guard completion and re-enable against sent", page.contains("if(!sent)btn.disabled=false"))
     }
+
+    @Test
+    fun pageDerivesAesKeyWithHkdfAndIncludesLanHttpToggle() {
+        assertTrue("page must derive pairing AES key with HKDF", page.contains("deriveKey") && page.contains("'HKDF'"))
+        assertTrue("page must bind HKDF info string", page.contains("nirowear-pairing-v1"))
+        assertTrue("page must offer explicit RFC1918 LAN HTTP checkbox", page.contains("id=\"allowLan\""))
+    }
 }

@@ -17,7 +17,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import java.io.EOFException
+import okio.Buffer
+import okio.BufferedSource
+import okio.ByteString.Companion.encodeUtf8
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
@@ -25,10 +27,31 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+internal data class CleartextAllowance(
+    val allowLocalHttp: Boolean = false,
+    val allowLanHttp: Boolean = false,
+)
+
 internal fun providerHttpClient(): OkHttpClient =
     OkHttpClient
         .Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val url = request.url
+            if (!url.isHttps) {
+                val allowance = request.tag(CleartextAllowance::class.java)
+                if (allowance == null ||
+                    !Endpoints.isPermittedCleartextHost(
+                        url.host,
+                        allowance.allowLocalHttp,
+                        allowance.allowLanHttp,
+                    )
+                ) {
+                    throw IOException("Cleartext HTTP blocked")
+                }
+            }
+            chain.proceed(request)
+        }.connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .followRedirects(false)
@@ -48,9 +71,19 @@ internal class ProviderHttp(
      * spuriously trip or extend the SSE idle timeout.
      */
     private val nanoClock: () -> Long = System::nanoTime,
+    /**
+     * Only OpenAI Responses repeats the full accumulated text inside its terminal `response.completed`
+     * event. Every other frame and adapter stays bounded at [NORMAL_MAX_FRAME_BYTES] so a hostile
+     * or buggy gateway cannot force a huge JSON tree allocation.
+     */
+    private val allowLargeTerminalFrame: Boolean = false,
+    private val maxThinkingMs: Long = 300_000L,
+    private val maxStreamDurationMs: Long = 900_000L,
 ) {
+    private val normalMaxFrameBytes = 256L * 1024
+
     // Native completion repeats accepted text; JSON escaping can use six wire bytes per unit.
-    private val maxFrameBytes = 6L * MAX_RESPONSE_CHARS + 256 * 1024
+    private val largeMaxFrameBytes = 6L * MAX_RESPONSE_CHARS + 256 * 1024
 
     /**
      * Plain JSON GET.
@@ -187,20 +220,51 @@ internal class ProviderHttp(
                                         val source = it.body.source()
                                         val frame = StringBuilder()
                                         var visibleChars = 0
-                                        // Progress clock. readTimeout is per read and resets on every
-                                        // byte, so a server that drips a keepalive every 89 s holds the
-                                        // socket — and the watch radio — forever. It is reset only when a
-                                        // frame DECODES to at least one event: `: ping` comments and
-                                        // `{"type":"ping"}` data frames both carry no content, and
-                                        // resetting on the raw bytes made this bound dead.
-                                        var lastFrameAtNs = nanoClock()
+                                        val streamStartedAtNs = nanoClock()
+                                        var lastFrameAtNs = streamStartedAtNs
+                                        var thinkingStartedAtNs = 0L
+                                        var isFirstLine = true
+                                        var currentEvent = ""
+
+                                        fun frameLimit(candidate: CharSequence): Long {
+                                            if (!allowLargeTerminalFrame) return normalMaxFrameBytes
+                                            val head = if (frame.isNotEmpty()) frame else candidate
+                                            return if (currentEvent == "response.completed" ||
+                                                head.contains("\"response.completed\"")
+                                            ) {
+                                                largeMaxFrameBytes
+                                            } else {
+                                                normalMaxFrameBytes
+                                            }
+                                        }
 
                                         suspend fun dispatch(): Boolean {
+                                            currentEvent = ""
                                             if (frame.isEmpty()) return false
                                             if (frame[frame.length - 1] == '\n') frame.setLength(frame.length - 1)
                                             val events = decode(frame.toString())
                                             frame.clear()
-                                            if (events.isNotEmpty()) lastFrameAtNs = nanoClock()
+                                            val hasVisibleText =
+                                                events.any { event ->
+                                                    event is StreamEvent.TextDelta && event.text.isNotEmpty()
+                                                }
+                                            val hasWorking = events.any { event -> event == StreamEvent.Working }
+                                            val hasTerminal =
+                                                events.any { event ->
+                                                    event is StreamEvent.Failure ||
+                                                        event == StreamEvent.Completed ||
+                                                        event == StreamEvent.Truncated
+                                                }
+                                            if (hasVisibleText || hasTerminal) {
+                                                lastFrameAtNs = nanoClock()
+                                                if (hasVisibleText) thinkingStartedAtNs = 0L
+                                            } else if (hasWorking) {
+                                                val now = nanoClock()
+                                                if (thinkingStartedAtNs == 0L) thinkingStartedAtNs = now
+                                                if ((now - thinkingStartedAtNs) / 1_000_000L <= maxThinkingMs) {
+                                                    lastFrameAtNs = now
+                                                }
+                                            }
                                             for (event in events) {
                                                 if (event is StreamEvent.TextDelta) {
                                                     if (event.text.length > MAX_RESPONSE_CHARS - visibleChars) {
@@ -218,55 +282,48 @@ internal class ProviderHttp(
                                             // then appended Failure(PROTOCOL) — a cut answer reported as a
                                             // broken stream, which is why the adapters could not disclose
                                             // truncation.
-                                            return events.any { event ->
-                                                event is StreamEvent.Failure ||
-                                                    event == StreamEvent.Completed ||
-                                                    event == StreamEvent.Truncated
-                                            }
+                                            return hasTerminal
                                         }
-                                        // Idle deadline; see the progress clock above.
-                                        while (isActive && !source.exhausted()) {
-                                            // ONE budget for BOTH buffers, not one each. The pending
-                                            // line lives in the Okio buffer and then lives AGAIN in
-                                            // `frame` once appended, so bounding each separately by
-                                            // maxFrameBytes let a hostile endpoint reach roughly twice
-                                            // the cap (~13 MB) before either check fired. The line may
-                                            // now consume only what the frame has left, so the two
-                                            // allocations together stay under the cap. UTF-16 units
-                                            // never outnumber UTF-8 bytes, so `frame` cannot overshoot
-                                            // the budget either.
-                                            val remaining = (maxFrameBytes - frame.length).coerceAtLeast(1L)
-                                            val line =
-                                                try {
-                                                    source.readUtf8LineStrict(remaining)
-                                                } catch (_: EOFException) {
-                                                    throw SafeProviderException(
-                                                        if (source.buffer.size >= remaining) {
-                                                            ProviderError.RESPONSE_TOO_LARGE
-                                                        } else {
-                                                            ProviderError.PROTOCOL
-                                                        },
-                                                    )
+                                        // Idle deadline and total stream ceiling; see the progress clock above.
+                                        while (isActive) {
+                                            val readMax =
+                                                if (allowLargeTerminalFrame &&
+                                                    (frame.isEmpty() || frameLimit("") == largeMaxFrameBytes)
+                                                ) {
+                                                    (largeMaxFrameBytes - frame.length).coerceAtLeast(1L)
+                                                } else {
+                                                    (normalMaxFrameBytes - frame.length).coerceAtLeast(1L)
                                                 }
+                                            val line =
+                                                readSseLine(source, readMax, stripBom = isFirstLine)
+                                                    ?: break
+                                            isFirstLine = false
                                             if (line.isEmpty()) {
                                                 // The blank line terminator itself is not progress;
                                                 // dispatch() decides, because only it knows whether the
                                                 // frame carried anything.
                                                 if (dispatch()) return@launch
+                                            } else if (line.startsWith("event:")) {
+                                                if (line.length > normalMaxFrameBytes) {
+                                                    throw SafeProviderException(ProviderError.RESPONSE_TOO_LARGE)
+                                                }
+                                                val start = if (line.length > 6 && line[6] == ' ') 7 else 6
+                                                currentEvent = line.substring(start).trim()
                                             } else if (line.startsWith("data:")) {
                                                 val start = if (line.length > 5 && line[5] == ' ') 6 else 5
-                                                frame.append(line, start, line.length).append('\n')
+                                                val candidate = line.substring(start)
+                                                val limit = frameLimit(candidate)
+                                                if (frame.length.toLong() + candidate.length + 1L > limit) {
+                                                    throw SafeProviderException(ProviderError.RESPONSE_TOO_LARGE)
+                                                }
+                                                frame.append(candidate).append('\n')
+                                            } else if (line.length > normalMaxFrameBytes) {
+                                                throw SafeProviderException(ProviderError.RESPONSE_TOO_LARGE)
                                             }
-                                            // Two different bounds, deliberately:
-                                            //
-                                            // - `readTimeout` (90 s) already catches a dead socket, because it
-                                            //   fires when one read returns nothing.
-                                            // - `lastFrameAt` moves only when a frame decodes to an EVENT. A
-                                            //   server that drips `: ping` comments, or data frames whose
-                                            //   payload the adapter ignores, keeps the socket and the watch
-                                            //   radio alive while the answer makes no progress; that is the
-                                            //   case this deadline exists to stop.
-                                            if ((nanoClock() - lastFrameAtNs) / 1_000_000L > streamIdleTimeoutMs) {
+                                            val nowNs = nanoClock()
+                                            if ((nowNs - lastFrameAtNs) / 1_000_000L > streamIdleTimeoutMs ||
+                                                (nowNs - streamStartedAtNs) / 1_000_000L > maxStreamDurationMs
+                                            ) {
                                                 throw SafeProviderException(ProviderError.TIMEOUT)
                                             }
                                         }
@@ -274,6 +331,10 @@ internal class ProviderHttp(
                                     }
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
+                                } catch (_: OutOfMemoryError) {
+                                    if (isActive && !call.isCanceled()) {
+                                        send(StreamEvent.Failure(ProviderError.RESPONSE_TOO_LARGE))
+                                    }
                                 } catch (error: Exception) {
                                     if (isActive && !call.isCanceled()) {
                                         send(
@@ -302,6 +363,50 @@ internal class ProviderHttp(
                 reader.getAndSet(null)?.cancel()
             }
         }
+}
+
+private val SSE_LINE_DELIMS = "\r\n".encodeUtf8()
+
+/**
+ * Reads one SSE line ended by `\n`, `\r\n`, or bare `\r` (or EOF), enforcing [maxBytes] across the
+ * underlying source buffer and stripping a leading UTF-8 BOM on the first line when [stripBom] is true.
+ */
+internal fun readSseLine(
+    source: BufferedSource,
+    maxBytes: Long,
+    stripBom: Boolean = false,
+): String? {
+    val out = Buffer()
+    while (true) {
+        val avail = source.buffer.size
+        if (avail > 0L) {
+            val idx = source.buffer.indexOfElement(SSE_LINE_DELIMS)
+            if (idx >= 0L) {
+                if (out.size + idx > maxBytes) {
+                    throw SafeProviderException(ProviderError.RESPONSE_TOO_LARGE)
+                }
+                source.readFully(out, idx)
+                val sep = source.readByte()
+                if (sep == '\r'.code.toByte() &&
+                    !source.exhausted() &&
+                    source.peek().readByte() == '\n'.code.toByte()
+                ) {
+                    source.readByte()
+                }
+                break
+            }
+            if (out.size + avail > maxBytes) {
+                throw SafeProviderException(ProviderError.RESPONSE_TOO_LARGE)
+            }
+            source.readFully(out, avail)
+        }
+        if (source.exhausted()) {
+            if (out.size == 0L) return null
+            break
+        }
+    }
+    val text = out.readUtf8()
+    return if (stripBom && text.startsWith('\uFEFF')) text.substring(1) else text
 }
 
 private fun networkError(error: IOException) =

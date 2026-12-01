@@ -217,11 +217,6 @@ class PairingUiTest {
         val agreement = KeyAgreement.getInstance("ECDH")
         agreement.init(mine.private)
         agreement.doPhase(watchKey, true)
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(agreement.generateSecret(), "AES"), GCMParameterSpec(128, iv))
-        cipher.updateAAD(token)
-        val ct = cipher.doFinal(json.toByteArray())
 
         fun fixed(value: java.math.BigInteger): ByteArray {
             val bytes = value.toByteArray()
@@ -233,6 +228,12 @@ class PairingUiTest {
         }
         val point = mine.public as ECPublicKey
         val pub = byteArrayOf(4) + fixed(point.w.affineX) + fixed(point.w.affineY)
+        val derived = PairingServer.derivePairingAesKey(agreement.generateSecret(), token, raw, pub)
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derived, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(token)
+        val ct = cipher.doFinal(json.toByteArray())
         return """{"v":1,"t":"${b64(token)}","pub":"${b64(pub)}","iv":"${b64(iv)}","ct":"${b64(ct)}"}"""
     }
 

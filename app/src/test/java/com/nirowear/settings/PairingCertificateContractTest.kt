@@ -57,18 +57,35 @@ class PairingCertificateContractTest {
      * of this test that fails if anyone reintroduces a clock read.
      */
     @Test
-    fun validityIsAFixedWindowThatSurvivesABrokenClock() {
-        val cert = SelfSignedCert.mint(keyPair(), "nirowear.local", InetAddress.getByName("10.0.0.7"))
+    fun validityIsBoundedAndSurvivesABrokenClock() {
+        val epochCert =
+            SelfSignedCert.mint(
+                keyPair(),
+                "nirowear.local",
+                InetAddress.getByName("10.0.0.7"),
+                now = { Instant.EPOCH },
+            )
 
-        assertEquals(Instant.parse("2020-01-01T00:00:00Z"), cert.notBefore.toInstant())
-        assertEquals(Instant.parse("2049-12-31T23:59:59Z"), cert.notAfter.toInstant())
-        assertTrue("notBefore must precede notAfter", cert.notBefore.before(cert.notAfter))
+        assertEquals(Instant.parse("2026-06-01T00:00:00Z"), epochCert.notBefore.toInstant())
+        assertEquals(Instant.parse("2027-06-01T00:00:00Z"), epochCert.notAfter.toInstant())
+        assertTrue("notBefore must precede notAfter", epochCert.notBefore.before(epochCert.notAfter))
         // Inside UTCTime's two-digit-year range, which is the whole reason for these bounds.
-        assertTrue(cert.notBefore.toInstant().atZone(java.time.ZoneOffset.UTC).year in 1950..2049)
-        assertTrue(cert.notAfter.toInstant().atZone(java.time.ZoneOffset.UTC).year in 1950..2049)
-        assertFalse(
-            "the window must not be a function of the wall clock",
-            cert.notAfter.toInstant() == Instant.now().plusSeconds(86_400),
+        assertTrue(epochCert.notBefore.toInstant().atZone(java.time.ZoneOffset.UTC).year in 1950..2049)
+        assertTrue(epochCert.notAfter.toInstant().atZone(java.time.ZoneOffset.UTC).year in 1950..2049)
+
+        val fixedNow = Instant.parse("2027-06-15T12:00:00Z")
+        val saneCert =
+            SelfSignedCert.mint(
+                keyPair(),
+                "nirowear.local",
+                InetAddress.getByName("10.0.0.7"),
+                now = { fixedNow },
+            )
+        assertEquals(fixedNow.minusSeconds(86_400), saneCert.notBefore.toInstant())
+        assertEquals(fixedNow.plusSeconds(365L * 86_400), saneCert.notAfter.toInstant())
+        assertTrue(
+            "validity must not exceed 366 days for Apple/WebKit TLS trust",
+            java.time.Duration.between(saneCert.notBefore.toInstant(), saneCert.notAfter.toInstant()).toDays() <= 366,
         )
     }
 

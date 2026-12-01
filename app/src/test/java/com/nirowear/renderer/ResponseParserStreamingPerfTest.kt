@@ -361,4 +361,54 @@ class ResponseParserStreamingPerfTest {
             assertStreamingParity("fuzz-$trial", doc, step)
         }
     }
+
+    @Test
+    fun crAndCrlfNormalizedConsistentlyBetweenParseAndStreaming() {
+        val doc = "```kotlin\r\r\r\nval x = 1\r\r\r\n```\r\n\r\nAfter fence with \$a+b\$\r"
+        assertStreamingParity("crlf-fence", doc, 5)
+        assertStreamingParity("crlf-fence-1", doc, 1)
+    }
+
+    @Test
+    fun manyUnclosedInlineMathOpenersCompleteQuickly() {
+        val hostile = "\\(".repeat(40_000)
+        val startNs = System.nanoTime()
+        val blocks = ResponseParser.parse(hostile)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue("40k unclosed \\( took ${elapsedMs}ms", elapsedMs < 2_000L)
+        assertTrue(blocks.none { it is ContentBlock.Math })
+    }
+
+    @Test
+    fun hugeSingleParagraphIncrementalStreamingSplitsTailSafely() {
+        val huge = "alpha ".repeat(10_000)
+        var state: ResponseParser.IncrementalParseState? = null
+        val steps = listOf(4_000, 10_000, 17_000, 34_000, huge.length)
+        val startNs = System.nanoTime()
+        var lastBlocks: List<ContentBlock> = emptyList()
+        for (len in steps) {
+            val prefix = huge.substring(0, len)
+            val (next, inc) = ResponseParser.parseIncremental(state, prefix)
+            state = next
+            lastBlocks = inc
+            assertTrue(inc.all { it is ContentBlock.Paragraph })
+            val words =
+                inc
+                    .filterIsInstance<ContentBlock.Paragraph>()
+                    .flatMap { block ->
+                        block.content
+                            .joinToString("") { it.text }
+                            .trim()
+                            .split(Regex("\\s+"))
+                            .filter { it.isNotEmpty() }
+                    }
+            val expectedWords = prefix.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            assertEquals("word sequence mismatch at len=$len", expectedWords, words)
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue("60k single paragraph streaming took ${elapsedMs}ms", elapsedMs < 2_000L)
+        assertTrue("expected incremental prefix to advance past 16KB cap", (state?.prefix?.length ?: 0) >= 16_000)
+        assertTrue("forced fallback should bound tail splits on 60KB single paragraph", lastBlocks.size >= 2)
+        assertEquals(1, ResponseParser.parse(huge).size)
+    }
 }

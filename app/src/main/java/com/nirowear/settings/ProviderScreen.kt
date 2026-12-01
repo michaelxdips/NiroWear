@@ -1,6 +1,8 @@
 package com.nirowear.settings
 
+import android.content.Intent
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
@@ -81,6 +83,7 @@ import com.nirowear.provider.SecretValue
 import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.rememberWatchMetrics
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -139,6 +142,8 @@ private val PRESETS =
     )
 
 /** Localized provider type name: the brand name stays, the compatible adapter's name is translated. */
+private const val INVALID_KEY_CHARS_MSG = "INVALID_KEY_CHARS"
+
 private fun ProviderType.nameRes(): Int =
     when (this) {
         ProviderType.OPENAI_COMPATIBLE -> R.string.provider_type_compatible
@@ -195,6 +200,7 @@ fun ProviderScreen(onBack: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(customProviderName) }
     var base by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf("") }
+    var allowLanHttp by rememberSaveable { mutableStateOf(false) }
     var key by remember { mutableStateOf("") } // Never rememberSaveable, persist or repopulate decrypted secret.
     var reveal by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
@@ -208,6 +214,9 @@ fun ProviderScreen(onBack: () -> Unit) {
     var validated by remember { mutableStateOf(false) }
     // Pairing listener: exists only while this screen is composed. Never a service, never at boot.
     var pairing by remember { mutableStateOf<PairingServer?>(null) }
+    var pairingWifi by remember { mutableStateOf<PairingWifiSession?>(null) }
+    var pairingConnected by remember { mutableStateOf(false) }
+    var pairingShowWifiAction by remember { mutableStateOf(false) }
     var pairingFetchScope by remember { mutableStateOf<CoroutineScope?>(null) }
     var pairingNote by remember { mutableStateOf("") }
     var remainingSecs by remember(pairing) { mutableIntStateOf(pairing?.remainingSeconds() ?: 0) }
@@ -217,9 +226,10 @@ fun ProviderScreen(onBack: () -> Unit) {
     val listState = rememberLazyListState()
     BindSimpleRotaryScroll(listState)
     LaunchedEffect(adding, edit?.id, pairing != null) { listState.scrollToItem(0) }
-    LaunchedEffect(type, base, key, edit?.id) { models = emptyList() }
+    LaunchedEffect(type, base, key, allowLanHttp, edit?.id) { models = emptyList() }
     LaunchedEffect(pairing) {
         val server = pairing ?: return@LaunchedEffect
+        var elapsedTicks = 0
         while (isActive) {
             remainingSecs = server.remainingSeconds()
             if (server.isExpired()) {
@@ -227,8 +237,18 @@ fun ProviderScreen(onBack: () -> Unit) {
                 pairingFetchScope = null
                 pairing?.close()
                 pairing = null
+                pairingWifi?.close()
+                pairingWifi = null
+                pairingConnected = false
                 pairingNote = resources.getString(R.string.provider_pairing_expired)
                 break
+            }
+            elapsedTicks++
+            if (!pairingConnected &&
+                elapsedTicks == 30 &&
+                (pairingNote.isBlank() || pairingNote == resources.getString(R.string.provider_opened_on_phone))
+            ) {
+                pairingNote = resources.getString(R.string.provider_pairing_troubleshoot)
             }
             delay(500L)
         }
@@ -245,6 +265,8 @@ fun ProviderScreen(onBack: () -> Unit) {
             pairingFetchScope = null
             pairing?.close()
             pairing = null
+            pairingWifi?.close()
+            pairingWifi = null
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
@@ -261,19 +283,32 @@ fun ProviderScreen(onBack: () -> Unit) {
         }
     }
 
-    fun profile(): ProviderProfile =
-        ProviderProfile(
-            edit?.id ?: UUID.randomUUID().toString(),
+    fun effectiveAllowLanHttp(selectedType: ProviderType = type): Boolean =
+        allowLanHttp && selectedType == ProviderType.OPENAI_COMPATIBLE
+
+    fun profile(): ProviderProfile {
+        val currentEdit = editId?.let { id -> state.profiles.find { it.id == id } }
+        val lanHttp = effectiveAllowLanHttp()
+        return ProviderProfile(
+            currentEdit?.id ?: UUID.randomUUID().toString(),
             type,
             name.trim(),
-            Endpoints.normalize(base, BuildConfig.DEBUG),
+            Endpoints.normalize(base, BuildConfig.DEBUG, lanHttp),
             model.trim(),
-            edit?.credentialRef ?: UUID.randomUUID().toString(),
+            currentEdit?.credentialRef ?: UUID.randomUUID().toString(),
+            allowLanHttp = lanHttp,
         )
+    }
+
+    fun requireCleanManualKey(raw: String): SecretValue {
+        val cleaned = sanitizeKey(raw)
+        require(!hasInvalidKeyChars(cleaned)) { INVALID_KEY_CHARS_MSG }
+        return SecretValue(cleaned)
+    }
 
     suspend fun secret(profile: ProviderProfile): SecretValue =
         if (key.isNotBlank()) {
-            SecretValue(key.trim())
+            requireCleanManualKey(key)
         } else {
             withContext(Dispatchers.IO) { app.secrets.read(profile.credentialRef) }
         }
@@ -282,10 +317,11 @@ fun ProviderScreen(onBack: () -> Unit) {
     // persistence path and no way for an arriving key to skip the promotion probe. Manual entry
     // passes its field value; a paired key is handed over directly so it never has to exist in
     // the revealable editing state.
-    suspend fun saveProfile(explicit: SecretValue? = null) {
+    suspend fun saveProfile(explicit: SecretValue? = null): Boolean {
         busy = true
+        val hadPrevious = editId != null && state.profiles.any { it.id == editId }
         try {
-            val supplied = explicit ?: key.takeIf { it.isNotBlank() }?.let { SecretValue(it.trim()) }
+            val supplied = explicit ?: key.takeIf { it.isNotBlank() }?.let { requireCleanManualKey(it) }
             val cleaned =
                 app.settings.save(profile(), supplied) { p, candidate ->
                     // A missing adapter is a configuration error, not a null to assert away:
@@ -296,6 +332,7 @@ fun ProviderScreen(onBack: () -> Unit) {
             key = ""
             editId = null
             adding = false
+            allowLanHttp = false
             models = emptyList()
             confirmDelete = false
             pairingNote = ""
@@ -305,6 +342,7 @@ fun ProviderScreen(onBack: () -> Unit) {
                 } else {
                     resources.getString(R.string.provider_saved_cleanup_pending)
                 }
+            return true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -314,8 +352,12 @@ fun ProviderScreen(onBack: () -> Unit) {
                 (failure as? SafeProviderException)
                     ?.error
                     ?.let { errorText(resources, it.code(hasText = false)) }
-            val hadPrevious = edit != null
-            val localizedValidation = validationErrorText(resources, failure)
+            val localizedValidation =
+                if (failure.message == INVALID_KEY_CHARS_MSG) {
+                    resources.getString(R.string.provider_key_invalid_chars)
+                } else {
+                    validationErrorText(resources, failure)
+                }
             message =
                 when {
                     specific != null && hadPrevious -> {
@@ -342,6 +384,7 @@ fun ProviderScreen(onBack: () -> Unit) {
                         resources.getString(R.string.provider_save_failed)
                     }
                 }
+            return false
         } finally {
             busy = false
         }
@@ -357,6 +400,9 @@ fun ProviderScreen(onBack: () -> Unit) {
         // on its own daemon thread, so this no longer freezes the dial while a peer sits in read().
         pairing?.close()
         pairing = null
+        pairingWifi?.close()
+        pairingWifi = null
+        pairingConnected = false
         pairingNote = note
     }
 
@@ -368,6 +414,8 @@ fun ProviderScreen(onBack: () -> Unit) {
             key = ""
             editId = null
             adding = false
+            allowLanHttp = false
+            pairingShowWifiAction = false
             models = emptyList()
             confirmDelete = false
             message = ""
@@ -380,91 +428,179 @@ fun ProviderScreen(onBack: () -> Unit) {
     /**
      * Starts the pairing listener WITHOUT blocking the UI thread.
      *
-     * Runs `lanAddress()` + key/cert generation + Socket bind off Main thread and reports back.
+     * Requests Wear OS `TRANSPORT_WIFI`, binds pairing sockets, mints cert/keys, and starts listener.
      */
     fun startPairing() {
         if (pairingStarting) return
-        val preset = PairingPreset(type, name.trim(), base.trim(), model.trim())
+        val preset = PairingPreset(type, name.trim(), base.trim(), model.trim(), effectiveAllowLanHttp())
         val wasEditingId = edit?.id
         pairingStarting = true
+        pairingConnected = false
+        pairingShowWifiAction = false
         pairingNote = resources.getString(R.string.provider_pairing_starting)
         val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         pairingFetchScope?.cancel()
         pairingFetchScope = fetchScope
         pairingJob =
             scope.launch {
+                var acquiredWifi: PairingWifiSession? = null
+                var acquiredServer: PairingServer? = null
                 val result =
-                    withContext(Dispatchers.IO) {
-                        val host = lanAddress() ?: return@withContext null
-                        try {
-                            val created =
-                                PairingServer(
-                                    host = host,
-                                    clock = SystemClock::elapsedRealtime,
-                                    initialPreset = preset,
-                                    allowLocalHttp = BuildConfig.DEBUG,
-                                    onFetchModels = { req ->
-                                        runBlocking {
-                                            fetchScope
-                                                .async {
-                                                    val adapter =
-                                                        app.provider(req.type)
-                                                            ?: return@async ModelDiscoveryResult.Unavailable(
-                                                                ProviderError.PROVIDER_UNSUPPORTED,
-                                                            )
-                                                    val temp =
-                                                        ProviderProfile(
-                                                            "pairing-fetch",
-                                                            req.type,
-                                                            req.type.name,
-                                                            Endpoints.normalize(req.baseUrl, BuildConfig.DEBUG),
-                                                            "",
-                                                            "00000000-0000-0000-0000-000000000000",
-                                                        )
-                                                    withTimeoutOrNull(DISCOVERY_BUDGET_MS) {
-                                                        adapter.listModels(temp, SecretValue(sanitizeKey(req.apiKey)))
-                                                    } ?: ModelDiscoveryResult.Unavailable(ProviderError.TIMEOUT)
-                                                }.await()
+                    try {
+                        withContext(Dispatchers.IO) {
+                            val wifi =
+                                acquirePairingWifi(
+                                    context,
+                                    onLost = {
+                                        scope.launch {
+                                            if (pairingWifi != null) {
+                                                stopPairing(resources.getString(R.string.provider_wifi_dropped))
+                                            }
                                         }
                                     },
-                                ) { payload ->
-                                    scope.launch {
-                                        stopPairing(resources.getString(R.string.provider_key_received))
-                                        editId = wasEditingId
-                                        adding = wasEditingId == null
-                                        reveal = false
-                                        validated = false
-                                        models = emptyList()
-                                        type = payload.type
-                                        name = payload.name.ifBlank { resources.getString(payload.type.nameRes()) }
-                                        base = payload.baseUrl
-                                        model = payload.modelId
-                                        // Never repopulate a saved key into an editable field.
-                                        key = ""
-                                        saveProfile(SecretValue(sanitizeKey(payload.apiKey)))
-                                    }
-                                }
+                                ) ?: return@withContext null
+                            acquiredWifi = wifi
                             try {
-                                if (!currentCoroutineContext().isActive) throw CancellationException()
-                                created.start()
-                                if (!currentCoroutineContext().isActive) throw CancellationException()
-                                Result.success(host to created)
-                            } catch (t: Throwable) {
-                                runCatching { created.close() }
-                                throw t
+                                val created =
+                                    PairingServer(
+                                        host = wifi.host,
+                                        clock = SystemClock::elapsedRealtime,
+                                        initialPreset = preset,
+                                        allowLocalHttp = BuildConfig.DEBUG,
+                                        onFetchModels = { req ->
+                                            runBlocking {
+                                                fetchScope
+                                                    .async {
+                                                        val adapter =
+                                                            app.provider(req.type)
+                                                                ?: return@async ModelDiscoveryResult.Unavailable(
+                                                                    ProviderError.PROVIDER_UNSUPPORTED,
+                                                                )
+                                                        val temp =
+                                                            ProviderProfile(
+                                                                "pairing-fetch",
+                                                                req.type,
+                                                                req.type.name,
+                                                                Endpoints.normalize(
+                                                                    req.baseUrl,
+                                                                    BuildConfig.DEBUG,
+                                                                    req.allowLanHttp,
+                                                                ),
+                                                                "",
+                                                                "00000000-0000-0000-0000-000000000000",
+                                                                allowLanHttp = req.allowLanHttp,
+                                                            )
+                                                        withTimeoutOrNull(DISCOVERY_BUDGET_MS) {
+                                                            adapter.listModels(
+                                                                temp,
+                                                                SecretValue(sanitizeKey(req.apiKey)),
+                                                            )
+                                                        } ?: ModelDiscoveryResult.Unavailable(ProviderError.TIMEOUT)
+                                                    }.await()
+                                            }
+                                        },
+                                        onClientConnected = {
+                                            scope.launch {
+                                                if (pairing != null) {
+                                                    pairingConnected = true
+                                                    pairingNote =
+                                                        resources.getString(R.string.provider_pairing_connected)
+                                                }
+                                            }
+                                        },
+                                        onClientRejected = {
+                                            scope.launch {
+                                                if (pairing != null) {
+                                                    pairingNote =
+                                                        resources.getString(R.string.provider_pairing_invalid_payload)
+                                                }
+                                            }
+                                        },
+                                        onAcceptPayload = { payload ->
+                                            if (!scope.isActive) {
+                                                false
+                                            } else {
+                                                val deferred = CompletableDeferred<Boolean>()
+                                                val saveJob =
+                                                    scope.launch {
+                                                        try {
+                                                            editId = wasEditingId
+                                                            adding = wasEditingId == null
+                                                            reveal = false
+                                                            validated = false
+                                                            models = emptyList()
+                                                            type = payload.type
+                                                            name =
+                                                                payload.name.ifBlank {
+                                                                    resources.getString(payload.type.nameRes())
+                                                                }
+                                                            base = payload.baseUrl
+                                                            model = payload.modelId
+                                                            allowLanHttp = payload.allowLanHttp
+                                                            // Never repopulate a saved key into an editable field.
+                                                            key = ""
+                                                            val saved =
+                                                                saveProfile(SecretValue(sanitizeKey(payload.apiKey)))
+                                                            if (!saved && message.isNotBlank()) {
+                                                                pairingNote = message
+                                                            }
+                                                            deferred.complete(saved)
+                                                        } catch (cancelled: CancellationException) {
+                                                            deferred.complete(false)
+                                                            throw cancelled
+                                                        } catch (_: Exception) {
+                                                            deferred.complete(false)
+                                                        }
+                                                    }
+                                                val accepted =
+                                                    runBlocking {
+                                                        withTimeoutOrNull(25_000L) { deferred.await() } == true
+                                                    }
+                                                if (!accepted) saveJob.cancel()
+                                                accepted
+                                            }
+                                        },
+                                        onPayload = {
+                                            scope.launch {
+                                                stopPairing(resources.getString(R.string.provider_key_received))
+                                            }
+                                        },
+                                    )
+                                acquiredServer = created
+                                try {
+                                    if (!currentCoroutineContext().isActive) throw CancellationException()
+                                    created.start()
+                                    if (!currentCoroutineContext().isActive) throw CancellationException()
+                                    Result.success(wifi to created)
+                                } catch (t: Throwable) {
+                                    runCatching { created.close() }
+                                    acquiredServer = null
+                                    throw t
+                                }
+                            } catch (cancelled: CancellationException) {
+                                wifi.close()
+                                acquiredWifi = null
+                                fetchScope.cancel()
+                                throw cancelled
+                            } catch (failure: Throwable) {
+                                wifi.close()
+                                acquiredWifi = null
+                                fetchScope.cancel()
+                                Result.failure(failure)
                             }
-                        } catch (cancelled: CancellationException) {
-                            fetchScope.cancel()
-                            throw cancelled
-                        } catch (failure: Throwable) {
-                            fetchScope.cancel()
-                            Result.failure(failure)
                         }
+                    } catch (cancelled: CancellationException) {
+                        if (pairing !== acquiredServer) runCatching { acquiredServer?.close() }
+                        if (pairingWifi !== acquiredWifi) runCatching { acquiredWifi?.close() }
+                        fetchScope.cancel()
+                        if (pairingFetchScope === fetchScope) pairingFetchScope = null
+                        throw cancelled
                     }
                 pairingStarting = false
                 if (result == null) {
                     fetchScope.cancel()
                     if (pairingFetchScope === fetchScope) pairingFetchScope = null
+                    pairingShowWifiAction = true
                     pairingNote =
                         resources.getString(
                             if (remoteTyping) R.string.provider_no_wifi_remote else R.string.provider_no_wifi,
@@ -472,16 +608,19 @@ fun ProviderScreen(onBack: () -> Unit) {
                     return@launch
                 }
                 result
-                    .onSuccess { (host, created) ->
+                    .onSuccess { (wifi, created) ->
                         if (!adding && editId == null) {
                             fetchScope.cancel()
                             if (pairingFetchScope === fetchScope) pairingFetchScope = null
                             runCatching { created.close() }
+                            wifi.close()
                             return@onSuccess
                         }
+                        pairingWifi = wifi
                         pairing = created
+                        pairingShowWifiAction = false
                         pairingNote =
-                            if (isPrivateAddress(host)) {
+                            if (isPrivateAddress(wifi.host)) {
                                 ""
                             } else {
                                 resources.getString(R.string.provider_not_home_network)
@@ -560,10 +699,12 @@ fun ProviderScreen(onBack: () -> Unit) {
                             name = presetName
                             base = preset.base
                             model = ""
+                            allowLanHttp = false
                             key = ""
                             validated = false
                             reveal = false
                             models = emptyList()
+                            pairingShowWifiAction = false
                             pairingNote = ""
                             message = presetMessage
                         },
@@ -604,11 +745,13 @@ fun ProviderScreen(onBack: () -> Unit) {
                             name = p.displayName
                             base = p.baseUrl
                             model = p.selectedModelId
+                            allowLanHttp = p.allowLanHttp
                             key = ""
                             validated = false
                             reveal = false
                             models = emptyList()
                             confirmDelete = false
+                            pairingShowWifiAction = false
                             pairingNote = ""
                             message = resources.getString(R.string.provider_key_configured)
                         }, modifier = Modifier.fillMaxWidth()) {
@@ -735,6 +878,18 @@ fun ProviderScreen(onBack: () -> Unit) {
                             )
                         }
                         if (pairingNote.isNotBlank()) Text(pairingNote, fontSize = 13.sp, color = Color(0xFFB8BDC6))
+                        if (pairingShowWifiAction) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(stringResource(R.string.provider_open_wifi_settings), fontSize = 13.sp)
+                            }
+                        }
                     }
                 }
                 item {
@@ -747,6 +902,28 @@ fun ProviderScreen(onBack: () -> Unit) {
                     Entry(stringResource(R.string.provider_label_base_url), base, keyboardType = KeyboardType.Uri) {
                         base = it
                         validated = false
+                    }
+                }
+                if (type == ProviderType.OPENAI_COMPATIBLE) {
+                    item {
+                        OutlinedButton(
+                            onClick = {
+                                allowLanHttp = !allowLanHttp
+                                validated = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (allowLanHttp) {
+                                        R.string.provider_allow_lan_http_on
+                                    } else {
+                                        R.string.provider_allow_lan_http_off
+                                    },
+                                ),
+                                fontSize = 13.sp,
+                            )
+                        }
                     }
                 }
                 item {
@@ -786,6 +963,13 @@ fun ProviderScreen(onBack: () -> Unit) {
                                 color = Color(0xFFFFD28A),
                             )
                         }
+                        if (hasInvalidKeyChars(key)) {
+                            Text(
+                                stringResource(R.string.provider_key_invalid_chars),
+                                fontSize = 14.sp,
+                                color = Color(0xFFFF9B9B),
+                            )
+                        }
                         if (key.isBlank() && remoteTyping) {
                             Text(
                                 stringResource(R.string.provider_remote_typing),
@@ -810,6 +994,7 @@ fun ProviderScreen(onBack: () -> Unit) {
                             busy = true
                             message = ""
                             val input = Triple(type, base, key)
+                            val inputLan = allowLanHttp
                             val inputProfileId = edit?.id
                             try {
                                 val p = profile()
@@ -822,7 +1007,9 @@ fun ProviderScreen(onBack: () -> Unit) {
                                     withTimeoutOrNull(DISCOVERY_BUDGET_MS) {
                                         adapter.listModels(p, secret(p))
                                     } ?: ModelDiscoveryResult.Unavailable(ProviderError.TIMEOUT)
-                                if (input != Triple(type, base, key) || inputProfileId != edit?.id ||
+                                if (input != Triple(type, base, key) ||
+                                    inputLan != allowLanHttp ||
+                                    inputProfileId != edit?.id ||
                                     (!adding && editId == null)
                                 ) {
                                     return@launch
@@ -850,12 +1037,18 @@ fun ProviderScreen(onBack: () -> Unit) {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (failure: Exception) {
-                                if (input == Triple(type, base, key) && inputProfileId == edit?.id &&
+                                if (input == Triple(type, base, key) &&
+                                    inputLan == allowLanHttp &&
+                                    inputProfileId == edit?.id &&
                                     (adding || editId != null)
                                 ) {
                                     message =
-                                        validationErrorText(resources, failure)
-                                            ?: resources.getString(R.string.provider_check_url_key)
+                                        if (failure.message == INVALID_KEY_CHARS_MSG) {
+                                            resources.getString(R.string.provider_key_invalid_chars)
+                                        } else {
+                                            validationErrorText(resources, failure)
+                                                ?: resources.getString(R.string.provider_check_url_key)
+                                        }
                                 }
                             } finally {
                                 busy = false
@@ -900,8 +1093,11 @@ fun ProviderScreen(onBack: () -> Unit) {
                                 if (!adding && editId == null) return@launch
                                 if (p.type != type || p.displayName != name.trim() ||
                                     p.baseUrl !=
-                                    runCatching { Endpoints.normalize(base, BuildConfig.DEBUG) }.getOrNull() ||
+                                    runCatching {
+                                        Endpoints.normalize(base, BuildConfig.DEBUG, effectiveAllowLanHttp())
+                                    }.getOrNull() ||
                                     p.selectedModelId != model.trim() ||
+                                    p.allowLanHttp != effectiveAllowLanHttp() ||
                                     key != inputKey ||
                                     inputProfileId != edit?.id
                                 ) {
@@ -918,10 +1114,14 @@ fun ProviderScreen(onBack: () -> Unit) {
                             } catch (failure: Exception) {
                                 if (adding || editId != null) {
                                     message =
-                                        validationCause(failure)
-                                            ?.let { errorText(resources, it.code(hasText = false)) }
-                                            ?: validationErrorText(resources, failure)
-                                            ?: resources.getString(R.string.provider_error_check_fields)
+                                        if (failure.message == INVALID_KEY_CHARS_MSG) {
+                                            resources.getString(R.string.provider_key_invalid_chars)
+                                        } else {
+                                            validationCause(failure)
+                                                ?.let { errorText(resources, it.code(hasText = false)) }
+                                                ?: validationErrorText(resources, failure)
+                                                ?: resources.getString(R.string.provider_error_check_fields)
+                                        }
                                 }
                             } finally {
                                 busy = false
@@ -941,7 +1141,8 @@ fun ProviderScreen(onBack: () -> Unit) {
                         original == null ||
                             type != original.type ||
                             base.trim() != original.baseUrl ||
-                            model.trim() != original.selectedModelId
+                            model.trim() != original.selectedModelId ||
+                            effectiveAllowLanHttp() != original.allowLanHttp
                     val needsValidation = key.isNotBlank() || connectivityChanged
                     val ready =
                         name.isNotBlank() && base.isNotBlank() && model.isNotBlank() &&

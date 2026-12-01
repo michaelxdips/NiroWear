@@ -387,8 +387,8 @@ class PairingHostileTest {
 
     /** Browser stand-in: the ECDH + AES-GCM the page performs with WebCrypto. */
     private inner class BrowserSecret(
-        private val aes: javax.crypto.SecretKey,
-        private val publicPoint: ByteArray,
+        val aes: javax.crypto.SecretKey,
+        val publicPoint: ByteArray,
     ) {
         fun seal(
             capability: ByteArray,
@@ -409,7 +409,8 @@ class PairingHostileTest {
     }
 
     private fun sharedKey(pairing: PairingServer): BrowserSecret {
-        val handshake = raw(pairing.port, request("GET", "/${b64(capability(pairing.url))}/handshake"))
+        val capBytes = capability(pairing.url)
+        val handshake = raw(pairing.port, request("GET", "/${b64(capBytes)}/handshake"))
         val pub = unb64(
             kotlinx.serialization.json.Json
                 .parseToJsonElement(handshake!!.substringAfter("\r\n\r\n"))
@@ -442,8 +443,9 @@ class PairingHostileTest {
         val agreement = javax.crypto.KeyAgreement.getInstance("ECDH")
         agreement.init(mine.private)
         agreement.doPhase(watchKey, true)
-        val key = javax.crypto.spec.SecretKeySpec(agreement.generateSecret(), "AES")
         val point = uncompressed(mine.public as java.security.interfaces.ECPublicKey)
+        val derived = PairingServer.derivePairingAesKey(agreement.generateSecret(), capBytes, pub, point)
+        val key = javax.crypto.spec.SecretKeySpec(derived, "AES")
         return BrowserSecret(key, point)
     }
 
@@ -477,6 +479,46 @@ class PairingHostileTest {
                     assertTrue("refusal leaked '$needle': $body", !body.contains(needle))
                 }
             }
+        }
+    }
+
+    @Test
+    fun nonCanonicalBase64TokenAliasAndOffCurvePointAreRejected() {
+        val received = AtomicReference<PairingPayload?>(null)
+        server(received = received).use { pairing ->
+            val capBytes = capability(pairing.url)
+            val canonical = b64(capBytes)
+            // 16-byte token has 4 trailing unused padding bits in its 22nd Base64URL char.
+            // Flipping bit 0 creates a non-canonical encoding that still decodes to capBytes.
+            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+            val lastIdx = alphabet.indexOf(canonical.last())
+            val aliased = canonical.dropLast(1) + alphabet[lastIdx xor 1]
+            assertTrue(aliased != canonical)
+            assertEquals(canonical.length, aliased.length)
+
+            val aliasPage = raw(pairing.port, request("GET", "/$aliased/"))
+            assertTrue("aliased URL token must be rejected", refusal(status(aliasPage)))
+
+            val secret = sharedKey(pairing)
+            val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secret.aes, javax.crypto.spec.GCMParameterSpec(128, iv))
+            cipher.updateAAD(capBytes)
+            val ct = cipher.doFinal("""{"v":1,"type":"OPENAI","name":"X","base":"https://api.openai.com/v1","model":"gpt-4o","key":"sk-123"}""".toByteArray())
+            val aliasBody = """{"v":1,"t":"$aliased","pub":"${b64(secret.publicPoint)}","iv":"${b64(iv)}","ct":"${b64(ct)}"}"""
+            val aliasPair = raw(pairing.port, request("POST", "/$canonical/pair", aliasBody))
+            assertTrue("aliased JSON 't' field must be rejected", refusal(status(aliasPair)))
+
+            // Off-curve P-256 point (0x04 || x=1 || y=1) must be rejected before ECDH.
+            val offCurve = ByteArray(65).apply {
+                this[0] = 0x04
+                this[32] = 1
+                this[64] = 1
+            }
+            val offCurveBody = """{"v":1,"t":"$canonical","pub":"${b64(offCurve)}","iv":"${b64(iv)}","ct":"${b64(ct)}"}"""
+            val offCurvePair = raw(pairing.port, request("POST", "/$canonical/pair", offCurveBody))
+            assertEquals(400, status(offCurvePair))
+            assertNull(received.get())
         }
     }
 }

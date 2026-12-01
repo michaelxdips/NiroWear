@@ -138,8 +138,9 @@ class PairingServerTest {
             val agreement = KeyAgreement.getInstance("ECDH")
             agreement.init(mine.private)
             agreement.doPhase(watchKey, true)
-            aes = SecretKeySpec(agreement.generateSecret(), "AES")
             publicPoint = uncompressed(mine.public as ECPublicKey)
+            val derived = PairingServer.derivePairingAesKey(agreement.generateSecret(), token, raw, publicPoint)
+            aes = SecretKeySpec(derived, "AES")
         }
 
         fun encrypt(
@@ -572,5 +573,88 @@ class PairingServerTest {
             fetchScope.cancel()
             pairing.close()
         }
+    }
+
+    @Test
+    fun missingTrailingSlashRedirectsAndSecurityHeadersArePresent() {
+        val received = AtomicReference<PairingPayload?>(null)
+        server(received).use { pairing ->
+            val noSlashUrl = pairing.url.trimEnd('/')
+            val conn = connection(noSlashUrl).apply {
+                instanceFollowRedirects = false
+                requestMethod = "GET"
+            }
+            assertEquals(302, conn.responseCode)
+            val expectedPath = "/" + pairing.url.substringAfter("://").substringAfter("/")
+            assertEquals(expectedPath, conn.getHeaderField("Location"))
+
+            val pageConn = connection(pairing.url).apply { requestMethod = "GET" }
+            assertEquals(200, pageConn.responseCode)
+            val csp = pageConn.getHeaderField("Content-Security-Policy").orEmpty()
+            assertTrue("CSP must pin script hash, was: $csp", csp.contains("sha256-${PairingServer.PAIRING_SCRIPT_HASH}"))
+            assertEquals("nosniff", pageConn.getHeaderField("X-Content-Type-Options"))
+            assertEquals("no-referrer", pageConn.getHeaderField("Referrer-Policy"))
+            assertEquals("DENY", pageConn.getHeaderField("X-Frame-Options"))
+        }
+    }
+
+    @Test
+    fun callbacksSynchronousAcceptAndLanHttpOptInWork() {
+        val received = AtomicReference<PairingPayload?>(null)
+        val connected = java.util.concurrent.CountDownLatch(1)
+        val rejected = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var acceptNext = false
+        val pairing =
+            PairingServer(
+                host = "127.0.0.1",
+                allowLocalHttp = true,
+                onClientConnected = { connected.countDown() },
+                onClientRejected = { rejected.add(it) },
+                onAcceptPayload = { acceptNext },
+            ) { received.set(it) }.apply { start() }
+        pairing.use {
+            val hs = get(pairing.url + "handshake").second
+            assertTrue("onClientConnected must fire on browser connect", connected.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            val browser = Browser(hs, capability(pairing.url))
+
+            // onAcceptPayload returns false -> 503 WATCH_SAVE_FAILED and session stays open.
+            val lanPayload =
+                """{"v":1,"type":"OPENAI_COMPATIBLE","name":"Ollama","base":"http://192.168.1.50:11434/v1","model":"qwen3","key":"ollama","allowLan":true}"""
+            val (saveFailCode, saveFailBody) = post(pairing.url + "pair", browser.encrypt(lanPayload))
+            assertEquals(503, saveFailCode)
+            assertTrue(saveFailBody.contains("WATCH_SAVE_FAILED"))
+            assertNull("failed watch save must not mark session received", received.get())
+
+            // Non-RFC1918 http:// must still be rejected with 400 + callback even with allowLan = true.
+            val publicHttpPayload =
+                """{"v":1,"type":"OPENAI_COMPATIBLE","name":"Public","base":"http://8.8.8.8:8080/v1","model":"m","key":"k","allowLan":true}"""
+            val (badCode, badBody) = post(pairing.url + "pair", browser.encrypt(publicHttpPayload))
+            assertEquals(400, badCode)
+            assertTrue(badBody.contains("HTTPS_REQUIRED"))
+            assertTrue("onClientRejected should record HTTPS_REQUIRED", rejected.contains("HTTPS_REQUIRED"))
+
+            // Flip acceptNext to true and retry valid RFC1918 LAN HTTP payload -> 200 + payload delivered.
+            acceptNext = true
+            val (okCode, okBody) = post(pairing.url + "pair", browser.encrypt(lanPayload))
+            assertEquals(200, okCode)
+            assertTrue(okBody.contains("\"ok\":true"))
+            assertEquals("http://192.168.1.50:11434/v1", received.get()?.baseUrl)
+            assertEquals(true, received.get()?.allowLanHttp)
+        }
+    }
+
+    @Test
+    fun hkdfKeyDerivationMatchesRfc5869AndWebCryptoVector() {
+        val derived =
+            PairingServer.derivePairingAesKey(
+                sharedSecret = ByteArray(32) { 0x11 },
+                salt = ByteArray(16) { 0x22 },
+                watchPub = ByteArray(65) { 0x04 },
+                browserPub = ByteArray(65) { 0x05 },
+            )
+        assertEquals(
+            "d34f10843068a8582f3ccad2d97a4128d0f3c5d9ecc31b494bde76094bb34e9b",
+            derived.joinToString("") { "%02x".format(it) },
+        )
     }
 }

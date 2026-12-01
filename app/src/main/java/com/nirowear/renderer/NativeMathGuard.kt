@@ -126,25 +126,38 @@ internal object NativeMathGuard {
     /** True only when the source is safe to hand to the typesetter. */
     fun isSafe(source: String): Boolean {
         if (source.length > MAX_SOURCE) return false
-        if (source.count { it == '{' } > MAX_GROUPS) return false
         if (source.indexOf('\\') >= 0) {
-            if (FORBIDDEN.containsMatchIn(source)) return false
+            if (containsForbiddenCommand(source)) return false
             if (!ruleSizesAreBounded(source)) return false
         }
-        return balanced(source)
+        return balancedAndBounded(source)
     }
 
     /**
-     * Counts real group delimiters.
+     * Only flag a forbidden command when its leading `\` is unescaped (preceded by an even
+     * number of backslashes), so `\\def` (LaTeX line break followed by word `def`) is admitted.
+     */
+    private fun containsForbiddenCommand(source: String): Boolean =
+        FORBIDDEN.findAll(source).any { match ->
+            var backslashes = 0
+            var i = match.range.first - 1
+            while (i >= 0 && source[i] == '\\') {
+                backslashes++
+                i--
+            }
+            backslashes % 2 == 0
+        }
+
+    /**
+     * Counts real group delimiters and checks balance in a single pass.
      *
      * Only a small set of characters is actually escaped by a backslash in LaTeX: a literal brace
      * (`\{`), a backslash (`\\`), and the formatting commands. A backslash before an ordinary letter
      * starts a command name (`\frac`), not an escape, so the following brace is a real delimiter.
-     * The previous check skipped the character after every backslash, which let `\{` and `\\{`
-     * blind the counter.
      */
-    private fun balanced(source: String): Boolean {
+    private fun balancedAndBounded(source: String): Boolean {
         var depth = 0
+        var groups = 0
         var index = 0
         while (index < source.length) {
             val char = source[index]
@@ -155,7 +168,11 @@ internal object NativeMathGuard {
                 }
                 continue
             }
-            if (char == '{') depth++
+            if (char == '{') {
+                groups++
+                if (groups > MAX_GROUPS) return false
+                depth++
+            }
             if (char == '}') {
                 depth--
                 if (depth < 0) return false

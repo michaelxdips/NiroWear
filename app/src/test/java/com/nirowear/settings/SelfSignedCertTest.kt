@@ -55,12 +55,14 @@ class SelfSignedCertTest {
         assertTrue("the subject must name the host", cert.subjectX500Principal.name.contains("192.168.8.2"))
         // Self-signature: proves the DER signature block, the TBS digest input and the key agree.
         cert.verify(keys.public)
-        // A watch can boot with no real-time clock. Deriving validity from it produced notBefore in
-        // 1969, which UTCTime reads back as 2069 — an INVERTED window and ERR_CERT_DATE_INVALID on
-        // the phone. The window is fixed instead, inside UTCTime's 1950..2049 range.
-        assertEquals(java.time.Instant.parse("2020-01-01T00:00:00Z"), cert.notBefore.toInstant())
-        assertEquals(java.time.Instant.parse("2049-12-31T23:59:59Z"), cert.notAfter.toInstant())
+        val validitySeconds = java.time.Duration.between(cert.notBefore.toInstant(), cert.notAfter.toInstant()).seconds
+        assertTrue("validity must stay within WebKit/Safari 398-day cap", validitySeconds <= 366L * 86_400L)
         assertTrue("notBefore must precede notAfter", cert.notBefore.before(cert.notAfter))
+
+        // Broken epoch-0 watch clock must fall back cleanly to 2026-2027 instead of 1969/2069 UTCTime.
+        val epochCert = SelfSignedCert.mint(keys, "192.168.8.2", address, now = { java.time.Instant.EPOCH })
+        assertEquals(java.time.Instant.parse("2026-06-01T00:00:00Z"), epochCert.notBefore.toInstant())
+        assertEquals(java.time.Instant.parse("2027-06-01T00:00:00Z"), epochCert.notAfter.toInstant())
         // The phone types an IP. Without an iPAddress SAN (type 7) the browser reports a name mismatch
         // on top of the unknown-issuer warning, which reads as "the watch is broken".
         val san = cert.subjectAlternativeNames.orEmpty()

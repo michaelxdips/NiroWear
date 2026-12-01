@@ -45,8 +45,9 @@ class OpenAiCompatibleProvider(
             val request =
                 Request
                     .Builder()
-                    .url(Endpoints.compatible(profile.baseUrl, "models", allowLocalHttp))
+                    .url(Endpoints.compatible(profile.baseUrl, "models", allowLocalHttp, profile.allowLanHttp))
                     .header("Authorization", "Bearer ${secret.forRequest()}")
+                    .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, profile.allowLanHttp))
                     .build()
             val body = http.fetch(request, decodeError = { _, errBody -> openAiHttpError(errBody) })
             val ids =
@@ -109,9 +110,10 @@ class OpenAiCompatibleProvider(
         val wire =
             Request
                 .Builder()
-                .url(Endpoints.compatible(profile.baseUrl, "chat/completions", allowLocalHttp))
+                .url(Endpoints.compatible(profile.baseUrl, "chat/completions", allowLocalHttp, profile.allowLanHttp))
                 .header("Authorization", "Bearer ${secret.forRequest()}")
                 .header("Accept", "text/event-stream")
+                .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, profile.allowLanHttp))
                 .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
         // A fresh decoder per collection: it is stateful (hasText across frames).
@@ -208,27 +210,21 @@ class CompatibleStreamDecoder {
                     val refusalEl = delta["refusal"]
                     val reasoningEl = delta["reasoning_content"] ?: delta["reasoning"]
                     val finishEl = choice["finish_reason"]
+                    val extractedContent = extractCompatibleContent(contentEl)
                     require(
-                        (contentEl == null || contentEl == JsonNull || contentEl.stringOrNull() != null) &&
+                        (contentEl == null || contentEl == JsonNull || extractedContent != null) &&
                             (refusalEl == null || refusalEl == JsonNull || refusalEl.stringOrNull() != null) &&
                             (finishEl == null || finishEl == JsonNull || finishEl.stringOrNull() != null),
                     )
-                    val text = contentEl.stringOrNull()?.takeIf { it.isNotEmpty() } ?: refusalEl.stringOrNull()
+                    val text = extractedContent?.takeIf { it.isNotEmpty() } ?: refusalEl.stringOrNull()
                     val finish = finishEl.stringOrNull()
                     if (!text.isNullOrEmpty()) hasText = true
                     buildList {
                         if (!text.isNullOrEmpty()) {
                             add(StreamEvent.TextDelta(text))
-                        } else if (finish == null && !reasoningEl.stringOrNull().isNullOrEmpty()) {
+                        } else if (finish == null && !extractCompatibleContent(reasoningEl).isNullOrEmpty()) {
                             add(StreamEvent.Working)
                         }
-                        // `length` is the documented "hit the output cap" reason, i.e. the answer was
-                        // CUT. It used to complete silently here, which made this adapter the one
-                        // provider that never disclosed a cut answer (Anthropic max_tokens, Gemini
-                        // MAX_TOKENS and Responses max_output_tokens all report Truncated). A policy
-                        // finish that already emitted text is a cut too: the text survives, the note
-                        // says it may be incomplete. tool_calls/function_call are genuinely
-                        // unrenderable, and an unknown reason is a framing fault.
                         when (finish) {
                             null -> {
                                 Unit
@@ -257,7 +253,20 @@ class CompatibleStreamDecoder {
                             }
 
                             else -> {
-                                add(StreamEvent.Failure(ProviderError.PROTOCOL))
+                                // Lenient gateway fallback (#120): custom string finish_reasons after
+                                // visible text preserve the delivered answer instead of failing.
+                                add(
+                                    when {
+                                        !hasText -> StreamEvent.Failure(ProviderError.PROTOCOL)
+
+                                        finish.contains("length", ignoreCase = true) ||
+                                            finish.contains("limit", ignoreCase = true) ||
+                                            finish.contains("max", ignoreCase = true) ||
+                                            finish.contains("filter", ignoreCase = true) -> StreamEvent.Truncated
+
+                                        else -> StreamEvent.Completed
+                                    },
+                                )
                             }
                         }
                     }
@@ -266,4 +275,23 @@ class CompatibleStreamDecoder {
         } catch (_: Exception) {
             listOf(StreamEvent.Failure(ProviderError.PROTOCOL))
         }
+
+    private fun extractCompatibleContent(element: kotlinx.serialization.json.JsonElement?): String? {
+        if (element == null || element == JsonNull) return null
+        element.stringOrNull()?.let { return it }
+        if (element is JsonArray && element.isNotEmpty()) {
+            val sb = StringBuilder()
+            for (part in element) {
+                val obj = part as? JsonObject ?: return null
+                val partType = obj["type"]?.let { it.stringOrNull() ?: return null }
+                if (partType != null && partType != "text" && partType != "output_text" && partType != "reasoning") {
+                    return null
+                }
+                val partText = obj["text"]?.stringOrNull() ?: return null
+                sb.append(partText)
+            }
+            return sb.toString()
+        }
+        return null
+    }
 }
