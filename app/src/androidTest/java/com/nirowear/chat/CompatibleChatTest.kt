@@ -282,7 +282,7 @@ class CompatibleChatTest {
                         // disk. `state.first { !it.generating }` could therefore read the idle state
                         // from BEFORE the edit started and assert against the whole old history —
                         // measured on CI 2026-11-18: expected the two edited rows, got all six.
-                        assertTrue("edit() accepts the turn", accepted)
+                        assertTrue("edit() accepts the turn (state=${chat.state.value})", accepted)
                         // Poll for the FINAL history, not for its first row. Waiting only for row 0
                         // let the assertion read "[Edited first prompt, ]" — the edit had landed but
                         // the continuation was still being written (measured on CI 2026-11-18).

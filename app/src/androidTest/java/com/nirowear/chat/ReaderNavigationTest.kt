@@ -126,7 +126,7 @@ class ReaderNavigationTest {
         i.waitForIdleSync()
         SystemClock.sleep(700)
         var scrollAttempt = 0
-        repeat(if (scroll) 30 else 10) {
+        repeat(if (scroll) 50 else 10) {
             var n = find(label)
             while (n != null && !n.isClickable && n.parent != null) n = n.parent
             val r = n?.let { Rect().also(it::getBoundsInScreen) }
@@ -169,7 +169,7 @@ class ReaderNavigationTest {
                     // keeps its offset now, so it can start anywhere below the rows this test wants;
                     // an unknown offset has no direction, and "top then down" is the only order that
                     // is bounded by the list length in both phases.
-                    scrollAttempt < 15 -> swipe(up = false)
+                    scrollAttempt < 12 -> swipe(up = false)
                     else -> swipe(up = true)
                 }
                 scrollAttempt++
@@ -466,25 +466,48 @@ class ReaderNavigationTest {
                     tap("Menu")
                     tap("New chat", true)
                     tap("Keyboard input")
-                    val editor = nodes().first { it.isEditable }
-                    val r = Rect().also(editor::getBoundsInScreen)
-                    shell("input tap ${r.centerX()} ${r.centerY()}")
-                    val end = SystemClock.uptimeMillis() + 10000
+                    fun allWindowNodes(): Sequence<AccessibilityNodeInfo> {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                        val roots =
+                            i.uiAutomation.windows.mapNotNull { it.root } +
+                                listOfNotNull(i.uiAutomation.rootInActiveWindow)
+                        return roots.asSequence().flatMap { nodes(it).asSequence() }
+                    }
+                    // Wait briefly for ComposerScreen's initial focus request to show the Wear IME before
+                    // falling back to a tap; tapping over an already-open Wear QWERTY overlay hits 'Y'.
                     var ime = ""
-                    while (SystemClock.uptimeMillis() < end) {
+                    val autoEnd = SystemClock.uptimeMillis() + 2000
+                    while (SystemClock.uptimeMillis() < autoEnd) {
                         ime = shell("dumpsys input_method").toString(Charsets.UTF_8)
                         if (ime.contains("mInputShown=true")) break
                         SystemClock.sleep(100)
                     }
+                    if (!ime.contains("mInputShown=true")) {
+                        val editor = allWindowNodes().first { it.isEditable }
+                        val r = Rect().also(editor::getBoundsInScreen)
+                        shell("input tap ${r.centerX()} ${r.centerY()}")
+                        val end = SystemClock.uptimeMillis() + 10000
+                        while (SystemClock.uptimeMillis() < end) {
+                            ime = shell("dumpsys input_method").toString(Charsets.UTF_8)
+                            if (ime.contains("mInputShown=true")) break
+                            SystemClock.sleep(100)
+                        }
+                    }
                     assertTrue("Actual system IME opens", ime.contains("mInputShown=true"))
                     val focusEnd = SystemClock.uptimeMillis() + 5000
                     while (SystemClock.uptimeMillis() < focusEnd &&
-                        nodes().none { it.isEditable && it.isFocused }
+                        allWindowNodes().none { it.isEditable && it.isFocused }
                     ) {
-                        shell("input tap ${r.centerX()} ${r.centerY()}")
+                        if (!shell("dumpsys input_method").toString(Charsets.UTF_8).contains("mInputShown=true")) {
+                            val editor = allWindowNodes().firstOrNull { it.isEditable }
+                            if (editor != null) {
+                                val r = Rect().also(editor::getBoundsInScreen)
+                                shell("input tap ${r.centerX()} ${r.centerY()}")
+                            }
+                        }
                         SystemClock.sleep(300)
                     }
-                    assertTrue("Composer field has input focus", nodes().any { it.isEditable && it.isFocused })
+                    assertTrue("Composer field has input focus", allWindowNodes().any { it.isEditable && it.isFocused })
                     screenshot("actual-ime-open")
                     // MEASURED LIMIT, not a guess. With the soft keyboard window up, `adb shell input
                     // text` and injected key events both deliver NOTHING: the field is a focused
@@ -836,8 +859,12 @@ class ReaderNavigationTest {
                             .first()
                             .first { it.title == "History active prompt" }
                             .id
-                    shell("input swipe 233 105 233 285 500")
-                    i.waitForIdleSync()
+                    repeat(3) {
+                        shell("input swipe 233 145 233 325 500")
+                        i.waitForIdleSync()
+                        if (find("Jump to latest") != null) return@repeat
+                        SystemClock.sleep(300)
+                    }
                     android.util.Log.e(
                         "ReaderNavigationTest",
                         "History detach: ${await("Conversation reader").stateDescription}",

@@ -108,8 +108,15 @@ class InputResultUiTest {
                 ),
             )
             i.runOnMainSync { activity.onBackPressed() }
+            await("Keyboard input")
             click("Keyboard input")
-            await("Retained unsent draft")
+            var restoredDraft = ""
+            repeat(60) {
+                restoredDraft = awaitEditable().text?.toString().orEmpty()
+                if (restoredDraft == "Retained unsent draft") return@repeat
+                SystemClock.sleep(100)
+            }
+            assertEquals("Retained unsent draft", restoredDraft)
         } finally {
             // Restore the snapshot exactly; an emptied key stays emptied.
             runBlocking { dao.saveComposerDraft(prior.orEmpty()) }
