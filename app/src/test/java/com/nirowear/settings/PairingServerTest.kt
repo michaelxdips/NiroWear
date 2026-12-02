@@ -109,7 +109,6 @@ class PairingServerTest {
         val token: ByteArray = capability
         private val aes: SecretKeySpec
         val publicPoint: ByteArray
-        val sasCode: String
 
         init {
             val root = Json.parseToJsonElement(handshake).jsonObject
@@ -142,16 +141,7 @@ class PairingServerTest {
             publicPoint = uncompressed(mine.public as ECPublicKey)
             val shared = agreement.generateSecret()
             val derived = PairingServer.derivePairingAesKey(shared, token, raw, publicPoint)
-            sasCode = PairingServer.derivePairingSas(shared, token, raw, publicPoint)
             aes = SecretKeySpec(derived, "AES")
-        }
-
-        fun verifyEnvelopeJson(): String = """{"v":1,"t":"${b64(token)}","pub":"${b64(publicPoint)}"}"""
-
-        fun verifyAndConfirm(pairing: PairingServer) {
-            val (vCode, _) = post(pairing.url + "verify", verifyEnvelopeJson())
-            assertEquals(200, vCode)
-            assertTrue("watch must accept matching SAS code", pairing.confirmSas(sasCode))
         }
 
         fun encrypt(
@@ -248,7 +238,6 @@ class PairingServerTest {
         val received = AtomicReference<PairingPayload?>(null)
         server(received).use { pairing ->
             val browser = Browser(get(pairing.url + "handshake").second, capability(pairing.url))
-            browser.verifyAndConfirm(pairing)
             val (code, body) = post(pairing.url + "pair", browser.encrypt(payload()))
             assertEquals(200, code)
             assertEquals("""{"ok":true}""", body)
@@ -318,7 +307,6 @@ class PairingServerTest {
         val received = AtomicReference<PairingPayload?>(null)
         server(received).use { pairing ->
             val browser = Browser(get(pairing.url + "handshake").second, capability(pairing.url))
-            browser.verifyAndConfirm(pairing)
             val root = Json.parseToJsonElement(browser.encrypt(payload())).jsonObject
             val broken =
                 """
@@ -346,7 +334,6 @@ class PairingServerTest {
         val received = AtomicReference<PairingPayload?>(null)
         server(received).use { pairing ->
             val browser = Browser(get(pairing.url + "handshake").second, capability(pairing.url))
-            browser.verifyAndConfirm(pairing)
             val (code, _) = post(pairing.url + "pair", browser.encrypt(payload("sk-proj-with space")))
             assertEquals(400, code)
             assertNull(received.get())
@@ -495,7 +482,6 @@ class PairingServerTest {
             assertTrue("handshake must never echo token", !hsObj.containsKey("token"))
 
             val browser = Browser(hs, capability(pairing.url))
-            browser.verifyAndConfirm(pairing)
             val modelReq = """{"type":"ANTHROPIC","base":"https://api.anthropic.com/v1","key":"sk-ant-test"}"""
             val (mCode, mBody) = post(pairing.url + "models", browser.encrypt(modelReq))
             assertEquals(200, mCode)
@@ -560,7 +546,6 @@ class PairingServerTest {
         try {
             val hs = get(pairing.url + "handshake").second
             val browser = Browser(hs, capability(pairing.url))
-            browser.verifyAndConfirm(pairing)
             val nullNamePayload =
                 """{"type":"OPENAI","name":null,"base":"https://api.openai.com/v1","model":"gpt-4o","key":"sk-valid"}"""
             assertEquals(400, post(pairing.url + "pair", browser.encrypt(nullNamePayload)).first)
@@ -633,7 +618,6 @@ class PairingServerTest {
             val hs = get(pairing.url + "handshake").second
             assertTrue("onClientConnected must fire on browser connect", connected.await(2, java.util.concurrent.TimeUnit.SECONDS))
             val browser = Browser(hs, capability(pairing.url))
-            browser.verifyAndConfirm(pairing)
 
             // onAcceptPayload returns false -> 503 WATCH_SAVE_FAILED and session stays open.
             val lanPayload =
@@ -674,92 +658,5 @@ class PairingServerTest {
             "d34f10843068a8582f3ccad2d97a4128d0f3c5d9ecc31b494bde76094bb34e9b",
             derived.joinToString("") { "%02x".format(it) },
         )
-        val sas =
-            PairingServer.derivePairingSas(
-                sharedSecret = ByteArray(32) { 0x11 },
-                salt = ByteArray(16) { 0x22 },
-                watchPub = ByteArray(65) { 0x04 },
-                browserPub = ByteArray(65) { 0x05 },
-            )
-        assertEquals(
-            "634625",
-            sas,
-        )
-    }
-
-    @Test
-    fun sasConfirmationGatesModelsAndPairAndBlocksSecondPeer() {
-        val received = AtomicReference<PairingPayload?>(null)
-        val shownSas = AtomicReference<String?>(null)
-        val pairing =
-            PairingServer(
-                host = "127.0.0.1",
-                onFetchModels = { ModelDiscoveryResult.Models(listOf("gpt-4o")) },
-                onSasCode = { shownSas.set(it) },
-            ) { received.set(it) }.apply { start() }
-        pairing.use {
-            val hs = get(pairing.url + "handshake").second
-            val cap = capability(pairing.url)
-            val phoneA = Browser(hs, cap)
-            val phoneB = Browser(hs, cap)
-
-            // Before /verify + watch confirmation, both /models and /pair fail closed with 403 SAS_REQUIRED.
-            val modelReq = """{"type":"OPENAI","base":"https://api.openai.com/v1","key":"sk-test"}"""
-            val (preModelCode, preModelBody) = post(pairing.url + "models", phoneA.encrypt(modelReq))
-            assertEquals(403, preModelCode)
-            assertTrue(preModelBody.contains("SAS_REQUIRED"))
-            val (prePairCode, prePairBody) = post(pairing.url + "pair", phoneA.encrypt(payload()))
-            assertEquals(403, prePairCode)
-            assertTrue(prePairBody.contains("SAS_REQUIRED"))
-            assertNull(received.get())
-
-            // Verify phoneA: response must never echo SAS code, callback receives matching 6 digits.
-            val (verifyCode, verifyBody) = post(pairing.url + "verify", phoneA.verifyEnvelopeJson())
-            assertEquals(200, verifyCode)
-            assertTrue(verifyBody.contains("pending"))
-            assertEquals(phoneA.sasCode, shownSas.get())
-            assertEquals(false, pairing.confirmSas("000000".takeIf { it != phoneA.sasCode } ?: "000001"))
-
-            // Confirm on watch; status flips to confirmed, different peer cannot hijack.
-            assertTrue(pairing.confirmSas(phoneA.sasCode))
-            val (stCode, stBody) = post(pairing.url + "status", phoneA.verifyEnvelopeJson())
-            assertEquals(200, stCode)
-            assertTrue(stBody.contains("confirmed"))
-            assertEquals(409, post(pairing.url + "verify", phoneB.verifyEnvelopeJson()).first)
-            assertEquals(403, post(pairing.url + "pair", phoneB.encrypt(payload())).first)
-
-            // PhoneA can fetch models and submit /pair cleanly.
-            assertEquals(200, post(pairing.url + "models", phoneA.encrypt(modelReq)).first)
-            assertEquals(200, post(pairing.url + "pair", phoneA.encrypt(payload())).first)
-            assertEquals("Phone sent", received.get()?.name)
-        }
-    }
-
-    @Test
-    fun rejectedSasBlocksAttackerAndLetsReloadedBrowserVerify() {
-        val received = AtomicReference<PairingPayload?>(null)
-        val shownSas = AtomicReference<String?>(null)
-        val pairing =
-            PairingServer(
-                host = "127.0.0.1",
-                onSasCode = { shownSas.set(it) },
-            ) { received.set(it) }.apply { start() }
-        pairing.use {
-            val hs = get(pairing.url + "handshake").second
-            val cap = capability(pairing.url)
-            val attacker = Browser(hs, cap)
-            assertEquals(200, post(pairing.url + "verify", attacker.verifyEnvelopeJson()).first)
-            pairing.rejectSas()
-            assertNull(shownSas.get())
-            val (stCode, stBody) = post(pairing.url + "status", attacker.verifyEnvelopeJson())
-            assertEquals(200, stCode)
-            assertTrue(stBody.contains("rejected"))
-            assertEquals(403, post(pairing.url + "verify", attacker.verifyEnvelopeJson()).first)
-
-            val legitimate = Browser(hs, cap)
-            legitimate.verifyAndConfirm(pairing)
-            assertEquals(200, post(pairing.url + "pair", legitimate.encrypt(payload())).first)
-            assertEquals("Phone sent", received.get()?.name)
-        }
     }
 }

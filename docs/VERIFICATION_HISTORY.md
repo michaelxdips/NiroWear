@@ -3,6 +3,16 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.4.0` pre-tag host & Watch 2 preview baseline (2026-12-02)
+
+- **Host release gate (`versionCode 23`, `versionName 0.4.0`, `app-release-unsigned.apk` = `4,330,291 B`)**:
+  - `:app:ktlintCheck`: **0** violations; EN/`in-ID` string parity: **311** entries (`297` + `11` + `3`, diff `0`).
+  - `:app:testDebugUnitTest`: **388** tests across **58** suites (**387** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`).
+  - `:app:lintDebug`: **0** errors / **0** source warnings (`4` `GradleDependency` notices); `:app:compileDebugAndroidTestKotlin` & `:app:assembleRelease` **passed** (`assets/dexopt/baseline.prof = 8,174 B`, `baseline.profm = 1,026 B`, `RENDER_TORTURE_FIXTURE.md` absent).
+- **Xiaomi Watch 2 (`axolotlaxie`, API 34, `466×466 @ 320 dpi`, `armeabi-v7a`) isolated `com.nirowear.iconpreview` QA (uninstalled afterward)**:
+  - Direct 1-step LAN HTTPS pairing on `wlan0` (`192.168.8.18`, `ifb0` excluded, zero SAS code, `Saved securely.`).
+  - 466px circular bezel-masked visual inspection passed across `menu`, `composer`, `math-123`, `math-catpicker` (2×4 grid), `math-greek`, `math-tex` (`…{1}{2|}$` cursor visible + unclipped `\frac{1}{2}` inside `30.dp` `MathCanvas`), and `renderlab-math`; `Providers` top `Switch model`/`Edit / replace key` & `Select model` vertical provider switcher verified via XML bounds; `RenderLab · Math` `PSS 91,239 KB` (`RSS 160,404 KB`), `Thermal Status: 0`, `0 FATAL` in `logcat`.
+
 ## Release `v0.3.6` baseline (2026-11-28)
 
 - **Watch 2 (`v0.3.6` signed release, `versionCode 22`, `4,181,675 B`, SHA-256 `1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78`)**:

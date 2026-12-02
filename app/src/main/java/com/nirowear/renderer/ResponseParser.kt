@@ -836,10 +836,11 @@ object ResponseParser {
                         else -> null
                     }
                 if (opening == null && fence == null && !indented && !isTableRow(container)) {
-                    // Mid-line `$$` preceded by whitespace opens display math; glued to a word
+                    // Mid-line `$$` or `\[` preceded by whitespace opens display math; glued to a word
                     // (`a$$x$$b`) both dollars stay literal, like currency.
-                    val mid = findMidlineDisplay(container)
-                    if (mid >= 0) {
+                    val midMatch = findMidlineDisplay(container)
+                    if (midMatch != null) {
+                        var (mid, delimPair) = midMatch
                         val prefix = rest.substring(0, rest.length - container.length)
                         // The prose before the opener belongs to the answer. This used to be thrown
                         // away: "The area is $$A=\pi r^2$$ where r" lost "The area is" entirely,
@@ -849,10 +850,10 @@ object ResponseParser {
                         if (before.isNotBlank()) markdown.appendLine(before)
                         // The whole rest of the line is consumed HERE, in one left-to-right pass. It
                         // used to hand the remainder back to the line loop (`rest = …substring(…)`),
-                        // which re-sliced the tail and rescanned it for the next `$$` for every pair:
+                        // which re-sliced the tail and rescanned it for the next opener for every pair:
                         // a line of n pairs copied O(n²) characters. Each character is now copied
                         // once, into the segment it belongs to.
-                        closing = "$$"
+                        closing = delimPair.second
                         mathPrefix = prefix
                         mathContainer = prefix
                         // A mid-line display is TOP-LEVEL prose. Reusing the previous display's level
@@ -861,9 +862,9 @@ object ResponseParser {
                         mathDepth = 0
                         mathDedent = 0
                         math = null
-                        var cursor = mid + 2
+                        var cursor = mid + delimPair.first.length
                         while (true) {
-                            val close = closingIndex(container, "$$", cursor)
+                            val close = closingIndex(container, delimPair.second, cursor)
                             if (close < 0) {
                                 // Flush preceding prose before entering multi-line math so block order is preserved,
                                 // and keep the line break when inline tail text starts on the opener line.
@@ -880,14 +881,17 @@ object ResponseParser {
                             val formula = container.substring(cursor, close).trim()
                             // An EMPTY formula is not content (see the block-level branch below).
                             if (formula.isNotEmpty()) blocks += ContentBlock.Math(formula, true, 0)
-                            val nextOpen = findMidlineDisplay(container, close + 2)
-                            val proseEnd = if (nextOpen < 0) container.length else nextOpen
-                            val prose = container.substring(close + 2, proseEnd)
+                            val closeEnd = close + delimPair.second.length
+                            val nextMatch = findMidlineDisplay(container, closeEnd)
+                            val proseEnd = nextMatch?.first ?: container.length
+                            val prose = container.substring(closeEnd, proseEnd)
                             // The line prefix is re-attached so prose after a formula inside a quote
                             // stays in that quote, exactly as the replayed remainder did before.
                             if (prose.isNotBlank()) markdown.appendLine(prefix + prose)
-                            if (nextOpen < 0) break
-                            cursor = nextOpen + 2
+                            if (nextMatch == null) break
+                            delimPair = nextMatch.second
+                            closing = delimPair.second
+                            cursor = nextMatch.first + delimPair.first.length
                         }
                         rest = null
                         continue
@@ -1281,14 +1285,31 @@ object ResponseParser {
                             }
                             if (trailing.isNotBlank()) blockDirty = true
                         }
-                    } else if (!indented && !isTableRow(container) && raw.contains("$$")) {
-                        val mid = findMidlineDisplay(container)
-                        if (mid >= 0) {
-                            val close = closingIndex(container, "$$", mid + 2)
-                            if (close < 0) {
-                                mathClosing = "$$"
-                            } else if (hasBlockSpanningMarker(container.substring(close + 2))) {
-                                return lastCut
+                    } else if (
+                        !indented &&
+                        !isTableRow(container) &&
+                        (raw.contains("$$") || raw.contains("\\["))
+                    ) {
+                        val midMatch = findMidlineDisplay(container)
+                        if (midMatch != null) {
+                            var delimPair = midMatch.second
+                            var cursor = midMatch.first + delimPair.first.length
+                            while (true) {
+                                val close = closingIndex(container, delimPair.second, cursor)
+                                if (close < 0) {
+                                    mathClosing = delimPair.second
+                                    break
+                                }
+                                val closeEnd = close + delimPair.second.length
+                                val nextMatch = findMidlineDisplay(container, closeEnd)
+                                if (nextMatch == null) {
+                                    if (hasBlockSpanningMarker(container.substring(closeEnd))) {
+                                        return lastCut
+                                    }
+                                    break
+                                }
+                                delimPair = nextMatch.second
+                                cursor = nextMatch.first + delimPair.first.length
                             }
                         }
                         blockDirty = true
@@ -1331,12 +1352,15 @@ object ResponseParser {
         return stripped
     }
 
-    /** First `$$` preceded by whitespace (mid-line display open) at or after [from], or -1. Skips code spans. */
+    /**
+     * First `$$` or `\[` preceded by whitespace (mid-line display open) at or after [from], or null.
+     * Skips code spans.
+     */
     private fun findMidlineDisplay(
         container: String,
         from: Int = 0,
-    ): Int {
-        if (container.indexOf("$$", from) < 0) return -1
+    ): Pair<Int, Pair<String, String>>? {
+        if (container.indexOf("$$", from) < 0 && container.indexOf("\\[", from) < 0) return null
         var index = from
         var code = false
         while (index < container.length) {
@@ -1345,18 +1369,17 @@ object ResponseParser {
                 index++
                 continue
             }
-            if (!code &&
-                container[index] == '$' &&
-                index + 1 < container.length &&
-                container[index + 1] == '$' &&
-                index > 0 &&
-                container[index - 1].isWhitespace()
-            ) {
-                return index
+            if (!code && index > 0 && container[index - 1].isWhitespace() && index + 1 < container.length) {
+                if (container[index] == '$' && container[index + 1] == '$') {
+                    return index to ("$$" to "$$")
+                }
+                if (container[index] == '\\' && container[index + 1] == '[') {
+                    return index to ("\\[" to "\\]")
+                }
             }
             index++
         }
-        return -1
+        return null
     }
 
     /**

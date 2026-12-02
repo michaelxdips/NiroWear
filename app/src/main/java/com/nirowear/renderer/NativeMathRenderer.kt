@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.noties.jlatexmath.JLatexMathDrawable
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.math.sqrt
@@ -29,10 +30,14 @@ import kotlin.math.sqrt
  */
 object NativeMathRenderer : MathRenderer {
     private val mutex = Mutex() // JLaTeXMath maintains shared parser/font state.
-    private val layoutExecutor =
+
+    private fun newLayoutExecutor(): ExecutorService =
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "nirowear-math-layout").apply { isDaemon = true }
         }
+
+    @Volatile
+    private var layoutExecutor: ExecutorService = newLayoutExecutor()
     private const val MATH_RENDER_TIMEOUT_MS = 1_500L
 
     /**
@@ -132,22 +137,39 @@ object NativeMathRenderer : MathRenderer {
     private suspend fun layoutBounded(
         source: String,
         textSizePx: Float,
-    ): Drawable? =
-        withTimeoutOrNull(MATH_RENDER_TIMEOUT_MS) {
-            suspendCancellableCoroutine { cont ->
-                val future =
-                    layoutExecutor.submit<Drawable?> {
-                        layout(source, textSizePx)
+    ): Drawable? {
+        val executor = layoutExecutor
+        val outcome =
+            withTimeoutOrNull(MATH_RENDER_TIMEOUT_MS) {
+                suspendCancellableCoroutine { cont ->
+                    val future =
+                        try {
+                            executor.submit {
+                                val drawable =
+                                    try {
+                                        layout(source, textSizePx)
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                if (cont.isActive) cont.resume(drawable)
+                            }
+                        } catch (_: Throwable) {
+                            if (cont.isActive) cont.resume(null)
+                            null
+                        }
+                    if (future != null) {
+                        cont.invokeOnCancellation { future.cancel(true) }
                     }
-                cont.invokeOnCancellation { future.cancel(true) }
-                try {
-                    val result = future.get()
-                    if (cont.isActive) cont.resume(result)
-                } catch (_: Throwable) {
-                    if (cont.isActive) cont.resume(null)
                 }
             }
+        if (outcome == null && layoutExecutor === executor) {
+            // A wedged JLaTeXMath parse never checks Thread.isInterrupted(); swap to a fresh thread so
+            // subsequent formulas do not queue behind it.
+            layoutExecutor = newLayoutExecutor()
+            executor.shutdownNow()
         }
+        return outcome
+    }
 
     /** One typeset attempt. Exceptions are the library's; they mean "no rendering", not "crash". */
     private fun layout(

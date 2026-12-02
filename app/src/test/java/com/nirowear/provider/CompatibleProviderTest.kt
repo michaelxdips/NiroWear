@@ -268,4 +268,48 @@ class CompatibleProviderTest {
                 OpenAiCompatibleProvider(allowLocalHttp = false).listModels(bad, SecretValue("test")),
             )
         }
+
+    @Test
+    fun listModelsSupportsArrayModelsKeyAndLargeCatalogsOverOneMib() =
+        runBlocking {
+            MockWebServer().use { server ->
+                val p = profile.copy(baseUrl = server.url("/v1").toString())
+                val provider = OpenAiCompatibleProvider(allowLocalHttp = true)
+
+                server.enqueue(MockResponse().setBody("""[{"id":"m-array-b"},{"id":"m-array-a"}]"""))
+                assertEquals(
+                    ModelDiscoveryResult.Models(listOf("m-array-a", "m-array-b")),
+                    provider.listModels(p, SecretValue("test")),
+                )
+
+                server.enqueue(MockResponse().setBody("""{"models":[{"id":"m-obj-2"},{"id":"m-obj-1"}]}"""))
+                assertEquals(
+                    ModelDiscoveryResult.Models(listOf("m-obj-1", "m-obj-2")),
+                    provider.listModels(p, SecretValue("test")),
+                )
+
+                // > 1 MiB OpenRouter-style catalog must succeed under the raised 8 MiB list cap.
+                val pad = "x".repeat(4096)
+                val largeItems = (1..300).joinToString(",") { """{"id":"openrouter/model-$it","description":"$pad"}""" }
+                val largeBody = """{"data":[$largeItems]}"""
+                assertTrue(largeBody.length > 1024 * 1024)
+                server.enqueue(MockResponse().setBody(largeBody))
+                val largeResult = provider.listModels(p, SecretValue("test")) as ModelDiscoveryResult.Models
+                assertEquals(300, largeResult.ids.size)
+                assertTrue(largeResult.ids.contains("openrouter/model-1"))
+            }
+        }
+
+    @Test
+    fun decoderToleratesNullChoicesEmptyFunctionCallAndWhitespaceDone() {
+        val decoder = CompatibleStreamDecoder()
+        assertEquals(emptyList<StreamEvent>(), decoder.accept("""{"choices":null}"""))
+        assertEquals(emptyList<StreamEvent>(), decoder.accept("""{}"""))
+        assertEquals(emptyList<StreamEvent>(), decoder.accept("""{"choices":[{"delta":{"function_call":{}}}]}"""))
+        assertEquals(
+            listOf(StreamEvent.TextDelta("hi")),
+            decoder.accept("""{"choices":[{"delta":{"content":[{"type":"text","text":"hi"}]}}]}"""),
+        )
+        assertEquals(listOf(StreamEvent.Completed), decoder.accept(" [DONE] "))
+    }
 }

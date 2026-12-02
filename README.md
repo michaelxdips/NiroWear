@@ -13,7 +13,7 @@
 
 [Install](#install) · [Capabilities](#capabilities) · [Providers](#provider-setup) · [Architecture](#architecture) · [Build](#build-from-source) · [Evidence](#testing-and-evidence) · [Limitations](#known-limitations)
 
-[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.3.6 notes](docs/release/RELEASE_NOTES_0.3.6.md)
+[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.4.0 notes](docs/release/RELEASE_NOTES_0.4.0.md)
 
 </div>
 
@@ -48,11 +48,10 @@ Assistant answers render as a scrollable document adaptive across circular (`384
 
 Needs Wear OS 3+ (minSdk 30), 32- or 64-bit ARM, and a provider key you own, typed on the watch or sent from a phone on the same Wi-Fi. No account, no relay, no server of ours.
 
-Latest signed release on GitHub Releases: `0.3.6` (`versionCode 22`, `4,181,675 B`):
+Target release `0.4.0` (`versionCode 23`; signed `app-release.apk` is published by `.github/workflows/release.yml` on tag `v0.4.0`). Previous signed release `0.3.6` (`versionCode 22`, `4,181,675 B`):
 
 ```bash
-aapt2 dump badging app-release.apk | head -3    # versionCode=22, versionName=0.3.6
-sha256sum app-release.apk                       # 1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78
+aapt2 dump badging app-release.apk | head -3    # versionCode=23, versionName=0.4.0 (0.4.0 signed by release CI)
 ```
 
 ## Capabilities

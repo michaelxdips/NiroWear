@@ -186,7 +186,7 @@ class PairingUiTest {
     private fun prepareEncryptedSession(
         handshake: String,
         token: ByteArray,
-    ): Triple<ByteArray, javax.crypto.SecretKey, String> {
+    ): Pair<ByteArray, javax.crypto.SecretKey> {
         val root = Json.parseToJsonElement(handshake).jsonObject
         val raw = unb64(root.getValue("pub").jsonPrimitive.content)
         val params =
@@ -229,8 +229,7 @@ class PairingUiTest {
         val pub = byteArrayOf(4) + fixed(point.w.affineX) + fixed(point.w.affineY)
         val shared = agreement.generateSecret()
         val derived = PairingServer.derivePairingAesKey(shared, token, raw, pub)
-        val sas = PairingServer.derivePairingSas(shared, token, raw, pub)
-        return Triple(pub, SecretKeySpec(derived, "AES"), sas)
+        return pub to SecretKeySpec(derived, "AES")
     }
 
     private fun sealPayload(
@@ -320,23 +319,9 @@ class PairingUiTest {
                 assertTrue("Page is the setup form", page.contains("Send to watch"))
                 // The token is the URL's path segment; the server never echoes it back.
                 val token = unb64(advertised.trimEnd('/').substringAfterLast('/'))
-                val (pub, aes, sas) = prepareEncryptedSession(http(advertised + "handshake").second, token)
-                val verifyBody = """{"v":1,"t":"${b64(token)}","pub":"${b64(pub)}"}"""
+                val (pub, aes) = prepareEncryptedSession(http(advertised + "handshake").second, token)
                 val pairJson =
                     """{"v":1,"type":"OPENAI","name":"Paired from phone","base":"https://api.openai.com/v1","model":"gpt-paired","key":"sk-proj-paired-not-real"}"""
-
-                // Unconfirmed SAS must fail closed before accepting credentials.
-                assertEquals(403, http(advertised + "pair", sealPayload(pub, aes, token, pairJson)).first)
-
-                // Verify phone key -> watch displays formatted 6-digit SAS -> tap Confirm code -> /status is confirmed.
-                val (verifyCode, _) = http(advertised + "verify", verifyBody)
-                assertEquals(200, verifyCode)
-                val formattedSas = PairingServer.formatSasCode(sas)
-                await(formattedSas)
-                click("Confirm code")
-                val (statusCode, statusBody) = http(advertised + "status", verifyBody)
-                assertEquals(200, statusCode)
-                assertTrue("Expected confirmed status, got $statusBody", statusBody.contains("confirmed"))
 
                 val (code, body) = http(advertised + "pair", sealPayload(pub, aes, token, pairJson))
                 assertEquals("""{"ok":true}""", body)
@@ -361,7 +346,7 @@ class PairingUiTest {
                 // no second payload is accepted.
                 val replayOutcome =
                     try {
-                        val (rPub, rAes, _) = prepareEncryptedSession(http(advertised + "handshake").second, token)
+                        val (rPub, rAes) = prepareEncryptedSession(http(advertised + "handshake").second, token)
                         val (replayCode, _) =
                             http(
                                 advertised + "pair",

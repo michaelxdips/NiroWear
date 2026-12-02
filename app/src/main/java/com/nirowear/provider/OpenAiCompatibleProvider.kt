@@ -49,13 +49,31 @@ class OpenAiCompatibleProvider(
                     .header("Authorization", "Bearer ${secret.forRequest()}")
                     .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, profile.allowLanHttp))
                     .build()
-            val body = http.fetch(request, decodeError = { _, errBody -> openAiHttpError(errBody) })
+            val body =
+                http.fetch(
+                    request,
+                    maxBytes = 8L * 1024L * 1024L,
+                    decodeError = { _, errBody -> openAiHttpError(errBody) },
+                )
+            val parsed = Json.parseToJsonElement(body)
+            val entries =
+                when (parsed) {
+                    is JsonArray -> {
+                        parsed
+                    }
+
+                    is JsonObject -> {
+                        parsed["data"]?.jsonArray
+                            ?: parsed["models"]?.jsonArray
+                            ?: throw IllegalStateException("Missing model array")
+                    }
+
+                    else -> {
+                        throw IllegalStateException("Unexpected model payload")
+                    }
+                }
             val ids =
-                Json
-                    .parseToJsonElement(body)
-                    .jsonObject
-                    .getValue("data")
-                    .jsonArray
+                entries
                     .mapNotNull { (it as? JsonObject)?.get("id").stringOrNull() }
                     .filter { it.isNotBlank() && it.length <= 256 }
                     .distinct()
@@ -161,7 +179,7 @@ class CompatibleStreamDecoder {
 
     fun accept(payload: String): List<StreamEvent> =
         try {
-            if (payload == "[DONE]") {
+            if (payload.trim() == "[DONE]") {
                 // `[DONE]` IS the documented terminator for Chat Completions, so treating it as a
                 // protocol error made a compliant gateway unable to ever succeed: its answer would
                 // be saved as ERROR with "Stream interrupted". Success still requires text — an
@@ -177,7 +195,13 @@ class CompatibleStreamDecoder {
                 val root = Json.parseToJsonElement(payload).jsonObject
                 val error = root["error"]
                 if (error != null && error != JsonNull) return listOf(StreamEvent.Failure(openAiError(error)))
-                val choices = root.getValue("choices").jsonArray
+                val choicesEl = root["choices"]
+                val choices =
+                    if (choicesEl == null || choicesEl == JsonNull) {
+                        emptyList()
+                    } else {
+                        choicesEl.jsonArray
+                    }
                 if (choices.isEmpty()) {
                     emptyList()
                 } else {
@@ -204,7 +228,8 @@ class CompatibleStreamDecoder {
                     val noFunctionCall =
                         functionCall == null ||
                             functionCall == JsonNull ||
-                            (functionCall as? JsonArray)?.isEmpty() == true
+                            (functionCall as? JsonArray)?.isEmpty() == true ||
+                            (functionCall as? JsonObject)?.isEmpty() == true
                     require(noToolCalls && noFunctionCall)
                     val contentEl = delta["content"]
                     val refusalEl = delta["refusal"]
@@ -286,7 +311,8 @@ class CompatibleStreamDecoder {
     ): String? {
         if (element == null || element == JsonNull) return null
         element.stringOrNull()?.let { return it }
-        if (element is JsonArray && element.isNotEmpty()) {
+        if (element is JsonArray) {
+            if (element.isEmpty()) return null
             val sb = StringBuilder()
             for (part in element) {
                 val obj = part as? JsonObject ?: return null

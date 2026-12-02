@@ -157,4 +157,14 @@ class ResponseParserTest {
         val paragraph = ResponseParser.parse(">".repeat(95) + "hello").single() as ContentBlock.Paragraph
         assertEquals("hello", paragraph.content.joinToString("") { it.text })
     }
+
+    @Test fun midlineDisplayMathSupportsBracketDelimiters() {
+        val blocks = ResponseParser.parse("Result: \\[E = mc^2\\]")
+        assertEquals(2, blocks.size)
+        val para = blocks[0] as ContentBlock.Paragraph
+        assertEquals("Result:", para.content.joinToString("") { it.text })
+        val math = blocks[1] as ContentBlock.Math
+        assertTrue(math.complete)
+        assertEquals("E = mc^2", math.source)
+    }
 }

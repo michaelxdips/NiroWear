@@ -113,6 +113,7 @@ class AnthropicProvider(
                 val payloadText =
                     http.fetch(
                         authenticated(url, secret).build(),
+                        maxBytes = 8L * 1024L * 1024L,
                         decodeError = { _, body -> anthropicHttpError(body) },
                     )
                 val root = Json.parseToJsonElement(payloadText).jsonObject
@@ -352,14 +353,18 @@ internal class AnthropicStreamDecoder {
                     } else {
                         require(started && block != null && index == block)
                         val delta = root.getValue("delta").jsonObject
-                        require(delta.getValue("type").jsonPrimitive.content == "text_delta")
-                        val text = delta.getValue("text").jsonPrimitive
-                        require(text.isString)
-                        if (text.content.isNotEmpty()) {
-                            hasText = true
-                            listOf(StreamEvent.TextDelta(text.content))
+                        val deltaType = delta.getValue("type").jsonPrimitive.content
+                        if (deltaType != "text_delta") {
+                            listOf(StreamEvent.Working)
                         } else {
-                            emptyList()
+                            val text = delta.getValue("text").jsonPrimitive
+                            require(text.isString)
+                            if (text.content.isNotEmpty()) {
+                                hasText = true
+                                listOf(StreamEvent.TextDelta(text.content))
+                            } else {
+                                emptyList()
+                            }
                         }
                     }
                 }
