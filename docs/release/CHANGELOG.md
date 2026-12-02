@@ -7,6 +7,21 @@ Notable changes to NiroWear. Versions follow the published APK releases at
 
 (No unreleased changes yet.)
 
+## 0.4.0 — 2026-12-02
+
+- **Hybrid Math Keyboard & 466×466 round-bezel UX (`MathPalette`, `MathPaletteScreen`, `MainActivity`):**
+  - Context-aware hybrid insertion: inserts Unicode outside `$...$` (`α`, `π`, `≤`, `∞`, `∈`, `→`, `ℝ`, `sin(`) and JLaTeXMath LaTeX inside math with trailing-command smart spacing, selection wrapping, single-line structure templates, `\left|\right|` / matrix / `cases` / `aligned` caret & `⇥` slot navigation (`{}`, `&`, `\\`, `\right|`, `$`), and fixed empty `$$` caret scanning.
+  - Redesigned `MathPaletteScreen` for the round watch dial: `[Sym/TeX]` delimiter pill, ellipsis-budgeted windowed draft preview (`maxChars = 9`) keeping `|` visible, clipped `30.dp` `MathCanvas` live preview, chord-safe `‹ [category ▾] ›` stepper + 2×4 category picker grid (zero bezel cut-off or half-sliced rows), pill utility bar (`←`, `→`, `⇥`, `⌫`, reactive `↶`), centered `ABC`/`Send`, and circular `Σ` trigger in Composer.
+- **Unified Model Switcher & Providers UI (`ProviderScreen`, `MainActivity`):**
+  - Consolidated model switching into one `Switch model` action in Menu and at the top of `Providers` (`Edit / replace key` right below it, active profile sorted first, compact 2×2 `Add provider` grid); replaced edge-clipped horizontal chips in `Select model` with an inline vertical provider switcher (`<Provider> · Change`), auto-discovery, manual override, and `14.dp` filter input.
+- **Direct 1-step LAN pairing & Wear Wi-Fi selection (`LanAddress`, `PairingWifiSession`, `PairingServer`, `ProviderScreen`):**
+  - Excluded `ifb*`, `sit*`, `gre*`, `veth*`, and `/32` host-only prefixes; fixed `Network` equality (`==` vs `===`) and `isLost` teardown guards; removed the blocking 6-digit SAS code gate while preserving ECDH P-256 + HKDF-SHA256 + AES-256-GCM + capability AAD, `FLAG_KEEP_SCREEN_ON`, and updated `"Tap Advanced → Proceed in browser"` guidance; fixed `Validate`/`Fetch`/`Save`/`Delete` job races.
+- **Provider, Streaming & Renderer hardening (`ProviderHttp`, `OpenAi*`, `GeminiProvider`, `AnthropicProvider`, `NativeMathRenderer`, `ResponseParser`, `ChatViewModel`):**
+  - Raised model-list cap to `8 MiB` (`OpenRouter` catalogs), added `JsonArray`/`models` shapes, tolerated `choices: null` / empty `function_call: {}` / trimmed `[DONE]`, emitted `Working` on non-`text_delta` chunks in Anthropic active text blocks, made `NativeMathRenderer.layoutBounded()` non-blocking, added mid-line `\[...\]` display math support, and hardened streaming `Stop`/scroll/edit state guards.
+- **Verification & Watch 2 QA (`versionCode 23` / `versionName 0.4.0`):**
+  - Host: `:app:ktlintCheck` `0`, `:app:testDebugUnitTest` `388` tests / `58` suites (`387` passed, `1` skipped `LiveProviderSmokeTest`, `0` failures), `:app:lintDebug` `0` errors / `0` source warnings (`4` `GradleDependency`), EN/`in-ID` parity `297` + `11` + `3` = `311` entries, `app-release-unsigned.apk` `4,330,291 B` (`baseline.prof = 8,174 B`, `RENDER_TORTURE_FIXTURE.md` absent).
+  - Watch 2 (`axolotlaxie`, API 34, isolated `com.nirowear.iconpreview` then uninstalled): direct 1-step LAN HTTPS pairing (`wlan0` `192.168.8.18`), 466px bezel-masked visual QA (`menu`, `composer`, `math-123`, `math-catpicker`, `math-greek`, `math-tex`, `renderlab-math`), `Providers`/`Select model` bounds checks, `RenderLab Math` `PSS 91,239 KB`, `Thermal Status: 0`, `0 FATAL` in `logcat`. Signed APK cut on tag `v0.4.0` via `.github/workflows/release.yml`.
+
 ## 0.3.6 — 2026-11-28
 
 - **Idle memory & draw-phase scroll performance (`WatchMetrics`, `MainActivity`, `ProviderScreen`, `baseline-prof.txt`):**

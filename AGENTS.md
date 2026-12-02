@@ -81,7 +81,7 @@ Never create branches.
 
 **Architecture.** Prefer pragmatic Android architecture; avoid over-engineering. Keep one application module unless evidence proves otherwise.
 
-**Wear OS networking / pairing.** Never rely on wireless ADB keeping the Wi-Fi radio awake or on `NetworkInterface.getNetworkInterfaces()` order alone. Explicitly request `TRANSPORT_WIFI` via `ConnectivityManager.requestNetwork()`, read the IPv4 address from `LinkProperties`, exclude Bluetooth/P2P/hotspot/tunnel/CLAT interfaces (`bt-pan`, `p2p*`, `swlan*`, `ap*`, `v4-*`, `wg*`, `epdg*`), and bind/unbind the pairing `Network` cleanly on start and teardown.
+**Wear OS networking / pairing.** Never rely on wireless ADB keeping the Wi-Fi radio awake or on `NetworkInterface.getNetworkInterfaces()` order alone. Explicitly request `TRANSPORT_WIFI` via `ConnectivityManager.requestNetwork()`, read the IPv4 address from `LinkProperties`, exclude Bluetooth/companion-proxy/P2P/hotspot/tunnel/CLAT interfaces (`ifb*`, `bt-pan`, `p2p*`, `swlan*`, `ap*`, `v4-*`, `wg*`, `epdg*`) and `/32` host-only addresses, and bind/unbind the pairing `Network` cleanly on start and teardown.
 
 Preferred stack: Kotlin, Jetpack Compose, Compose for Wear OS Material 3, Coroutines + Flow/StateFlow, Room, DataStore where useful, OkHttp, kotlinx.serialization, Android Keystore, Gradle Kotlin DSL.
 

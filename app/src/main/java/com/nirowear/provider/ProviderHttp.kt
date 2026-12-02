@@ -98,6 +98,7 @@ internal class ProviderHttp(
     suspend fun fetch(
         request: Request,
         timeoutMs: Long? = null,
+        maxBytes: Long = 1024L * 1024L,
         decodeError: ((Int, String) -> ProviderError?)? = null,
     ): String =
         suspendCancellableCoroutine { continuation ->
@@ -139,7 +140,7 @@ internal class ProviderHttp(
                                     }
                                     val source = it.body.source()
                                     if (source.request(
-                                            1024 * 1024 + 1L,
+                                            maxBytes + 1L,
                                         )
                                     ) {
                                         throw SafeProviderException(ProviderError.PROTOCOL)

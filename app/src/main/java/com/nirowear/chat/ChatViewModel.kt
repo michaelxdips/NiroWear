@@ -99,6 +99,7 @@ data class ChatState(
     val interrupted: Boolean = false,
     val error: String? = null,
     val conversationId: String? = null,
+    val loadedConversationId: String? = null,
     val unsaved: Boolean = false,
 )
 
@@ -368,7 +369,16 @@ class ChatViewModel(
                                 delay((1000L shl attempt.coerceAtMost(2L).toInt()).coerceAtMost(4000L))
                                 true
                             }
-                        }.collect { messages.value = it }
+                        }.collect { rows ->
+                            messages.value = rows
+                            mutableState.update { current ->
+                                if (current.conversationId == id && current.loadedConversationId != id) {
+                                    current.copy(loadedConversationId = id)
+                                } else {
+                                    current
+                                }
+                            }
+                        }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

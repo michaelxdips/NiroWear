@@ -17,9 +17,9 @@ internal fun lanAddress(): String? =
             .asSequence()
             .filter { it.isUp && !it.isLoopback && !it.isPointToPoint && !isNonLanInterface(it.name) }
             .sortedBy { interfacePriority(it.name) }
-            .flatMap { it.inetAddresses.asSequence() }
-            .filterIsInstance<Inet4Address>()
-            .map { it.hostAddress.orEmpty() }
+            .flatMap { it.interfaceAddresses.asSequence() }
+            .filter { it.address is Inet4Address && isLanPrefixLength(it.networkPrefixLength.toInt()) }
+            .map { (it.address as Inet4Address).hostAddress.orEmpty() }
             .firstOrNull { it.isNotBlank() && !it.startsWith("169.254.") && !it.startsWith("127.") }
     }.getOrNull()
 
@@ -31,13 +31,35 @@ internal fun lanAddress(): String? =
  * interface while the screen said "Same Wi-Fi only", and carrier NAT space (10/8, 172.16/12) passes
  * [isPrivateAddress]. No address is the honest answer there — the screen already tells the user to
  * turn Wi-Fi on. Point-to-point interfaces are excluded for the same reason; this list covers stacks
- * that do not set IFF_POINTOPOINT.
+ * that do not set IFF_POINTOPOINT, including Wear OS companion proxy `ifb*` interfaces (e.g.
+ * Xiaomi Watch 2 `ifb0` `192.168.167.239/32` alongside `wlan0`).
  */
 private val MOBILE_INTERFACE_PREFIXES = listOf("rmnet", "ccmni", "pdp", "wwan", "dummy", "tun", "ppp")
 
 private val NON_LAN_INTERFACE_PREFIXES =
     MOBILE_INTERFACE_PREFIXES +
-        listOf("bt-pan", "p2p", "ap", "swlan", "v4-", "epdg", "iwlan", "wg", "ipsec", "xfrm", "rndis", "ncm", "usb")
+        listOf(
+            "ifb",
+            "bt-pan",
+            "p2p",
+            "ap",
+            "swlan",
+            "v4-",
+            "epdg",
+            "iwlan",
+            "wg",
+            "ipsec",
+            "xfrm",
+            "sit",
+            "gre",
+            "veth",
+            "rndis",
+            "ncm",
+            "usb",
+        )
+
+/** Excludes host-only `/32` proxy interfaces (such as Wear OS `COMPANION_PROXY` `ifb0`) and `/0`. */
+internal fun isLanPrefixLength(prefixLength: Int): Boolean = prefixLength in 1..31
 
 internal fun isMobileInterface(name: String): Boolean =
     MOBILE_INTERFACE_PREFIXES.any { name.lowercase().startsWith(it) }

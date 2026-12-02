@@ -39,6 +39,7 @@ class OpenAiProvider(
             val body =
                 http.fetch(
                     authenticated(profile.baseUrl, secret, "models").build(),
+                    maxBytes = 8L * 1024L * 1024L,
                     decodeError = { _, errBody -> openAiHttpError(errBody) },
                 )
             // Official /models has no pagination or text capability fields. Do not infer from names.

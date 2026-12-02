@@ -26,6 +26,13 @@ internal class PairingWifiSession(
     private val cleanup: () -> Unit,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
+    private val lostFlag = AtomicBoolean(false)
+
+    val isLost: Boolean get() = lostFlag.get()
+
+    internal fun markLost() {
+        lostFlag.set(true)
+    }
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
@@ -46,6 +53,7 @@ internal suspend fun acquirePairingWifi(
 
     val deferred = CompletableDeferred<Pair<Network, String>?>()
     val boundNetwork = AtomicReference<Network?>(null)
+    val sessionRef = AtomicReference<PairingWifiSession?>(null)
     val lostNetworks = HashSet<Network>()
     val lock = Any()
     val registered = AtomicBoolean(false)
@@ -56,9 +64,8 @@ internal suspend fun acquirePairingWifi(
         if (!iface.isNullOrBlank() && isNonLanInterface(iface)) return null
         return linkProperties.linkAddresses
             .asSequence()
-            .map { it.address }
-            .filterIsInstance<Inet4Address>()
-            .map { it.hostAddress.orEmpty() }
+            .filter { it.address is Inet4Address && isLanPrefixLength(it.prefixLength) }
+            .map { it.address.hostAddress.orEmpty() }
             .firstOrNull { it.isNotBlank() && !it.startsWith("127.") && !it.startsWith("169.254.") }
     }
 
@@ -78,9 +85,10 @@ internal suspend fun acquirePairingWifi(
                 val notifyLost =
                     synchronized(lock) {
                         lostNetworks.add(network)
-                        if (boundNetwork.get() === network) {
+                        if (boundNetwork.get() == network) {
                             boundNetwork.set(null)
                             runCatching { cm.bindProcessToNetwork(null) }
+                            sessionRef.get()?.markLost()
                             true
                         } else {
                             false
@@ -134,7 +142,12 @@ internal suspend fun acquirePairingWifi(
                 }
             }
         if (accepted) {
-            return PairingWifiSession(result.second) { unregister() }
+            return PairingWifiSession(result.second) { unregister() }.also { createdSession ->
+                sessionRef.set(createdSession)
+                synchronized(lock) {
+                    if (result.first in lostNetworks) createdSession.markLost()
+                }
+            }
         }
     }
 

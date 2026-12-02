@@ -75,17 +75,12 @@
     <string name="provider_opening_on_phone">Membuka di ponsel…</string>
     <string name="provider_opened_on_phone">Periksa browser di ponsel Anda.</string>
     <string name="provider_open_on_phone_failed">Tidak bisa membuka di ponsel. Pindai kode QR di bawah.</string>
-    <string name="provider_pairing_hint">Wi-Fi sama · Terima peringatan browser</string>
+    <string name="provider_pairing_hint">Wi-Fi sama · Ketuk Lanjutan → Lanjutkan di browser</string>
     <string name="provider_pairing_expires">Berakhir dalam %1$s</string>
     <string name="provider_pairing_expired">Pemasangan kedaluwarsa. Mulai lagi.</string>
     <string name="provider_pairing_connected">Ponsel terhubung.</string>
     <string name="provider_pairing_troubleshoot">Menunggu ponsel. Gunakan Wi-Fi yang sama, matikan VPN atau Wi-Fi tamu, lalu buka di Chrome atau Safari.</string>
     <string name="provider_pairing_invalid_payload">Ponsel mengirim pengaturan tidak valid. Periksa layar ponsel.</string>
-    <string name="provider_sas_prompt">Cocokkan kode di ponsel:</string>
-    <string name="provider_sas_confirm">Konfirmasi kode</string>
-    <string name="provider_sas_reject">Tolak</string>
-    <string name="provider_sas_confirmed">Kode dikonfirmasi. Selesaikan pengiriman di ponsel Anda.</string>
-    <string name="provider_sas_rejected">Kode ditolak. Muat ulang halaman ponsel atau batalkan.</string>
     <string name="provider_local_network_denied">Izinkan akses jaringan lokal untuk terhubung melalui Wi-Fi.</string>
     <string name="provider_open_wifi_settings">Pengaturan Wi-Fi</string>
     <string name="provider_allow_lan_http_off">HTTP LAN (IP lokal): Mati</string>
@@ -128,6 +123,13 @@
     <string name="provider_delete_failed">Gagal menghapus. Coba lagi.</string>
     <string name="provider_delete">Hapus provider</string>
     <string name="provider_working">Bekerja…</string>
+    <string name="provider_switch_model">Ganti model</string>
+    <string name="provider_active_switch">%1$s · Ganti</string>
+    <string name="provider_model_picker_title">Pilih model</string>
+    <string name="provider_model_filter_hint">Filter atau ketik ID model</string>
+    <string name="provider_model_use_manual">Pakai model</string>
+    <string name="provider_model_loading">Memuat model…</string>
+    <string name="provider_add_section">Tambah provider</string>
 
     <!-- Reader action button in the chat overlay. -->
     <string name="reader_action_retry">Ulangi jawaban</string>
@@ -136,12 +138,15 @@
     <string name="chat_text_size_compact">Ringkas</string>
     <string name="chat_text_size_standard">Standar</string>
     <string name="chat_text_size_large">Besar</string>
-    <string name="chat_quick_switch_header">Ganti provider</string>
+    <string name="chat_menu_switch_model">Ganti model</string>
     <string name="chat_cancel">Batal</string>
     <string name="chat_menu_math_keyboard">Keyboard matematika: %1$s</string>
     <string name="chat_math_on">Aktif</string>
     <string name="chat_math_off">Mati</string>
     <string name="chat_math_palette_open">Buka simbol matematika</string>
+    <string name="chat_math_mode_sym">Sym</string>
+    <string name="chat_math_mode_tex">TeX</string>
+    <string name="chat_math_toggle_delim">Buka/tutup blok math</string>
     <string name="chat_math_cat_keypad">123</string>
     <string name="chat_math_cat_greek">Yunani</string>
     <string name="chat_math_cat_operators">Op</string>
@@ -157,6 +162,9 @@
     <string name="chat_math_undo">Urungkan</string>
     <string name="chat_math_abc">ABC</string>
     <string name="chat_math_abc_desc">Kembali ke keyboard sistem</string>
+    <string name="chat_math_prev_cat">Kategori sebelumnya</string>
+    <string name="chat_math_next_cat">Kategori berikutnya</string>
+    <string name="chat_math_pick_cat">Pilih kategori</string>
     <string name="chat_math_key_0">Nol</string>
     <string name="chat_math_key_1">Satu</string>
     <string name="chat_math_key_2">Dua</string>

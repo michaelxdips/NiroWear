@@ -24,6 +24,8 @@ class LanAddressTest {
     fun bluetoothP2pClatAndTunnelInterfacesAreExcludedFromLanPairing() {
         for (name in
             listOf(
+                "ifb0",
+                "ifb1",
                 "bt-pan",
                 "bt-pan0",
                 "p2p0",
@@ -36,6 +38,9 @@ class LanAddressTest {
                 "wg0",
                 "ipsec0",
                 "xfrm0",
+                "sit0",
+                "gre0",
+                "veth0",
                 "rndis0",
                 "ncm0",
                 "usb0",
@@ -77,5 +82,15 @@ class LanAddressTest {
         assertFalse("three-digit octet is rejected", isPrivateAddress("172.160.0.1"))
         assertFalse(isPrivateAddress("8.8.8.8"))
         assertFalse(isPrivateAddress(""))
+    }
+
+    @Test
+    fun hostOnlyAndUnspecifiedPrefixLengthsAreExcludedFromLanPairing() {
+        assertTrue(isLanPrefixLength(24))
+        assertTrue(isLanPrefixLength(16))
+        assertTrue(isLanPrefixLength(8))
+        assertFalse("/32 host-only proxy interfaces must be rejected", isLanPrefixLength(32))
+        assertFalse("/0 must be rejected", isLanPrefixLength(0))
+        assertFalse(isLanPrefixLength(-1))
     }
 }

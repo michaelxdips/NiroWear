@@ -481,4 +481,19 @@ class AnthropicProviderTest {
                 assertEquals("trailing slash variant must share cached metadata", 3, server.requestCount)
             }
         }
+
+    @Test fun nonTextDeltaInsideActiveTextBlockEmitsWorking() {
+        val decoder = AnthropicStreamDecoder()
+        assertEquals(emptyList<StreamEvent>(), decoder.accept(start))
+        assertEquals(emptyList<StreamEvent>(), decoder.accept(block))
+        assertEquals(
+            listOf(StreamEvent.Working),
+            decoder.accept(
+                """{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta","citation":{"type":"char_location"}}}""",
+            ),
+        )
+        assertEquals(listOf(StreamEvent.TextDelta("α answer")), decoder.accept(delta))
+        assertEquals(emptyList<StreamEvent>(), decoder.accept(endBlock))
+        assertEquals(listOf(StreamEvent.Completed), decoder.accept(end("end_turn")) + decoder.accept(stop))
+    }
 }

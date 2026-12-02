@@ -75,17 +75,12 @@
     <string name="provider_opening_on_phone">Opening on phone…</string>
     <string name="provider_opened_on_phone">Check your phone browser.</string>
     <string name="provider_open_on_phone_failed">Could not open on phone. Scan the QR code below.</string>
-    <string name="provider_pairing_hint">Same Wi-Fi · Accept browser warning</string>
+    <string name="provider_pairing_hint">Same Wi-Fi · Tap Advanced → Proceed in browser</string>
     <string name="provider_pairing_expires">Expires in %1$s</string>
     <string name="provider_pairing_expired">Pairing expired. Start again.</string>
     <string name="provider_pairing_connected">Phone connected.</string>
     <string name="provider_pairing_troubleshoot">Waiting for phone. Use the same Wi-Fi, turn off VPN or guest Wi-Fi, and open in Chrome or Safari.</string>
     <string name="provider_pairing_invalid_payload">Phone sent an invalid setup. Check phone screen.</string>
-    <string name="provider_sas_prompt">Match code on phone:</string>
-    <string name="provider_sas_confirm">Confirm code</string>
-    <string name="provider_sas_reject">Reject</string>
-    <string name="provider_sas_confirmed">Code confirmed. Finish sending on your phone.</string>
-    <string name="provider_sas_rejected">Code rejected. Reload phone page or cancel.</string>
     <string name="provider_local_network_denied">Allow local network access to connect on Wi-Fi.</string>
     <string name="provider_open_wifi_settings">Wi-Fi settings</string>
     <string name="provider_allow_lan_http_off">LAN HTTP (local IP): Off</string>
@@ -130,6 +125,13 @@
     <string name="provider_delete_failed">Delete failed. Try again.</string>
     <string name="provider_delete">Delete provider</string>
     <string name="provider_working">Working…</string>
+    <string name="provider_switch_model">Switch model</string>
+    <string name="provider_active_switch">%1$s · Change</string>
+    <string name="provider_model_picker_title">Select model</string>
+    <string name="provider_model_filter_hint">Filter or type model ID</string>
+    <string name="provider_model_use_manual">Use model</string>
+    <string name="provider_model_loading">Loading models…</string>
+    <string name="provider_add_section">Add provider</string>
 
     <!-- Reader action button in the chat overlay. -->
     <string name="reader_action_retry">Retry response</string>
@@ -138,12 +140,15 @@
     <string name="chat_text_size_compact">Compact</string>
     <string name="chat_text_size_standard">Standard</string>
     <string name="chat_text_size_large">Large</string>
-    <string name="chat_quick_switch_header">Switch provider</string>
+    <string name="chat_menu_switch_model">Switch model</string>
     <string name="chat_cancel">Cancel</string>
     <string name="chat_menu_math_keyboard">Math keyboard: %1$s</string>
     <string name="chat_math_on">On</string>
     <string name="chat_math_off">Off</string>
     <string name="chat_math_palette_open">Open math symbols</string>
+    <string name="chat_math_mode_sym">Sym</string>
+    <string name="chat_math_mode_tex">TeX</string>
+    <string name="chat_math_toggle_delim">Toggle math block</string>
     <string name="chat_math_cat_keypad">123</string>
     <string name="chat_math_cat_greek">Greek</string>
     <string name="chat_math_cat_operators">Ops</string>
@@ -159,6 +164,9 @@
     <string name="chat_math_undo">Undo</string>
     <string name="chat_math_abc">ABC</string>
     <string name="chat_math_abc_desc">Switch to system keyboard</string>
+    <string name="chat_math_prev_cat">Previous category</string>
+    <string name="chat_math_next_cat">Next category</string>
+    <string name="chat_math_pick_cat">Choose category</string>
     <string name="chat_math_key_0">Zero</string>
     <string name="chat_math_key_1">One</string>
     <string name="chat_math_key_2">Two</string>

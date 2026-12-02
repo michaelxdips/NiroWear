@@ -53,6 +53,7 @@ class GeminiProvider(
                 val bodyText =
                     http.fetch(
                         authenticated(url, secret).build(),
+                        maxBytes = 8L * 1024L * 1024L,
                         decodeError = { errCode, errBody -> geminiHttpError(errCode, errBody) },
                     )
                 val root = Json.parseToJsonElement(bodyText).jsonObject
