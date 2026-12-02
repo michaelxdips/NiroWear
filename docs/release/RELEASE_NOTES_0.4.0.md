@@ -5,7 +5,7 @@ Release date: 2026-12-02. Hybrid Math Keyboard upgrade, unified single-control M
 ## Artifact identity
 
 - Package `com.nirowear`, `versionCode 23`, `versionName 0.4.0`, non-debuggable, minSdk 30, targetSdk 37.
-- Signed release APK (`app-release.apk`) is built and signed with `CN=NiroWear Release` by `.github/workflows/release.yml` on tag `v0.4.0` (matching `0.1.1` through `0.3.6`, so upgrades install in place).
+- Signed release APK (`app-release.apk`): **`4,342,571 B`**, SHA-256 `292C1FEFF708C150BE182F36A487A79C759569D7CF49AD4C5DD573509582A574`, published `2026-12-02T15:53:09Z` and signed with `CN=NiroWear Release` by [`.github/workflows/release.yml`](https://github.com/michaelxdips/NiroWear/actions/runs/46915743954) (matching `0.1.1` through `0.3.6`, so upgrades install in place).
 - Pre-tag local unsigned release verification: `app-release-unsigned.apk` (`4,330,291 B`, `assets/dexopt/baseline.prof` `8,174 B`, `assets/dexopt/baseline.profm` `1,026 B`, `RENDER_TORTURE_FIXTURE.md` absent).
 
 ## What changed
@@ -32,7 +32,12 @@ Release date: 2026-12-02. Hybrid Math Keyboard upgrade, unified single-control M
   - `:app:testDebugUnitTest`: **`388`** tests across **`58`** suites (**`387`** passed, **`0`** failed, **`0`** errors, **`1`** skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`).
   - `:app:lintDebug`: **`0`** errors / **`0`** source warnings (`4` `GradleDependency` notices).
   - `:app:compileDebugAndroidTestKotlin` & `:app:assembleRelease`: **passed** (`app-release-unsigned.apk` **`4,330,291 B`**, `versionCode=23`, `versionName=0.4.0`, `assets/dexopt/baseline.prof = 8,174 B`, `assets/dexopt/baseline.profm = 1,026 B`, `RENDER_TORTURE_FIXTURE.md` absent).
-- Physical **Xiaomi Watch 2 (`axolotlaxie`, API 34, `armeabi-v7a`, `466×466 @ 320 dpi`)** verification on isolated `com.nirowear.iconpreview` (uninstalled afterward, leaving `com.nirowear` untouched):
-  - Verified direct 1-step LAN HTTPS pairing (`wlan0` `192.168.8.18`, zero SAS code, `Saved securely.`).
-  - Visually inspected 466px circular bezel-masked screenshots across Menu (`Switch model` cleanly placed), Composer (`Σ` + `Send`), Math `123`, Math 2×4 Category Picker, Math `Greek` (`α|` Unicode outside math), and Math `TeX` (`…{1}{2|}$` cursor visible + unclipped `\frac{1}{2}` inside `30.dp` `MathCanvas`), plus `Providers` (`Switch model` & `Edit / replace key` at top), `Select model` vertical provider switcher (`OpenAI · Change`), and `RenderLab · Math` (`PSS 91,239 KB`, `RSS 160,404 KB`, `Thermal Status: 0`, `0 FATAL` in `logcat`).
-  - Known remaining hardware checks tracked in `#152`: off-ADB pairing (BT linked to phone, Wi-Fi on Auto), Wear OS API 30/33 TLS/Keystore devices, and Android 17 (API 37) `ACCESS_LOCAL_NETWORK` device testing.
+- Physical **Xiaomi Watch 2 (`axolotlaxie`, API 34, `armeabi-v7a`, `466×466 @ 320 dpi`)** verification:
+  - Isolated `com.nirowear.iconpreview` QA (uninstalled afterward): direct 1-step LAN HTTPS pairing (`wlan0` `192.168.8.18`, zero SAS code, `Saved securely.`), visually inspected 466px circular bezel-masked screenshots across Menu, Composer (`Σ` + `Send`), Math `123`, Math 2×4 Category Picker, Math `Greek` (`α|` Unicode), and Math `TeX` (`…{1}{2|}$` cursor + unclipped `\frac{1}{2}` inside `30.dp` `MathCanvas`), plus `Providers` (`Switch model` & `Edit / replace key` at top), `Select model` vertical provider switcher (`OpenAI · Change`), and `RenderLab · Math` (`PSS 91,239 KB`, `RSS 160,404 KB`, `Thermal Status: 0`, `0 FATAL` in `logcat`).
+  - Post-cut signed `v0.4.0` upgrade in-place over signed `v0.3.6` (`versionCode=23`, `LaunchState: COLD`, `TotalTime: 1068 ms`, `WaitTime: 1076 ms`, `0 FATAL`).
+- Multi-API disposable Wear OS emulator verification (`466×466 @ 320 dpi`, SwiftShader):
+  - API 30 (`sdk_gwear_x86`): `12/12` passed (`PairingUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`).
+  - API 33 (`sdk_gwear_x86_64`): `12/12` passed (`PairingUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`) after guarding `UiAutomation.clearCache()` behind `SDK_INT >= 34`.
+  - API 34 (`sdk_gwear_x86_64`): `20/20` passed across 7 classes (`MathPaletteUiTest`, `ModelSwitcherUiTest`, `PairingUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`, `ProviderSetupUiTest`).
+  - API 37 (`sdk_gwear_x86_64`): `14/14` passed across 6 classes (`PairingUiTest`, `MathPaletteUiTest`, `ModelSwitcherUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`), confirming `ACCESS_LOCAL_NETWORK` installs `granted=false` (`USER_SENSITIVE`) and transitions cleanly to `granted=true` (`ProviderScreen.kt` checks/requests runtime permission when `SDK_INT >= 37`).
+- Remaining real-hardware check tracked in `#152`: physical off-ADB pairing (BT linked to phone, Wi-Fi on Auto).

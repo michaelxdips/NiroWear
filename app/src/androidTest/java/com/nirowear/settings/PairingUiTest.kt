@@ -59,7 +59,7 @@ class PairingUiTest {
     private fun await(value: String): AccessibilityNodeInfo {
         val end = SystemClock.uptimeMillis() + 10_000
         while (SystemClock.uptimeMillis() < end) {
-            if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+            if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
             find(value)?.let { return it }
             SystemClock.sleep(100)
         }
@@ -76,7 +76,7 @@ class PairingUiTest {
 
     private fun scrollTo(value: String) {
         repeat(12) {
-            if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+            if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
             if (find(value) != null) return
             shell("input swipe 233 310 233 170 400")
             SystemClock.sleep(400)
@@ -272,7 +272,7 @@ class PairingUiTest {
                 val startDeadline = SystemClock.uptimeMillis() + 20_000
                 var pairingReady = false
                 while (SystemClock.uptimeMillis() < startDeadline && !pairingReady) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                     pairingReady = find("Pairing QR code") != null
                     if (!pairingReady) SystemClock.sleep(150)
                 }
@@ -282,7 +282,7 @@ class PairingUiTest {
                 val end = SystemClock.uptimeMillis() + 10_000
                 var url: String? = null
                 while (SystemClock.uptimeMillis() < end && url == null) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                     url =
                         find("https://")
                             ?.text
