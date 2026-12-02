@@ -14,7 +14,11 @@ class RoundNavigationTest {
 
     private fun find(
         label: String,
-        n: AccessibilityNodeInfo? = i.uiAutomation.rootInActiveWindow,
+        n: AccessibilityNodeInfo? =
+            run {
+                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                i.uiAutomation.rootInActiveWindow
+            },
     ): AccessibilityNodeInfo? {
         n ?: return null
         if (n.text?.toString()?.contains(label) == true || n.contentDescription?.toString() == label) return n
@@ -32,15 +36,21 @@ class RoundNavigationTest {
     }
 
     private fun click(label: String) {
-        var n: AccessibilityNodeInfo? = await(label)
-        while (n != null) {
-            if (n.isClickable) {
-                assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-                return
+        val deadline = SystemClock.uptimeMillis() + 5000
+        var sawClickable = false
+        while (SystemClock.uptimeMillis() < deadline) {
+            var n: AccessibilityNodeInfo? = await(label)
+            while (n != null) {
+                if (n.isClickable) {
+                    sawClickable = true
+                    if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                    break
+                }
+                n = n.parent
             }
-            n = n.parent
+            SystemClock.sleep(150)
         }
-        error("Not clickable $label")
+        if (sawClickable) fail("Failed ACTION_CLICK for $label") else error("Not clickable $label")
     }
 
     @Test fun openingMenuAndNewChatResetReaderScroll() {
@@ -51,12 +61,14 @@ class RoundNavigationTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             )
 
-        fun swipe() =
+        fun swipe() {
             i.uiAutomation.executeShellCommand("input swipe 233 280 233 140 350").use {
                 android.os.ParcelFileDescriptor
                     .AutoCloseInputStream(it)
                     .readBytes()
             }
+            SystemClock.sleep(350)
+        }
         try {
             repeat(4) { swipe() }
             click("Menu")

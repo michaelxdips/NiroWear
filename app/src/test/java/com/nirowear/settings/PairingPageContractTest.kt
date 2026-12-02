@@ -67,8 +67,8 @@ class PairingPageContractTest {
     fun pageStatesThePairingThreatModel() {
         // Same copy the watch screen shows: where the user decides, not just the READMEs.
         assertTrue(page.contains("Same Wi-Fi only"))
-        assertTrue(page.contains("unauthenticated"))
-        assertTrue(page.contains("manual entry on untrusted networks"))
+        assertTrue(page.contains("6-digit verification code"))
+        assertTrue(page.contains("Confirm this code on your watch"))
     }
 
     @Test
@@ -77,18 +77,27 @@ class PairingPageContractTest {
         assertTrue("Model dropdown must be present", page.contains("id=\"models\""))
         assertTrue("Type switcher must update presets", page.contains("el('type').onchange"))
         assertTrue("Encrypted /models route must be wired", page.contains("/models"))
+        assertTrue(
+            "Model-fetch failures must clarify that the watch stays paired",
+            page.contains("Watch is still paired"),
+        )
     }
 
     @Test
     fun pageIgnoresLateModelFetchCompletionAfterPairSucceeds() {
         assertTrue("sent flag must be set on successful pair", page.contains("sent=true"))
-        assertTrue("fetchModels must guard completion and re-enable against sent", page.contains("if(!sent)btn.disabled=false"))
+        assertTrue(
+            "fetchModels must guard completion and re-enable against sent and sasConfirmed",
+            page.contains("if(!sent&&sasConfirmed)btn.disabled=false"),
+        )
     }
 
     @Test
-    fun pageDerivesAesKeyWithHkdfAndIncludesLanHttpToggle() {
+    fun pageDerivesAesKeyAndSasWithHkdfAndIncludesLanHttpToggle() {
         assertTrue("page must derive pairing AES key with HKDF", page.contains("deriveKey") && page.contains("'HKDF'"))
         assertTrue("page must bind HKDF info string", page.contains("nirowear-pairing-v1"))
+        assertTrue("page must bind HKDF SAS info string", page.contains("nirowear-pairing-sas-v1"))
+        assertTrue("page must verify and poll SAS status", page.contains("/verify") && page.contains("/status"))
         assertTrue("page must offer explicit RFC1918 LAN HTTP checkbox", page.contains("id=\"allowLan\""))
     }
 }

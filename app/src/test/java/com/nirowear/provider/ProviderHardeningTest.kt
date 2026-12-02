@@ -260,5 +260,26 @@ class ProviderHardeningTest {
                         ).toList()
                 assertEquals(StreamEvent.Completed, events.last())
             }
+
+            // Blank finish_reason ("") does not abort/truncate, and reasoning content parts emit Working (#133).
+            val blankFinishDecoder = CompatibleStreamDecoder()
+            assertEquals(
+                emptyList<StreamEvent>(),
+                blankFinishDecoder.accept("""{"choices":[{"delta":{"role":"assistant","content":""},"finish_reason":""}]}"""),
+            )
+            assertEquals(
+                listOf(StreamEvent.Working),
+                blankFinishDecoder.accept(
+                    """{"choices":[{"delta":{"content":[{"type":"reasoning","text":"thinking"}]},"finish_reason":""}]}""",
+                ),
+            )
+            assertEquals(
+                listOf(StreamEvent.TextDelta("Final answer")),
+                blankFinishDecoder.accept("""{"choices":[{"delta":{"content":"Final answer"},"finish_reason":""}]}"""),
+            )
+            assertEquals(
+                listOf(StreamEvent.Completed),
+                blankFinishDecoder.accept("""{"choices":[{"delta":{},"finish_reason":"stop"}]}"""),
+            )
         }
 }

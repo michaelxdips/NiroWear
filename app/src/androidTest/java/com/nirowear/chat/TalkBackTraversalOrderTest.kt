@@ -54,6 +54,20 @@ class TalkBackTraversalOrderTest {
             error("Missing accessibility node labelled '$label'")
         }
 
+        fun awaitClickable(
+            label: String,
+            timeoutMs: Long = 10_000L,
+        ): AccessibilityNodeInfo {
+            val end = SystemClock.uptimeMillis() + timeoutMs
+            while (SystemClock.uptimeMillis() < end) {
+                i.uiAutomation.clearCache()
+                val hit = dfsNodes().firstOrNull { it.isClickable && effectiveLabel(it) == label }
+                if (hit != null) return hit
+                SystemClock.sleep(100)
+            }
+            error("Missing clickable accessibility node labelled '$label'")
+        }
+
         fun assertAllInteractiveLabelled(screen: String) {
             i.uiAutomation.clearCache()
             val clickable = dfsNodes().filter { it.isClickable }
@@ -120,11 +134,9 @@ class TalkBackTraversalOrderTest {
             assertTrue("History order: Back ($backIdx) < Search ($searchIdx) < New chat ($newChatIdx)", backIdx in 0 until searchIdx && searchIdx < newChatIdx)
 
             assertTrue(histNodes[backIdx].performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            awaitLabel("Menu")
-            assertTrue(awaitLabel("Menu").let { dfsNodes().first { n -> n.isClickable && effectiveLabel(n) == "Menu" } }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(awaitClickable("Menu").performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitLabel("Navigation menu")
-            val menuNodes2 = dfsNodes()
-            assertTrue(menuNodes2.first { it.isClickable && effectiveLabel(it) == "Providers / model" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue(awaitClickable("Providers / model").performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitLabel("Providers")
             assertAllInteractiveLabelled("Providers")
             val provNodes = dfsNodes()

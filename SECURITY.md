@@ -42,9 +42,13 @@ Anything that breaks one of these is in scope:
   `CHANGE_NETWORK_STATE`, `ACCESS_LOCAL_NETWORK`) solely during active pairing setup so the listener wakes
   Wi-Fi without touching cellular/Bluetooth-PAN/P2P/tunnel interfaces, then unbinds on close or disconnect.
   The certificate is not what authorises a payload: the key is encrypted with ephemeral ECDH P-256 + HKDF-SHA256
-  + AES-256-GCM, and the session is gated by a 128-bit canonical capability token shown only on the watch screen.
-  The TLS handshake itself is unauthenticated, so an attacker who can read the watch screen, or who actively MITMs
-  your LAN, is outside the threat model — but say so if you find a way to get a key without either.
+  + AES-256-GCM, gated by a 128-bit canonical capability token shown only on the watch screen, and requires
+  confirming a matching 6-digit Short Authentication String (SAS) on both the watch and phone browser (`#111`)
+  before credentials or model discovery requests are accepted. On Android 17+ (`targetSdk 37`), `ProviderScreen`
+  additionally checks and requests `ACCESS_LOCAL_NETWORK` at runtime before opening the local pairing socket
+  or contacting an opt-in RFC1918 LAN gateway (`#152`). The certificate itself has no trusted CA, so anyone
+  who reads the watch screen and confirms the code on the watch is outside the threat model — report any bypass
+  that obtains or injects a key without watch confirmation.
 - **Opt-in RFC1918 LAN HTTP (`allowLanHttp`).** For local gateways (e.g., Ollama / LM Studio), `OPENAI_COMPATIBLE`
   profiles can explicitly opt into plain `http://` restricted strictly to literal RFC1918 IPv4 hosts (`10/8`,
   `172.16/12`, `192.168/16`), enforced fail-closed per request in `ProviderHttp` (`docs/adr/0003-lan-http-cleartext-guard.md`).

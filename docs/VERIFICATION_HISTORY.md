@@ -28,3 +28,10 @@ Measurements recorded on physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `466 x 
 | **2026-11-26 (`v0.3.1` signed release)** | **694 ms** median (warm HOT **71 ms**) | Idle `54` frames (`15 ms` P50, `25 ms` P95) | **PSS 31,575 KB**, `RSS 119,780 KB`; `Thermal Status: 0` | `20` UI/renderer classes + `measuredAnswers...` PASS |
 | **2026-11-17 (`23efc01` debug build)** | **4375.5 ms** median (fixed in `#65`) | Adreno scroll **761 frames, 9 janky (1.18%)** | 20-min stress **PSS 73,642 -> 76,949 KB** | **38/45** per-class sweep (`4` teardown crashes reconciled in `#84`) |
 | **2026-11-16 (`v0.2.1` signed release)** | **723 ms** median | — | — | **25/43** per-class (`11` ADB drops) |
+
+## Pre-hardware CI baseline (2026-12-02, PR `#155`, `e8c6d1b`)
+
+- **GitHub Actions `full_suite=true` ([run `46831727500`](https://github.com/michaelxdips/NiroWear/actions/runs/46831727500), Wear OS 5 API 34 `466 x 466` round emulator)**:
+  - `jvm`: **passed** (`6m7s`) — local Gradle gate on the same commit ran `383` unit tests (`382` passed, `0` failed, `1` skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`), `ktlintCheck`, `lintDebug`, and `assembleRelease` cleanly.
+  - `instrumented (Wear OS 5, API 34, 466x466)`: **passed** (`24m35s`) — `88` tests (`88` passed, `0` failures, `0` errors, `0` skipped).
+- Scope covered in PR `#155` (`#111`, `#122`, `#124`, `#125`, `#133`, `#134`, `#152` items 3–4, plus `#127` weekly cron trigger and strict `scripts/instrumentation-xml.py` full-suite fail gate). Physical Watch 2 off-ADB hardware verification remains tracked under `#152`.

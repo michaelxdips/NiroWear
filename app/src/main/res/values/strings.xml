@@ -81,6 +81,12 @@
     <string name="provider_pairing_connected">Phone connected.</string>
     <string name="provider_pairing_troubleshoot">Waiting for phone. Use the same Wi-Fi, turn off VPN or guest Wi-Fi, and open in Chrome or Safari.</string>
     <string name="provider_pairing_invalid_payload">Phone sent an invalid setup. Check phone screen.</string>
+    <string name="provider_sas_prompt">Match code on phone:</string>
+    <string name="provider_sas_confirm">Confirm code</string>
+    <string name="provider_sas_reject">Reject</string>
+    <string name="provider_sas_confirmed">Code confirmed. Finish sending on your phone.</string>
+    <string name="provider_sas_rejected">Code rejected. Reload phone page or cancel.</string>
+    <string name="provider_local_network_denied">Allow local network access to connect on Wi-Fi.</string>
     <string name="provider_open_wifi_settings">Wi-Fi settings</string>
     <string name="provider_allow_lan_http_off">LAN HTTP (local IP): Off</string>
     <string name="provider_allow_lan_http_on">LAN HTTP (local IP): On</string>

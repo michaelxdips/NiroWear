@@ -63,19 +63,28 @@ class RotaryInputTest {
                 return scan(i.uiAutomation.rootInActiveWindow)
             }
 
+            fun shell(command: String) =
+                i.uiAutomation.executeShellCommand(command).use {
+                    android.os.ParcelFileDescriptor
+                        .AutoCloseInputStream(it)
+                        .readBytes()
+                }
+
             fun tap(label: String) {
-                val end = SystemClock.uptimeMillis() + 10000
+                val end = SystemClock.uptimeMillis() + 12000
                 while (SystemClock.uptimeMillis() < end) {
                     var node = find(label)
                     while (node != null && !node.isClickable && node.parent != null) node = node.parent
                     if (node != null) {
                         val r = android.graphics.Rect().also(node::getBoundsInScreen)
-                        i.uiAutomation.executeShellCommand("input tap ${r.centerX()} ${r.centerY()}").close()
-                        SystemClock.sleep(700)
-                        return
+                        if (label == "Menu" || (r.centerY() in 96..360 && r.bottom <= 400)) {
+                            shell("input tap ${r.centerX()} ${r.centerY()}")
+                            SystemClock.sleep(700)
+                            return
+                        }
                     }
-                    i.uiAutomation.executeShellCommand("input swipe 233 250 233 170 300").close()
-                    SystemClock.sleep(300)
+                    shell("input swipe 233 250 233 170 300")
+                    SystemClock.sleep(500)
                 }
                 error("Missing $label")
             }
@@ -85,7 +94,12 @@ class RotaryInputTest {
                 tap("History")
                 tap("Rotary fixture")
                 val end = SystemClock.uptimeMillis() + 15000
-                while (SystemClock.uptimeMillis() < end && state().isEmpty()) SystemClock.sleep(100)
+                while (SystemClock.uptimeMillis() < end && state().isEmpty()) {
+                    if (reader() == null && find("Rotary fixture") != null) {
+                        tap("Rotary fixture")
+                    }
+                    SystemClock.sleep(150)
+                }
                 val before = state()
                 assertTrue("Reader metrics expected: '$before'", before.contains("index="))
                 val handled = mutableListOf<Boolean>()

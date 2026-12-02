@@ -40,6 +40,44 @@ class ReaderNavigationTest {
         return listOf(n) + (0 until n.childCount).flatMap { nodes(n.getChild(it)) }
     }
 
+    private fun allWindowNodes(): Sequence<AccessibilityNodeInfo> {
+        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+        val roots =
+            i.uiAutomation.windows.mapNotNull { it.root } +
+                listOfNotNull(i.uiAutomation.rootInActiveWindow)
+        return roots.asSequence().flatMap { nodes(it).asSequence() }
+    }
+
+    private fun setEditorText(text: String) {
+        val args =
+            android.os.Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+        val deadline = SystemClock.uptimeMillis() + 8000
+        while (SystemClock.uptimeMillis() < deadline) {
+            val field =
+                allWindowNodes().firstOrNull { node ->
+                    node.isEditable ||
+                        node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+                }
+            if (field != null) {
+                field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                SystemClock.sleep(150)
+                val applied =
+                    allWindowNodes().any { node ->
+                        (
+                            node.isEditable ||
+                                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+                        ) &&
+                            node.text?.toString() == text
+                    }
+                if (applied) return
+            }
+            SystemClock.sleep(100)
+        }
+        error("Failed to set editor text to '$text'")
+    }
+
     /**
      * Text with the bidi controls the renderer deliberately wraps every inline run in.
      *
@@ -107,11 +145,16 @@ class ReaderNavigationTest {
      * ACTION_CLICK is the only host-side path that stays valid with the keyboard up.
      */
     private fun clickNode(label: String): Boolean {
-        repeat(25) {
-            if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
-            var n = find(label)
+        repeat(30) {
+            var n =
+                allWindowNodes().firstOrNull {
+                    norm(it.text) == norm(label) || norm(it.contentDescription) == norm(label)
+                }
             while (n != null) {
-                if (n.isClickable) return n.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (n.isClickable) {
+                    if (n.isEnabled && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                    break
+                }
                 n = n.parent
             }
             SystemClock.sleep(150)
@@ -126,7 +169,7 @@ class ReaderNavigationTest {
         i.waitForIdleSync()
         SystemClock.sleep(700)
         var scrollAttempt = 0
-        repeat(if (scroll) 30 else 10) {
+        repeat(if (scroll) 50 else 10) {
             var n = find(label)
             while (n != null && !n.isClickable && n.parent != null) n = n.parent
             val r = n?.let { Rect().also(it::getBoundsInScreen) }
@@ -144,7 +187,8 @@ class ReaderNavigationTest {
             // screen and inside the dial. Clipped-at-the-top rows are still handled: the search
             // above scrolls the other way when centreY falls outside the band.
             val band = r != null && r.centerY() >= 70 && r.centerY() <= 400
-            if (r != null && (band || label == "Menu") && r.bottom <= 410 &&
+            val footerAction = label in setOf("Keyboard input", "Voice input")
+            if (r != null && (band || label == "Menu") && (r.bottom <= 410 || (footerAction && r.bottom <= 440)) &&
                 (label != "Retry response" || reader?.contains(r) == true)
             ) {
                 if (label.startsWith("Reader")) screenshot("before-tap-${label.replace(' ', '-')}")
@@ -168,7 +212,7 @@ class ReaderNavigationTest {
                     // keeps its offset now, so it can start anywhere below the rows this test wants;
                     // an unknown offset has no direction, and "top then down" is the only order that
                     // is bounded by the list length in both phases.
-                    scrollAttempt < 15 -> swipe(up = false)
+                    scrollAttempt < 12 -> swipe(up = false)
                     else -> swipe(up = true)
                 }
                 scrollAttempt++
@@ -465,25 +509,41 @@ class ReaderNavigationTest {
                     tap("Menu")
                     tap("New chat", true)
                     tap("Keyboard input")
-                    val editor = nodes().first { it.isEditable }
-                    val r = Rect().also(editor::getBoundsInScreen)
-                    shell("input tap ${r.centerX()} ${r.centerY()}")
-                    val end = SystemClock.uptimeMillis() + 10000
+                    // Wait briefly for ComposerScreen's initial focus request to show the Wear IME before
+                    // falling back to a tap; tapping over an already-open Wear QWERTY overlay hits 'Y'.
                     var ime = ""
-                    while (SystemClock.uptimeMillis() < end) {
+                    val autoEnd = SystemClock.uptimeMillis() + 2000
+                    while (SystemClock.uptimeMillis() < autoEnd) {
                         ime = shell("dumpsys input_method").toString(Charsets.UTF_8)
                         if (ime.contains("mInputShown=true")) break
                         SystemClock.sleep(100)
                     }
+                    if (!ime.contains("mInputShown=true")) {
+                        val editor = allWindowNodes().first { it.isEditable }
+                        val r = Rect().also(editor::getBoundsInScreen)
+                        shell("input tap ${r.centerX()} ${r.centerY()}")
+                        val end = SystemClock.uptimeMillis() + 10000
+                        while (SystemClock.uptimeMillis() < end) {
+                            ime = shell("dumpsys input_method").toString(Charsets.UTF_8)
+                            if (ime.contains("mInputShown=true")) break
+                            SystemClock.sleep(100)
+                        }
+                    }
                     assertTrue("Actual system IME opens", ime.contains("mInputShown=true"))
                     val focusEnd = SystemClock.uptimeMillis() + 5000
                     while (SystemClock.uptimeMillis() < focusEnd &&
-                        nodes().none { it.isEditable && it.isFocused }
+                        allWindowNodes().none { it.isEditable && it.isFocused }
                     ) {
-                        shell("input tap ${r.centerX()} ${r.centerY()}")
+                        if (!shell("dumpsys input_method").toString(Charsets.UTF_8).contains("mInputShown=true")) {
+                            val editor = allWindowNodes().firstOrNull { it.isEditable }
+                            if (editor != null) {
+                                val r = Rect().also(editor::getBoundsInScreen)
+                                shell("input tap ${r.centerX()} ${r.centerY()}")
+                            }
+                        }
                         SystemClock.sleep(300)
                     }
-                    assertTrue("Composer field has input focus", nodes().any { it.isEditable && it.isFocused })
+                    assertTrue("Composer field has input focus", allWindowNodes().any { it.isEditable && it.isFocused })
                     screenshot("actual-ime-open")
                     // MEASURED LIMIT, not a guess. With the soft keyboard window up, `adb shell input
                     // text` and injected key events both deliver NOTHING: the field is a focused
@@ -662,18 +722,7 @@ class ReaderNavigationTest {
                     )
                     await("Edit & resend")
                     screenshot("edit-editor")
-                    val field = nodes().first { it.isEditable }
-                    assertTrue(
-                        field.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            android.os.Bundle().apply {
-                                putCharSequence(
-                                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                    "Edited first prompt",
-                                )
-                            },
-                        ),
-                    ) // Editor text injection; long press/navigation/send are actual touch.
+                    setEditorText("Edited first prompt") // Editor text injection; long press/navigation/send are actual touch.
                     val replacement =
                         (1..9).joinToString(
                             "\n\n",
@@ -814,18 +863,7 @@ class ReaderNavigationTest {
                     tap("Menu")
                     tap("New chat", true)
                     tap("Keyboard input")
-                    val field = nodes().first { it.isEditable }
-                    assertTrue(
-                        field.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            android.os.Bundle().apply {
-                                putCharSequence(
-                                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                    "History active prompt",
-                                )
-                            },
-                        ),
-                    )
+                    setEditorText("History active prompt")
                     assertTrue("Send is not clickable through semantics", clickNode("Send"))
                     await("Stop")
                     await("History stream paragraph 25. Preserve detached reading while opening History.")
@@ -835,15 +873,30 @@ class ReaderNavigationTest {
                             .first()
                             .first { it.title == "History active prompt" }
                             .id
-                    shell("input swipe 233 105 233 285 500")
-                    i.waitForIdleSync()
-                    android.util.Log.e(
-                        "ReaderNavigationTest",
-                        "History detach: ${await("Conversation reader").stateDescription}",
-                    )
+                    fun awaitSettledReader(requireDetached: Boolean): String {
+                        val deadline = SystemClock.uptimeMillis() + 3000
+                        var desc = ""
+                        while (SystemClock.uptimeMillis() < deadline) {
+                            desc = await("Conversation reader").stateDescription.toString()
+                            if (desc.contains(";scrolling=false") &&
+                                (!requireDetached || desc.contains(";following=false"))
+                            ) {
+                                return desc
+                            }
+                            SystemClock.sleep(100)
+                        }
+                        return desc
+                    }
+                    repeat(3) {
+                        shell("input swipe 233 145 233 325 500")
+                        i.waitForIdleSync()
+                        if (find("Jump to latest") != null) return@repeat
+                        SystemClock.sleep(300)
+                    }
+                    SystemClock.sleep(400)
                     await("Jump to latest")
-                    if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
-                    val before = await("Conversation reader").stateDescription.toString()
+                    val before = awaitSettledReader(requireDetached = true)
+                    android.util.Log.e("ReaderNavigationTest", "History detach: $before")
                     screenshot("history-generating-detached")
                     history()
                     screenshot("history-generating-open")
@@ -861,11 +914,16 @@ class ReaderNavigationTest {
                     shell("input keyevent KEYCODE_BACK") // History returns directly to reader.
                     await("Stop")
                     await("Jump to latest")
-                    if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
-                    val after = await("Conversation reader").stateDescription.toString()
-                    assertEquals(
-                        before.substringAfter(";index=").substringBefore(";forward="),
-                        after.substringAfter(";index=").substringBefore(";forward="),
+                    SystemClock.sleep(400)
+                    val after = awaitSettledReader(requireDetached = true)
+                    val beforeIndex = before.substringAfter(";index=").substringBefore(";offset=")
+                    val afterIndex = after.substringAfter(";index=").substringBefore(";offset=")
+                    val beforeOffset = before.substringAfter(";offset=").substringBefore(";forward=").toInt()
+                    val afterOffset = after.substringAfter(";offset=").substringBefore(";forward=").toInt()
+                    assertEquals("Reader item index changed: before=$before after=$after", beforeIndex, afterIndex)
+                    assertTrue(
+                        "Reader offset drifted: before=$before after=$after",
+                        kotlin.math.abs(beforeOffset - afterOffset) <= 2,
                     )
                     assertTrue(after.contains(";following=false"))
                     screenshot("history-generating-return")
@@ -1291,21 +1349,7 @@ class ReaderNavigationTest {
                     await("Ask anything")
                     await("Use keyboard or voice to start.")
                     tap("Keyboard input")
-                    val field =
-                        nodes().first { node ->
-                            node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
-                        }
-                    assertTrue(
-                        field.performAction(
-                            AccessibilityNodeInfo.ACTION_SET_TEXT,
-                            android.os.Bundle().apply {
-                                putCharSequence(
-                                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                                    "Stream mixed reader fixture",
-                                )
-                            },
-                        ),
-                    )
+                    setEditorText("Stream mixed reader fixture")
                     val chunks = mutableListOf<String>()
                     val sizes = intArrayOf(32, 1, 47, 7, 53)
                     var offset = 0

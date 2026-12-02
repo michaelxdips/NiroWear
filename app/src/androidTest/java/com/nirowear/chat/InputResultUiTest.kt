@@ -53,15 +53,17 @@ class InputResultUiTest {
      * `rootInActiveWindow` snapshot finds nothing and `first { it.isEditable }` throws. Scan every
      * window and wait, exactly as a screen reader would.
      */
+    private fun findEditable(): AccessibilityNodeInfo? {
+        i.uiAutomation.clearCache()
+        val roots =
+            i.uiAutomation.windows.mapNotNull { it.root } +
+                listOfNotNull(i.uiAutomation.rootInActiveWindow)
+        return roots.asSequence().flatMap { nodes(it).asSequence() }.firstOrNull { it.isEditable }
+    }
+
     private fun awaitEditable(): AccessibilityNodeInfo {
         repeat(100) {
-            i.uiAutomation.clearCache()
-            val roots =
-                i.uiAutomation.windows.mapNotNull { it.root } +
-                    listOfNotNull(i.uiAutomation.rootInActiveWindow)
-            roots.asSequence().flatMap { nodes(it).asSequence() }
-                .firstOrNull { it.isEditable }
-                ?.let { return it }
+            findEditable()?.let { return it }
             SystemClock.sleep(100)
         }
         error("No editable field appeared in any window")
@@ -108,8 +110,25 @@ class InputResultUiTest {
                 ),
             )
             i.runOnMainSync { activity.onBackPressed() }
+            await("Keyboard input")
+            SystemClock.sleep(600)
             click("Keyboard input")
-            await("Retained unsent draft")
+            var appeared = false
+            repeat(20) {
+                if (findEditable() != null) {
+                    appeared = true
+                    return@repeat
+                }
+                SystemClock.sleep(100)
+            }
+            if (!appeared) click("Keyboard input")
+            var restoredDraft = ""
+            repeat(60) {
+                restoredDraft = awaitEditable().text?.toString().orEmpty()
+                if (restoredDraft == "Retained unsent draft") return@repeat
+                SystemClock.sleep(100)
+            }
+            assertEquals("Retained unsent draft", restoredDraft)
         } finally {
             // Restore the snapshot exactly; an emptied key stays emptied.
             runBlocking { dao.saveComposerDraft(prior.orEmpty()) }

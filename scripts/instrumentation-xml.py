@@ -47,6 +47,12 @@ for index, (code, stack) in enumerate(runner_errors, 1):
 E.ElementTree(suite).write(path.with_suffix(".xml"), encoding="utf-8", xml_declaration=True)
 print(suite.attrib)
 
+if expected is None:
+    if int(suite.attrib["failures"]) > 0 or int(suite.attrib["errors"]) > 0 or not cases:
+        print("FULL_SUITE_FAIL: %s" % suite.attrib)
+        sys.exit(1)
+    sys.exit(0)
+
 # Opt-in gate: the XML is written first, then the run is judged against the classes the workflow meant
 # to execute. Any gap — a class that never ran, a duplicated record, a non-pass code, a missing final
 # INSTRUMENTATION_CODE: -1 or an OK(n) that disagrees with the records — is a failure, never a pass.

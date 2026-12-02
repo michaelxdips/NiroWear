@@ -1,6 +1,6 @@
 # Pairing UX — historical plan & current shipped flow
 
-> **Current shipped status (`v0.3.3`+):** NFC HCE (`NfcPairingService`/`HostApduService`) was removed in `v0.3.3` in favor of 1-tap `Open on phone` (`PhoneLauncher` / `wear-remote-interactions`), bezel-safe QR (`com.google.zxing:core:3.5.4`), and displayed URL. Current pairing uses `PairingWifiSession` (`TRANSPORT_WIFI`), 300 s base TTL (+180 s on client connect), `SelfSignedCert` (366-day validity / `2026-06-01..2027-06-01` fallback), HKDF-SHA256 key derivation (`#142`), strict security headers, and synchronous watch save verification (`#141`). See [PAIRING_TEST_MATRIX.md](../testing/PAIRING_TEST_MATRIX.md).
+> **Current shipped status (`v0.3.3`+):** NFC HCE (`NfcPairingService`/`HostApduService`) was removed in `v0.3.3` in favor of 1-tap `Open on phone` (`PhoneLauncher` / `wear-remote-interactions`), bezel-safe QR (`com.google.zxing:core:3.5.4`), and displayed URL. Current pairing uses `PairingWifiSession` (`TRANSPORT_WIFI`), 300 s base TTL (+180 s on client connect), `SelfSignedCert` (366-day validity / `2026-06-01..2027-06-01` fallback), P-256 ECDH + HKDF-SHA256 key derivation (`#142`) with explicit on-curve point validation (PR `#134`), 6-digit SAS out-of-band confirmation (`#111`), Android 17 `ACCESS_LOCAL_NETWORK` runtime check (`#152`), strict security headers, and synchronous watch save verification (`#141`). See [PAIRING_TEST_MATRIX.md](../testing/PAIRING_TEST_MATRIX.md).
 
 Historical status below preserved from 2026-11-17: NFC HCE emulation and on-watch QR design notes:
 

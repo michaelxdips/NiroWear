@@ -83,8 +83,8 @@ class StreamingUiTest {
                 if (find("Stopped · partial answer kept") == null) shell("input swipe 233 280 233 140 250")
             }
             await("Stopped · partial answer kept")
-            assertNotNull(find("Keyboard input"))
-            assertNotNull(find("Voice input"))
+            await("Keyboard input")
+            await("Voice input")
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }

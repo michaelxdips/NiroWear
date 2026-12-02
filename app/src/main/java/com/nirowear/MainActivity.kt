@@ -305,6 +305,8 @@ private fun ChatReader(
     // the top (measured: the item that had been at the top was no longer in the tree). A watch has
     // room for ~2 history rows, so losing the offset means re-scrolling a long list every time.
     val historyState = rememberLazyListState()
+    // Hoisted out of AnimatedContent so re-entering History never flashes emptyList() and clamps historyState back to 0.
+    val historyConversations by chat.conversations.collectAsStateWithLifecycle(initialValue = emptyList())
     // ponytail: saved-instance anchors, not durable force-stop bookmarks; add local persistence only if cold-launch restore is required.
     val anchors =
         rememberSaveable(
@@ -780,9 +782,8 @@ private fun ChatReader(
                 }
 
                 ActiveScreen.HISTORY -> {
-                    val conversations by chat.conversations.collectAsStateWithLifecycle(initialValue = emptyList())
                     HistoryScreen(
-                        conversations = conversations,
+                        conversations = historyConversations,
                         generating = chatState.generating,
                         unsaved = chatState.unsaved,
                         currentId = chatState.conversationId,
@@ -872,6 +873,7 @@ private fun ChatReader(
                     val keyboardController =
                         androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
                     var showMathPalette by rememberSaveable { mutableStateOf(false) }
+                    var returningFromMathPalette by remember { mutableStateOf(false) }
                     val mathUndo = remember(editedId) { MathUndoStack() }
                     LaunchedEffect(providerState.mathKeyboardEnabled) {
                         if (!providerState.mathKeyboardEnabled) showMathPalette = false
@@ -880,13 +882,18 @@ private fun ChatReader(
                         if (showMathPalette) {
                             keyboardController?.hide()
                         } else {
+                            // Focus once after BasicTextField is composed; only force-show the full-screen
+                            // Wear IME when returning from the in-app math palette, not on initial entry.
                             focusRequester.requestFocus()
+                            if (returningFromMathPalette) {
+                                returningFromMathPalette = false
+                                keyboardController?.show()
+                            }
                         }
                     }
                     BackHandler(showMathPalette) {
+                        returningFromMathPalette = true
                         showMathPalette = false
-                        focusRequester.requestFocus()
-                        keyboardController?.show()
                     }
                     if (showMathPalette) {
                         val sendReady =
@@ -907,18 +914,13 @@ private fun ChatReader(
                                 }
                             },
                             onBackToKeyboard = {
+                                returningFromMathPalette = true
                                 showMathPalette = false
-                                focusRequester.requestFocus()
-                                keyboardController?.show()
                             },
                             onSend = { submitEditor() },
                         )
                         return@AnimatedContent
                     }
-                    // Opening the editor used to need a SECOND tap on the field before the IME appeared, which
-                    // is exactly the "wait for the keyboard" step the owner reported. Focus is requested as the
-                    // editor composes, so one tap on Keyboard input starts typing.
-                    LaunchedEffect(Unit) { focusRequester.requestFocus() }
                     Column(
                         // imePadding, not just adjustResize: this app targets SDK 37, so on Android 15+
                         // it is edge-to-edge by default and the IME arrives as an INSET the window no
@@ -2066,8 +2068,10 @@ private fun HistoryScreen(
             state = listState,
             contentPadding =
                 PaddingValues(
-                    horizontal = metrics.listHorizontalDp,
-                    vertical = metrics.listVerticalDp,
+                    start = metrics.listHorizontalDp,
+                    end = metrics.listHorizontalDp,
+                    top = metrics.listVerticalDp,
+                    bottom = metrics.listVerticalDp + 44.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

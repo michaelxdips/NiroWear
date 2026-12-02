@@ -79,7 +79,9 @@ class IndonesianHeaderAndInputTest {
         }
     }
 
-    @Test fun indonesianHeaderFitsCircleAndEditResendAndVoiceStatesWork() =
+    @com.nirowear.HostDrivenGate
+    @Test
+    fun indonesianHeaderFitsCircleAndEditResendAndVoiceStatesWork() =
         runBlocking {
             val app = i.targetContext.applicationContext as NiroApplication
             val previousProfile = app.settings.state.first().selectedId

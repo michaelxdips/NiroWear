@@ -118,9 +118,9 @@ dependencies {
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    implementation("org.commonmark:commonmark:0.24.0")
-    implementation("org.commonmark:commonmark-ext-gfm-tables:0.24.0")
-    implementation("org.commonmark:commonmark-ext-autolink:0.24.0")
+    implementation("org.commonmark:commonmark:0.33.0")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:0.33.0")
+    implementation("org.commonmark:commonmark-ext-autolink:0.33.0")
     // Pairing QR: the platform has no QR encoder, and this artifact is also the DECODER the JVM
     // test uses to prove the rendered pixels scan — an encoder alone could only prove
     // self-consistency. Apache-2.0, pure JVM (no Android dependency), ~340 KB.

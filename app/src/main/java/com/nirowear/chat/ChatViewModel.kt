@@ -861,6 +861,7 @@ class ChatViewModel(
                         liveAnswer.value =
                             liveAnswer.value?.copy(rawContent = finalText, status = terminal, error = failure)
                         streamingBaseRows.value = null
+                        if (generation === streamJob) generation = null
                         mutableState.update {
                             it.copy(
                                 generating = false,
@@ -895,6 +896,7 @@ class ChatViewModel(
         mutableState.update { it.copy(generating = true) }
         generation =
             viewModelScope.launch {
+                val retryJob = currentCoroutineContext()[Job]
                 try {
                     save()
                     pendingSave = null
@@ -908,6 +910,7 @@ class ChatViewModel(
                 } catch (_: Exception) {
                     mutableState.update { it.copy(error = FailureToken.SAVE_STILL_FAILING) }
                 } finally {
+                    if (generation === retryJob) generation = null
                     mutableState.update { it.copy(generating = false) }
                 }
             }
@@ -929,11 +932,13 @@ class ChatViewModel(
         mutableState.value = ChatState(rawMarkdown = "", generating = true)
         generation =
             viewModelScope.launch {
+                val fakeJob = currentCoroutineContext()[Job]
                 try {
                     fakeStream(source).collect { chunk ->
                         mutableState.update { it.copy(rawMarkdown = it.rawMarkdown.orEmpty() + chunk) }
                     }
                 } finally {
+                    if (generation === fakeJob) generation = null
                     mutableState.update { it.copy(generating = false) }
                 }
             }
