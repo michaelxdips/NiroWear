@@ -144,7 +144,8 @@ class ReaderNavigationTest {
             // screen and inside the dial. Clipped-at-the-top rows are still handled: the search
             // above scrolls the other way when centreY falls outside the band.
             val band = r != null && r.centerY() >= 70 && r.centerY() <= 400
-            if (r != null && (band || label == "Menu") && r.bottom <= 410 &&
+            val footerAction = label in setOf("Keyboard input", "Voice input")
+            if (r != null && (band || label == "Menu") && (r.bottom <= 410 || (footerAction && r.bottom <= 440)) &&
                 (label != "Retry response" || reader?.contains(r) == true)
             ) {
                 if (label.startsWith("Reader")) screenshot("before-tap-${label.replace(' ', '-')}")

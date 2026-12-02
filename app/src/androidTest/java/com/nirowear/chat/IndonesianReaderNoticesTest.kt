@@ -133,7 +133,9 @@ class IndonesianReaderNoticesTest {
         shell("screencap -p ${png.absolutePath}")
     }
 
-    @Test fun inIdReaderNoticesAndUnsavedRecoveryAreLocalized() =
+    @com.nirowear.HostDrivenGate
+    @Test
+    fun inIdReaderNoticesAndUnsavedRecoveryAreLocalized() =
         runBlocking {
             val previous = app.settings.state.first().selectedId
             val dao = app.database.chats()

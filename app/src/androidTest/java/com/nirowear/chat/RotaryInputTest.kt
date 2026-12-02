@@ -70,9 +70,11 @@ class RotaryInputTest {
                     while (node != null && !node.isClickable && node.parent != null) node = node.parent
                     if (node != null) {
                         val r = android.graphics.Rect().also(node::getBoundsInScreen)
-                        i.uiAutomation.executeShellCommand("input tap ${r.centerX()} ${r.centerY()}").close()
-                        SystemClock.sleep(700)
-                        return
+                        if (label == "Menu" || (r.centerY() in 70..396 && r.bottom <= 420)) {
+                            i.uiAutomation.executeShellCommand("input tap ${r.centerX()} ${r.centerY()}").close()
+                            SystemClock.sleep(700)
+                            return
+                        }
                     }
                     i.uiAutomation.executeShellCommand("input swipe 233 250 233 170 300").close()
                     SystemClock.sleep(300)

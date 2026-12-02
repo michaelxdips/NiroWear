@@ -438,8 +438,12 @@ class ProviderSetupUiTest {
                     server.enqueue(MockResponse().setResponseCode(404))
                     scrollTo("Discover models")
                     click("Discover models")
-                    scrollTo("Models unavailable. Enter model manually; chat still allowed.")
-                    await("Models unavailable. Enter model manually; chat still allowed.")
+                    scrollTo("Models unavailable")
+                    val unavailableText = await("Models unavailable").text?.toString().orEmpty()
+                    assertTrue(
+                        "Expected manual-model guidance in '$unavailableText'",
+                        unavailableText.contains("Enter model manually; chat still allowed."),
+                    )
                     // A failed discovery asks the user to TYPE the model, and the manual field is what
                     // Save validates: measured on the AVD, the Save button was clickable=true
                     // enabled=false after a 404 discovery even though this test had filled the field
