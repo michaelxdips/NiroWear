@@ -1,0 +1,211 @@
+package com.nirowear.settings
+
+import android.content.Intent
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.test.platform.app.InstrumentationRegistry
+import com.nirowear.MainActivity
+import com.nirowear.NiroApplication
+import com.nirowear.provider.ProviderProfile
+import com.nirowear.provider.ProviderType
+import com.nirowear.provider.SecretValue
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModelSwitcherUiTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app get() = instrumentation.targetContext.applicationContext as NiroApplication
+    private val idA = "aaaa1111-1111-1111-1111-111111111111"
+    private val idB = "bbbb2222-2222-2222-2222-222222222222"
+
+    @After
+    fun cleanupProfiles() =
+        runBlocking {
+            val ids = setOf(idA, idB)
+            app.settings.state
+                .first()
+                .profiles
+                .filter { it.id in ids }
+                .forEach { app.settings.delete(it.id) }
+        }
+
+    private fun clearCacheIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
+    }
+
+    private fun find(
+        value: String,
+        node: AccessibilityNodeInfo? = instrumentation.uiAutomation.rootInActiveWindow,
+        editableOnly: Boolean = false,
+    ): AccessibilityNodeInfo? {
+        node ?: return null
+        node.refresh()
+        if (node.text?.toString()?.contains(value) == true || node.contentDescription?.toString() == value) {
+            if (!editableOnly || node.isEditable) return node
+            var parent = node.parent
+            while (parent != null) {
+                if (parent.isEditable) return parent
+                parent = parent.parent
+            }
+        }
+        for (i in 0 until node.childCount) {
+            find(value, node.getChild(i), editableOnly)?.let { return it }
+        }
+        return null
+    }
+
+    private fun await(
+        value: String,
+        editableOnly: Boolean = false,
+        timeoutMs: Long = 10_000,
+    ): AccessibilityNodeInfo {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            clearCacheIfNeeded()
+            find(value, editableOnly = editableOnly)?.let { return it }
+            SystemClock.sleep(100)
+        }
+        error("UI element missing: $value (editableOnly=$editableOnly)")
+    }
+
+    private fun shell(command: String) {
+        instrumentation.uiAutomation.executeShellCommand(command).use { descriptor ->
+            android.os.ParcelFileDescriptor
+                .AutoCloseInputStream(descriptor)
+                .use { it.readBytes() }
+        }
+    }
+
+    private fun scrollTo(value: String) {
+        repeat(12) {
+            clearCacheIfNeeded()
+            if (find(value) != null) return
+            shell("input swipe 233 310 233 170 400")
+            SystemClock.sleep(400)
+        }
+        await(value)
+    }
+
+    private fun click(value: String) {
+        scrollTo(value)
+        SystemClock.sleep(300)
+        val target = await(value)
+        var node: AccessibilityNodeInfo? = target
+        while (node != null) {
+            if (node.isClickable) {
+                check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot activate $value" }
+                SystemClock.sleep(300)
+                return
+            }
+            node = node.parent
+        }
+        error("Cannot click: $value")
+    }
+
+    @Test
+    fun switchModelAndProvidersKeepSavedProfilesAndAvoidClippedButtons() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"discovered-fast"},{"id":"discovered-smart"}]}"""))
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"discovered-fast"},{"id":"discovered-smart"}]}"""))
+            server.start()
+            val base = server.url("/v1").toString()
+            val profileA =
+                ProviderProfile(
+                    id = idA,
+                    type = ProviderType.OPENAI_COMPATIBLE,
+                    displayName = "Provider A",
+                    baseUrl = base,
+                    selectedModelId = "model-a",
+                    credentialRef = idA,
+                    allowLanHttp = true,
+                )
+            val profileB =
+                ProviderProfile(
+                    id = idB,
+                    type = ProviderType.OPENAI_COMPATIBLE,
+                    displayName = "Provider B",
+                    baseUrl = base,
+                    selectedModelId = "model-b",
+                    credentialRef = idB,
+                    allowLanHttp = true,
+                )
+            runBlocking {
+                app.settings.save(profileA, SecretValue("test-key-a")) { _, _ -> null }
+                app.settings.save(profileB, SecretValue("test-key-b")) { _, _ -> null }
+            }
+
+            val activity =
+                instrumentation.startActivitySync(
+                    Intent(app, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                )
+            try {
+                click("Menu")
+                await("Providers / model")
+                await("Switch model")
+                click("Switch model")
+
+                await("Select model")
+                val switchPill = await("· Change")
+                val dm = app.resources.displayMetrics
+                val rect = Rect()
+                switchPill.getBoundsInScreen(rect)
+                assertTrue("Switcher pill left clipped", rect.left >= 0)
+                assertTrue("Switcher pill right clipped", rect.right <= dm.widthPixels)
+
+                // Expand vertical provider pills -> switch back to Provider A
+                click("· Change")
+                val pillA = await("Provider A")
+                val pillB = await("Provider B")
+                for (pill in listOf(pillA, pillB)) {
+                    pill.getBoundsInScreen(rect)
+                    assertTrue("Vertical provider pill left clipped", rect.left >= 0)
+                    assertTrue("Vertical provider pill right clipped", rect.right <= dm.widthPixels)
+                }
+                click("Provider A")
+                await("Provider A · Change")
+
+                // Enter manual model override -> save -> verify both profiles stay intact
+                val filter = await("Filter or type model ID", editableOnly = true)
+                check(
+                    filter.performAction(
+                        AccessibilityNodeInfo.ACTION_SET_TEXT,
+                        Bundle().apply {
+                            putCharSequence(
+                                AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                                "custom-model-99",
+                            )
+                        },
+                    ),
+                ) { "Failed to type manual model filter" }
+                click("Use model: custom-model-99")
+
+                val updatedState = runBlocking { app.settings.state.first() }
+                assertEquals(idA, updatedState.selectedId)
+                assertEquals("custom-model-99", updatedState.selected?.selectedModelId)
+                assertTrue(
+                    "All previously saved profiles must be retained",
+                    updatedState.profiles.map { it.id }.containsAll(listOf(idA, idB)),
+                )
+
+                // Also verify Providers screen places Switch model & Edit / replace key at the top
+                click("Menu")
+                click("Providers / model")
+                assertNotNull(await("Switch model"))
+                assertNotNull(await("Edit / replace key"))
+            } finally {
+                activity.finish()
+            }
+        }
+    }
+}

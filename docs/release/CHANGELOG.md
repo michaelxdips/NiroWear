@@ -5,7 +5,9 @@ Notable changes to NiroWear. Versions follow the published APK releases at
 
 ## Unreleased
 
-(No unreleased changes yet.)
+- **Test & CI coverage (`MathPaletteUiTest`, `ModelSwitcherUiTest`, `PairingUiTest`, `ci.yml`):**
+  - Added automated Watch UI instrumentation suites `MathPaletteUiTest` (math palette bounds, category picker, Unicode vs TeX toggle, slot navigation, undo, and `ABC` draft preservation) and `ModelSwitcherUiTest` (vertical provider pill switcher, manual model override, and multi-profile preservation) to `.github/workflows/ci.yml` `SMOKE` gate.
+  - Guarded `UiAutomation.clearCache()` behind `Build.VERSION.SDK_INT >= 34` in `PairingUiTest`, `MathPaletteUiTest`, and `ModelSwitcherUiTest` after Wear OS API 33 testing exposed `NoSuchMethodError` on `< 34`, and verified disposable `466×466 @ 320 dpi` Wear OS emulators across API 30 (`12/12`), API 33 (`12/12`), API 34 (`20/20`), and API 37 (`14/14` plus `ACCESS_LOCAL_NETWORK` install/grant state check).
 
 ## 0.4.0 — 2026-12-02
 
@@ -20,7 +22,7 @@ Notable changes to NiroWear. Versions follow the published APK releases at
   - Raised model-list cap to `8 MiB` (`OpenRouter` catalogs), added `JsonArray`/`models` shapes, tolerated `choices: null` / empty `function_call: {}` / trimmed `[DONE]`, emitted `Working` on non-`text_delta` chunks in Anthropic active text blocks, made `NativeMathRenderer.layoutBounded()` non-blocking, added mid-line `\[...\]` display math support, and hardened streaming `Stop`/scroll/edit state guards.
 - **Verification & Watch 2 QA (`versionCode 23` / `versionName 0.4.0`):**
   - Host: `:app:ktlintCheck` `0`, `:app:testDebugUnitTest` `388` tests / `58` suites (`387` passed, `1` skipped `LiveProviderSmokeTest`, `0` failures), `:app:lintDebug` `0` errors / `0` source warnings (`4` `GradleDependency`), EN/`in-ID` parity `297` + `11` + `3` = `311` entries, `app-release-unsigned.apk` `4,330,291 B` (`baseline.prof = 8,174 B`, `RENDER_TORTURE_FIXTURE.md` absent).
-  - Watch 2 (`axolotlaxie`, API 34, isolated `com.nirowear.iconpreview` then uninstalled): direct 1-step LAN HTTPS pairing (`wlan0` `192.168.8.18`), 466px bezel-masked visual QA (`menu`, `composer`, `math-123`, `math-catpicker`, `math-greek`, `math-tex`, `renderlab-math`), `Providers`/`Select model` bounds checks, `RenderLab Math` `PSS 91,239 KB`, `Thermal Status: 0`, `0 FATAL` in `logcat`. Signed APK cut on tag `v0.4.0` via `.github/workflows/release.yml`.
+  - Watch 2 (`axolotlaxie`, API 34): isolated `com.nirowear.iconpreview` QA (then uninstalled) verified direct 1-step LAN HTTPS pairing (`wlan0` `192.168.8.18`), 466px bezel-masked visual QA (`menu`, `composer`, `math-123`, `math-catpicker`, `math-greek`, `math-tex`, `renderlab-math`), `Providers`/`Select model` bounds checks, `RenderLab Math` `PSS 91,239 KB`, `Thermal Status: 0`, `0 FATAL` in `logcat`. Signed APK cut via `.github/workflows/release.yml` (`app-release.apk` **`4,342,571 B`**, SHA-256 `292C1FEFF708C150BE182F36A487A79C759569D7CF49AD4C5DD573509582A574`, `2026-12-02T15:53:09Z`), then installed in place over signed `v0.3.6` on Watch 2 (`versionCode 23`, `LaunchState: COLD`, `TotalTime: 1068 ms`, `WaitTime: 1076 ms`, `0 FATAL`).
 
 ## 0.3.6 — 2026-11-28
 

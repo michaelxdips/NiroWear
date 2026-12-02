@@ -3,6 +3,17 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.4.0` signed artifact, Watch 2 upgrade & multi-API emulator matrix (2026-12-02)
+
+- **Published signed release (`versionCode 23`, `versionName 0.4.0`, [release run `46915743954`](https://github.com/michaelxdips/NiroWear/actions/runs/46915743954), `2026-12-02T15:53:09Z`)**:
+  - `app-release.apk`: **`4,342,571 B`**, SHA-256 `292C1FEFF708C150BE182F36A487A79C759569D7CF49AD4C5DD573509582A574`, signed with `CN=NiroWear Release`, non-debuggable.
+  - Physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `armeabi-v7a`) in-place upgrade over signed `v0.3.6`: `versionCode 23`, `LaunchState: COLD`, `TotalTime: 1068 ms`, `WaitTime: 1076 ms`, `0 FATAL`, `com.nirowear.iconpreview` uninstalled.
+- **Multi-API disposable Wear OS emulator matrix (`466 x 466 px @ 320 dpi`, SwiftShader)**:
+  - **API 30 (`sdk_gwear_x86`)**: **12/12** passed (`PairingUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`; `14.149s`).
+  - **API 33 (`sdk_gwear_x86_64`)**: **12/12** passed (`PairingUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`; `12.497s`) after guarding `UiAutomation.clearCache()` behind `Build.VERSION.SDK_INT >= 34`.
+  - **API 34 (`sdk_gwear_x86_64`)**: **20/20** passed across 7 classes (`MathPaletteUiTest`, `ModelSwitcherUiTest`, `PairingUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`, `ProviderSetupUiTest`; `356.89s`).
+  - **API 37 (`sdk_gwear_x86_64`)**: **14/14** passed across 6 classes (`PairingUiTest`, `MathPaletteUiTest`, `ModelSwitcherUiTest`, `ByokPersistenceTest`, `SettingsRecoveryTest`, `NativeMathTest`; `33.445s`); `dumpsys package com.nirowear` confirmed `ACCESS_LOCAL_NETWORK` installs `granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]` and transitions cleanly to `granted=true`.
+
 ## Release `v0.4.0` pre-tag host & Watch 2 preview baseline (2026-12-02)
 
 - **Host release gate (`versionCode 23`, `versionName 0.4.0`, `app-release-unsigned.apk` = `4,330,291 B`)**:
