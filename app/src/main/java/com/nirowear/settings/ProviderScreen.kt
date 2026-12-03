@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -764,6 +765,7 @@ fun ProviderScreen(
     }
 
     val metrics = rememberWatchMetrics()
+    val fontScale = LocalDensity.current.fontScale
     val haptics = LocalHapticFeedback.current
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -1091,8 +1093,9 @@ fun ProviderScreen(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-                // Compact 2x2 grid so all 4 presets stay reachable without long scrolling on 466x466.
-                items(PRESETS.chunked(2)) { pair ->
+                // Compact 2x2 grid on standard scales; fall back to 1 column on compact dials at >= 1.3x fontScale.
+                val presetColumns = if (metrics.compactChrome && fontScale >= 1.3f) 1 else 2
+                items(PRESETS.chunked(presetColumns)) { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

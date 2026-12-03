@@ -1923,18 +1923,26 @@ private fun ChatReader(
                                 if (!chatState.unsaved) {
                                     // Minimums, not fixed sizes: at a 2.0x font scale "Stop" in a 72.dp box wraps
                                     // and clips inside a 48.dp height. The touch target stays 48 dp (the
-                                    // platform minimum) while the label may grow.
-                                    Button(
-                                        onClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            chat.stop()
-                                        },
-                                        modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                    // platform minimum) while the label may grow. Centered pill Box avoids
+                                    // Wear M3 Button's start-aligned RowScope layout without expanding full width.
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .widthIn(min = 72.dp)
+                                                .heightIn(min = 48.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary)
+                                                .clickable(role = Role.Button) {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    chat.stop()
+                                                }.padding(horizontal = 16.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             stringResource(R.string.chat_stop),
+                                            color = MaterialTheme.colorScheme.onPrimary,
                                             fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
                                             maxLines = 1,
                                             textAlign = TextAlign.Center,
                                         )
