@@ -1,2415 +1,762 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NiroWear: Full AI Answers Inside a 466-Pixel Circle</title>
-<meta name="description" content="NiroWear is a standalone BYOK AI chat client for Wear OS. Answers stream into semantic Markdown blocks with native LaTeX math, pannable code chunks, vertical table records, Android Keystore AES-256-GCM encryption, and linear history on 466 x 466 round watches.">
-<meta property="og:title" content="NiroWear: Full AI Answers Inside a 466-Pixel Circle">
-<meta property="og:description" content="Standalone Wear OS BYOK AI client. Four SSE adapters, Room v3 persistence, native JLaTeXMath, Keystore AES-256-GCM, MIT licensed.">
-<meta property="og:type" content="website">
-<meta name="color-scheme" content="light dark">
-<link rel="canonical" href="https://michaelxdips.github.io/NiroWear/">
-<meta property="og:url" content="https://michaelxdips.github.io/NiroWear/">
-<meta property="og:image" content="https://michaelxdips.github.io/NiroWear/branding/og-card.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="NiroWear 1200x630 specification card showing the Thread mark, BYOK summary, and semantic reader inside a 466-pixel round watch face.">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="NiroWear: Full AI Answers Inside a 466-Pixel Circle">
-<meta name="twitter:description" content="Standalone Wear OS BYOK AI client. Four SSE adapters, Room v3 persistence, native JLaTeXMath, Keystore AES-256-GCM, MIT licensed.">
-<meta name="twitter:image" content="https://michaelxdips.github.io/NiroWear/branding/og-card.png">
-<link rel="icon" href="branding/nirowear-mark.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-<style>
-:root{
-  --bg:#F3F1EA;
-  --surface:#E7E3D7;
-  --card:#FAF9F5;
-  --ink:#101418;
-  --muted:#49525B;
-  --accent:#0B5D51;
-  --accent-hover:#08473E;
-  --accent-ink:#FFFFFF;
-  --signal:#924C06;
-  --border:#707A84;
-  --hairline:#D4CFC2;
-
-  --stage:#0B0F14;
-  --stage-card:#141A21;
-  --stage-ink:#EEF2F0;
-  --stage-muted:#9BA5AE;
-  --stage-accent:#7EE6CC;
-  --stage-accent-ink:#081412;
-  --stage-signal:#F2B45A;
-  --stage-border:#66737F;
-  --stage-hairline:#26303B;
-
-  --font-display:"Fraunces",Georgia,"Times New Roman",serif;
-  --font-sans:"Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,sans-serif;
-  --font-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
-
-  --r-sm:6px;
-  --r-md:10px;
-  --r-lg:14px;
-  --r-pill:999px;
-  --ease:cubic-bezier(.22,1,.36,1);
-}
-
-html[data-theme="dark"]{
-  --bg:#0A0D11;
-  --surface:#12171E;
-  --card:#141A21;
-  --ink:#EEF2F0;
-  --muted:#9BA5AE;
-  --accent:#7EE6CC;
-  --accent-hover:#9EEEDD;
-  --accent-ink:#081412;
-  --signal:#F2B45A;
-  --border:#66737F;
-  --hairline:#26303B;
-}
-
-*,*::before,*::after{box-sizing:border-box}
-html{scroll-padding-top:76px;scroll-behavior:smooth}
-@media (prefers-reduced-motion:reduce){
-  html{scroll-behavior:auto}
-  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
-}
-
-body{
-  margin:0;
-  background:var(--bg);
-  color:var(--ink);
-  font-family:var(--font-sans);
-  font-size:clamp(15.5px,1.05vw,17px);
-  line-height:1.62;
-  -webkit-font-smoothing:antialiased;
-}
-
-img{display:block;max-width:100%;height:auto}
-code,pre,kbd,.mono,.tnum{font-family:var(--font-mono)}
-.tnum{font-variant-numeric:tabular-nums}
-h1,h2,h3{
-  font-family:var(--font-display);
-  font-weight:700;
-  letter-spacing:-.025em;
-  line-height:1.1;
-  margin:0;
-  text-wrap:balance;
-}
-p{margin:0 0 1rem;max-width:64ch}
-p:last-child{margin-bottom:0}
-
-a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
-a:hover{color:var(--accent-hover)}
-a[href],button,summary,input,textarea,label[for]{cursor:pointer}
-textarea,input[type="search"]{cursor:text}
-button:disabled,input:disabled{cursor:not-allowed;opacity:.55}
-
-:where(a,button,summary,input,textarea,[tabindex]):focus-visible{
-  outline:2px solid var(--accent);
-  outline-offset:3px;
-}
-
-.sr-only{
-  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
-  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
-}
-.skip{
-  position:absolute;left:-9999px;top:0;z-index:200;
-  background:var(--accent);color:var(--accent-ink);
-  padding:10px 16px;font-family:var(--font-mono);font-size:13px;font-weight:600;
-  text-decoration:none;border-radius:var(--r-sm);
-}
-.skip:focus{left:12px;top:12px}
-
-.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
-@media (max-width:680px){.wrap{padding:0 18px}}
-
-/* Masthead */
-.masthead{
-  position:sticky;top:0;z-index:80;
-  background:var(--bg);
-  border-bottom:1px solid var(--hairline);
-}
-.masthead-in{
-  max-width:1180px;margin:0 auto;padding:0 28px;
-  min-height:62px;display:flex;align-items:center;gap:16px;
-}
-.brand{
-  display:inline-flex;align-items:center;gap:10px;min-height:44px;
-  text-decoration:none;color:var(--ink);
-  font-family:var(--font-display);font-weight:700;font-size:19px;letter-spacing:-.02em;
-  flex-shrink:0;padding:6px 0;
-}
-.brand:hover{color:var(--accent)}
-.brand img{border-radius:7px}
-
-.nav-primary{
-  display:flex;align-items:center;gap:2px;margin-left:8px;
-}
-.nav-primary a{
-  color:var(--muted);text-decoration:none;font-size:14px;font-weight:500;
-  padding:9px 10px;border-radius:var(--r-sm);white-space:nowrap;
-  transition:color .15s var(--ease),background-color .15s var(--ease);
-}
-.nav-primary a:hover{color:var(--ink);background:var(--surface)}
-
-.nav-actions{
-  margin-left:auto;display:flex;align-items:center;gap:8px;flex-shrink:0;
-}
-.tbtn{
-  appearance:none;background:var(--card);color:var(--ink);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:8px 12px;min-height:40px;font-family:var(--font-mono);font-size:12.5px;font-weight:500;
-  transition:border-color .15s var(--ease),background-color .15s var(--ease);
-}
-.tbtn:hover{border-color:var(--ink);background:var(--surface)}
-.tbtn:active{transform:translateY(1px)}
-.tbtn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-
-.nav-cta{
-  display:inline-flex;align-items:center;justify-content:center;
-  background:var(--accent);color:var(--accent-ink);
-  text-decoration:none;font-size:13.5px;font-weight:600;
-  padding:9px 16px;min-height:40px;border-radius:var(--r-pill);white-space:nowrap;
-  transition:background-color .15s var(--ease);
-}
-.nav-cta:hover{background:var(--accent-hover);color:var(--accent-ink)}
-
-.menu-btn{
-  display:none;appearance:none;background:var(--card);color:var(--ink);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:8px 12px;min-height:44px;font-family:var(--font-mono);font-size:12.5px;font-weight:600;
-}
-.menu-btn:hover{background:var(--surface);border-color:var(--ink)}
-
-.mobile-drawer{
-  border-top:1px solid var(--hairline);background:var(--bg);
-  padding:12px 18px 18px;display:grid;gap:6px;
-}
-.mobile-drawer[hidden]{display:none}
-.mobile-drawer a{
-  display:flex;align-items:center;min-height:44px;padding:10px 12px;
-  color:var(--ink);text-decoration:none;font-size:15px;font-weight:500;
-  border-radius:var(--r-sm);border:1px solid var(--hairline);background:var(--card);
-}
-.mobile-drawer a:hover{border-color:var(--accent)}
-
-@media (max-width:1020px){
-  .nav-primary,.nav-cta{display:none}
-  .menu-btn{display:inline-flex;align-items:center}
-  .masthead-in{padding:0 18px;gap:10px}
-}
-@media (max-width:680px){
-  .tbtn,.menu-btn{min-height:44px}
-}
-
-/* Chapter 1: Hero */
-.hero{padding:clamp(40px,6vw,76px) 0 clamp(32px,4vw,52px)}
-.hero-grid{
-  display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);
-  gap:clamp(28px,5vw,60px);align-items:center;
-}
-.kicker{
-  font-family:var(--font-mono);font-size:12.5px;font-weight:500;
-  color:var(--muted);margin:0 0 14px;
-  display:flex;align-items:center;gap:10px;
-}
-.kicker::before{
-  content:"";width:22px;height:1px;background:var(--border);display:inline-block;flex-shrink:0;
-}
-.hero h1{
-  font-size:clamp(34px,4.8vw,60px);
-  line-height:1.03;letter-spacing:-.03em;margin-bottom:20px;max-width:14ch;
-}
-.hero-lead{
-  font-size:clamp(16.5px,1.4vw,19px);line-height:1.58;color:var(--muted);
-  margin-bottom:26px;max-width:48ch;
-}
-.hero-cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:32px}
-.btn-primary{
-  display:inline-flex;align-items:center;justify-content:center;
-  background:var(--accent);color:var(--accent-ink);
-  text-decoration:none;font-weight:600;font-size:15px;
-  padding:13px 22px;min-height:46px;border-radius:var(--r-pill);border:1px solid transparent;
-  transition:background-color .15s var(--ease),transform .15s var(--ease);
-}
-.btn-primary:hover{background:var(--accent-hover);color:var(--accent-ink)}
-.btn-primary:active{transform:translateY(1px)}
-
-.btn-secondary{
-  display:inline-flex;align-items:center;justify-content:center;
-  background:var(--card);color:var(--ink);
-  text-decoration:none;font-weight:600;font-size:15px;
-  padding:13px 20px;min-height:46px;border-radius:var(--r-md);border:1px solid var(--border);
-  transition:border-color .15s var(--ease),background-color .15s var(--ease);
-}
-.btn-secondary:hover{background:var(--surface);border-color:var(--ink);color:var(--ink)}
-
-.hero-ledger{
-  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
-  border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);
-  margin:0;
-}
-.hero-ledger div{padding:14px 12px 14px 0;min-width:0}
-.hero-ledger div + div{border-left:1px solid var(--hairline);padding-left:14px}
-.hero-ledger dt{font-family:var(--font-mono);font-size:11.5px;color:var(--muted);margin-bottom:3px}
-.hero-ledger dd{margin:0;font-size:14.5px;font-weight:700;color:var(--ink)}
-
-/* Focal Watch Frame in Hero + Precision Bezel Index Ring */
-.hero-watch-col{display:flex;flex-direction:column;align-items:center;gap:16px;min-width:0}
-.watch-hardware{
-  position:relative;width:min(384px,84vw);aspect-ratio:1/1;
-  border-radius:50%;background:#090B0E;padding:18px;
-  border:2px solid #2A333E;
-  box-shadow:0 24px 52px -20px rgba(10,13,17,.45);
-}
-.watch-hardware img{
-  width:100%;height:100%;border-radius:50%;object-fit:cover;
-  position:relative;z-index:1;border:1px solid #1C232B;
-}
-.bezel-ticks{
-  position:absolute;inset:0;width:100%;height:100%;
-  pointer-events:none;z-index:2;
-}
-.safe-ring{
-  position:absolute;inset:28px;border-radius:50%;
-  border:2px dashed #7EE6CC;pointer-events:none;opacity:0;z-index:3;
-  transition:opacity .18s var(--ease);
-}
-.safe-ring.on{opacity:1}
-
-.hero-watch-controls{
-  display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:440px;
-}
-.seg-btn{
-  appearance:none;background:var(--card);color:var(--ink);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:8px 12px;min-height:40px;font-family:var(--font-mono);font-size:12px;font-weight:500;
-  transition:background-color .15s var(--ease),border-color .15s var(--ease);
-}
-.seg-btn:hover{background:var(--surface);border-color:var(--ink)}
-.seg-btn[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-
-@media (max-width:960px){
-  .hero-grid{grid-template-columns:1fr;gap:34px}
-  .hero h1{max-width:18ch}
-  .hero-ledger{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .hero-ledger div:nth-child(3){border-left:0;padding-left:0}
-  .hero-ledger div:nth-child(n+3){border-top:1px solid var(--hairline)}
-}
-@media (max-width:680px){
-  .seg-btn{min-height:44px}
-  .hero-watch-col{gap:14px}
-}
-
-/* Section Rhythms (RHYTHM 3: Obsidian Studio Band, Paper Band, Tinted Band) */
-.band{padding:clamp(48px,6.5vw,84px) 0}
-.band-dark{
-  background:var(--stage);color:var(--stage-ink);
-  padding:clamp(52px,7vw,88px) 0;
-  border-top:1px solid var(--stage-hairline);border-bottom:1px solid var(--stage-hairline);
-}
-.band-tint{
-  background:var(--surface);
-  border-top:1px solid var(--hairline);border-bottom:1px solid var(--hairline);
-}
-.band-head{margin-bottom:clamp(24px,3.2vw,36px);max-width:68ch}
-.chapter-label{
-  display:inline-flex;align-items:center;gap:10px;
-  font-family:var(--font-mono);font-size:12.5px;font-weight:500;
-  color:var(--muted);margin-bottom:8px;
-}
-.chapter-label::before{
-  content:"";width:18px;height:1px;background:var(--border);display:inline-block;
-}
-.band-dark .chapter-label{color:var(--stage-muted)}
-.band-dark .chapter-label::before{background:var(--stage-border)}
-.band h2,.band-dark h2{font-size:clamp(26px,3.2vw,40px);margin-bottom:12px}
-.sub{color:var(--muted);font-size:clamp(15px,1.2vw,17px)}
-.band-dark .sub{color:var(--stage-muted)}
-
-/* Dark stage control tokens */
-.band-dark a{color:var(--stage-accent)}
-.band-dark :where(a,button,summary,textarea,[tabindex]):focus-visible{outline-color:var(--stage-accent)}
-
-/* Chapter 2: Workbench (Obsidian Studio) */
-.wb-grid{
-  display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);
-  gap:clamp(24px,4vw,48px);align-items:start;
-}
-.dial-column{display:flex;flex-direction:column;align-items:center;gap:14px;min-width:0}
-.dial-shell{
-  width:min(384px,84vw);height:min(384px,84vw);
-  border-radius:50%;background:#090B0E;border:2px solid #2C3540;
-  position:relative;overflow:hidden;
-  transition:width .22s var(--ease),height .22s var(--ease);
-  box-shadow:0 24px 56px -18px rgba(0,0,0,.65);
-}
-.dial-shell.is-384{width:min(318px,74vw);height:min(318px,74vw)}
-.dial-scroll{
-  position:absolute;inset:0;overflow-y:auto;padding:60px 60px 68px;
-  scrollbar-width:none;-ms-overflow-style:none;
-  font-size:14px;line-height:1.5;color:#EEF2F0;z-index:1;
-}
-.dial-scroll::-webkit-scrollbar{display:none}
-.dial-shell.is-384 .dial-scroll{padding:50px 48px 58px;font-size:13px}
-.dial-topbar{
-  position:absolute;top:0;left:0;right:0;padding:15px 40px 10px;text-align:center;
-  font-family:var(--font-mono);font-size:10.5px;color:var(--stage-muted);
-  background:linear-gradient(180deg,#090B0E 65%,rgba(9,11,14,0));
-  pointer-events:none;letter-spacing:.03em;z-index:3;
-}
-.dial-footer{
-  position:absolute;bottom:0;left:0;right:0;padding:12px 24px 12px;
-  display:flex;justify-content:center;gap:10px;z-index:4;pointer-events:none;
-  background:linear-gradient(0deg,#090B0E 60%,rgba(9,11,14,0));
-}
-.dial-foot-btn{
-  pointer-events:auto;appearance:none;background:#131A22;color:#C6D0D8;
-  border:1px solid #66737F;border-radius:var(--r-pill);padding:4px 12px;
-  font-family:var(--font-mono);font-size:10.5px;font-weight:500;cursor:pointer;
-  transition:border-color .15s var(--ease),color .15s var(--ease),background-color .15s var(--ease);
-}
-.dial-foot-btn:hover,.dial-foot-btn[aria-pressed="true"]{
-  border-color:var(--stage-accent);color:var(--stage-accent);background:#172329;
-}
-.dial-jump{
-  position:absolute;bottom:38px;left:50%;transform:translateX(-50%);
-  appearance:none;background:var(--stage-accent);color:var(--stage-accent-ink);
-  border:0;border-radius:var(--r-pill);padding:10px 16px;min-height:44px;
-  font-family:var(--font-mono);font-size:11.5px;font-weight:700;z-index:5;
-}
-.dial-jump[hidden]{display:none}
-.dial-controls-bar{
-  display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;
-}
-
-/* Rendered watch inner blocks */
-.w-h{font-family:var(--font-sans);font-size:14.5px;font-weight:700;color:#EEF2F0;margin:0 0 8px}
-.w-p{font-size:13px;line-height:1.48;color:#DDE4E1;margin:0 0 10px}
-.w-pan-card{
-  background:#11171F;border:1px solid #2A3542;border-radius:8px;
-  margin:0 0 10px;overflow:hidden;
-}
-.w-math-scroll,.w-code-scroll{
-  overflow-x:auto;padding:10px 12px;white-space:nowrap;cursor:grab;
-  scrollbar-width:none;-ms-overflow-style:none;
-}
-.w-math-scroll::-webkit-scrollbar,.w-code-scroll::-webkit-scrollbar{display:none}
-.w-math-scroll:active,.w-code-scroll:active{cursor:grabbing}
-.w-math-expr{
-  display:inline-flex;align-items:center;gap:6px;
-  font-family:Georgia,"Times New Roman",serif;font-size:15px;line-height:1.3;
-  color:#EEF2F0;padding-right:10px;
-}
-.mvar{font-style:italic;color:#EEF2F0}
-.mop{font-style:normal;color:var(--stage-accent);font-weight:600}
-.msym{font-style:normal;color:#C4D0DA}
-.mmeta{font-family:var(--font-mono);font-size:11px;color:var(--stage-muted);padding-left:6px}
-.mmat{
-  display:inline-grid;grid-template-columns:auto auto;gap:3px 12px;
-  padding:3px 8px;border-left:1.5px solid var(--stage-accent);
-  border-right:1.5px solid var(--stage-accent);border-radius:4px;
-  font-size:13.5px;line-height:1.25;text-align:center;
-}
-.mcol{
-  display:inline-grid;grid-template-columns:auto;gap:3px;
-  padding:3px 7px;border-left:1.5px solid #89A0B3;
-  border-right:1.5px solid #89A0B3;border-radius:4px;
-  font-size:13.5px;line-height:1.25;text-align:center;
-}
-.mfrac{
-  display:inline-flex;flex-direction:column;align-items:center;
-  font-size:12px;line-height:1.1;margin:0 2px;
-}
-.mfrac span:first-child{border-bottom:1px solid #9FB0BE;padding:0 3px 1px}
-.mfrac span:last-child{padding:1px 3px 0}
-.mcases{
-  display:inline-grid;grid-template-columns:auto auto;gap:5px 14px;align-items:center;
-  padding:4px 8px 4px 10px;border-left:2px solid var(--stage-accent);
-  border-radius:8px 0 0 8px;font-size:13px;line-height:1.35;text-align:left;
-}
-.mcond{font-family:var(--font-mono);font-size:11px;color:var(--stage-muted)}
-.w-pan-bar{
-  display:flex;justify-content:space-between;align-items:center;gap:8px;
-  border-top:1px solid #1E2833;padding:4px 10px;background:#0C1117;
-  font-family:var(--font-mono);font-size:10px;color:var(--stage-muted);
-}
-.w-pan-btn{
-  appearance:none;background:transparent;border:0;padding:2px 4px;
-  font-family:var(--font-mono);font-size:10.5px;font-weight:600;
-  color:var(--stage-accent);cursor:pointer;
-}
-.w-pan-btn:hover{text-decoration:underline}
-.w-math-refused{
-  background:#22160A;border:1px solid var(--stage-signal);border-radius:6px;
-  padding:8px 10px;margin:0 0 10px;font-family:var(--font-mono);font-size:12px;
-  color:var(--stage-signal);word-break:break-word;
-}
-.w-code-scroll pre{margin:0;font-family:var(--font-mono);font-size:11.5px;line-height:1.5;color:#EEF2F0}
-.w-composer{
-  margin-top:14px;padding:12px;border-radius:var(--r-sm);
-  background:#0D1218;border:1px solid var(--stage-border);
-}
-.w-composer[hidden]{display:none}
-.w-composer-label{
-  display:block;font-family:var(--font-mono);font-size:11.5px;color:var(--stage-accent);margin-bottom:8px;
-}
-.w-composer textarea{
-  width:100%;min-height:66px;resize:vertical;padding:8px 10px;margin-bottom:8px;
-  background:#121922;color:var(--stage-ink);border:1px solid var(--stage-border);
-  border-radius:var(--r-sm);font-family:var(--font-mono);font-size:12.5px;line-height:1.45;
-}
-.w-composer-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.w-record{
-  background:#121820;border:1px solid #2A3542;border-radius:6px;
-  padding:8px 10px;margin:0 0 8px;font-size:12px;
-}
-.w-record-row{display:flex;justify-content:space-between;gap:10px;padding:3px 0}
-.w-record-row span:first-child{color:var(--stage-muted);font-family:var(--font-mono);font-size:11px}
-.w-record-row span:last-child{color:#EEF2F0;font-weight:600;text-align:right}
-.w-banner{
-  font-family:var(--font-mono);font-size:11.5px;padding:7px 9px;border-radius:6px;
-  margin-top:8px;border:1px solid var(--stage-signal);background:#20160B;color:var(--stage-signal);
-}
-.w-empty{
-  padding-top:18px;text-align:center;color:var(--stage-muted);font-size:13px;
-}
-.w-empty strong{display:block;color:#EEF2F0;margin-bottom:6px;font-size:14px}
-
-.deck-card{
-  background:var(--stage-card);border:1px solid var(--stage-border);border-radius:var(--r-lg);
-  padding:20px;min-width:0;
-}
-.wb-tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid var(--stage-hairline);padding-bottom:14px;margin-bottom:16px}
-.dtab,.dbtn{
-  appearance:none;background:#1A222C;color:var(--stage-ink);
-  border:1px solid var(--stage-border);border-radius:var(--r-sm);
-  padding:9px 13px;min-height:42px;font-family:var(--font-mono);font-size:12px;font-weight:500;
-  transition:background-color .15s var(--ease),border-color .15s var(--ease);
-}
-.dtab:hover,.dbtn:hover{background:#222C38;border-color:var(--stage-ink)}
-.dtab[aria-selected="true"],.dbtn[aria-pressed="true"],.dbtn-primary{
-  background:var(--stage-accent);color:var(--stage-accent-ink);border-color:var(--stage-accent);font-weight:600;
-}
-.dbtn-primary:hover{background:#9EEEDD;border-color:#9EEEDD;color:var(--stage-accent-ink)}
-.wb-panel[hidden]{display:none}
-.btn-group{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-.view-mode-bar{
-  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
-  padding:10px 0 12px;border-top:1px solid var(--stage-hairline);
-}
-.view-mode-label{font-family:var(--font-mono);font-size:11.5px;color:var(--stage-muted)}
-.view-mode-btns{display:flex;flex-wrap:wrap;gap:6px}
-.deck-readout{
-  background:#0D1218;border:1px solid var(--stage-hairline);border-radius:var(--r-sm);
-  padding:14px;font-size:13.5px;color:var(--stage-ink);margin-top:4px;
-}
-.deck-readout[hidden]{display:none}
-.deck-readout p{margin:0 0 8px;max-width:none}
-.deck-readout p:last-child{margin:0}
-.deck-kv{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
-  border-top:1px solid var(--stage-hairline);padding-top:10px;margin:10px 0 0;
-}
-.deck-kv dt{font-family:var(--font-mono);font-size:11px;color:var(--stage-muted)}
-.deck-kv dd{margin:2px 0 0;font-family:var(--font-mono);font-size:13px;font-weight:600;color:var(--stage-ink)}
-.room-source-panel{
-  background:#0A0E13;border:1px solid var(--stage-hairline);border-radius:var(--r-sm);
-  overflow:hidden;margin-top:4px;
-}
-.room-source-panel[hidden]{display:none}
-.room-source-head{
-  display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;
-  padding:8px 12px;background:#10161E;border-bottom:1px solid var(--stage-hairline);
-  font-family:var(--font-mono);font-size:11.5px;color:var(--stage-muted);
-}
-.room-source-head strong{color:var(--stage-accent);font-weight:600}
-.room-source-pre{
-  margin:0;padding:12px 14px;font-family:var(--font-mono);font-size:12px;line-height:1.55;
-  color:#EEF2F0;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow-y:auto;
-}
-.wire-banner{
-  margin-top:10px;padding:12px;border-radius:var(--r-sm);
-  background:#11171F;border:1px solid var(--stage-hairline);
-}
-.wire-banner pre{
-  margin:0 0 10px;white-space:pre-wrap;word-break:break-word;
-  font-size:12px;color:var(--stage-muted);
-}
-
-@media (max-width:960px){
-  .wb-grid{grid-template-columns:1fr;gap:28px}
-}
-@media (max-width:680px){
-  .dtab,.dbtn{min-height:44px}
-  .deck-kv{grid-template-columns:1fr}
-}
-
-/* Chapter 3: Asymmetric Watch Captures + Lightbox */
-.cap-lead{
-  display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);
-  gap:clamp(20px,4vw,44px);align-items:center;
-  padding-bottom:28px;margin-bottom:28px;border-bottom:1px solid var(--hairline);
-}
-.cap-lead-img{
-  padding:10px;border-radius:50%;background:#090B0E;border:2px solid #2A333E;
-  width:min(280px,78vw);margin:0 auto;
-}
-.cap-lead-img img{border-radius:50%;width:100%;height:auto}
-.cap-grid{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;
-}
-.cap-item{
-  background:var(--card);border:1px solid var(--hairline);border-radius:var(--r-lg);
-  padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0;
-}
-.cap-thumb{
-  appearance:none;background:#090B0E;border:2px solid #2A333E;border-radius:50%;
-  padding:8px;width:min(210px,62vw);aspect-ratio:1/1;margin:4px auto;
-  transition:transform .18s var(--ease),border-color .18s var(--ease);
-}
-.cap-thumb:hover{transform:scale(1.02);border-color:var(--accent)}
-.cap-thumb img{width:100%;height:100%;border-radius:50%;object-fit:cover}
-.cap-title{font-family:var(--font-sans);font-size:15.5px;font-weight:700;margin:0}
-.cap-desc{font-size:14px;color:var(--muted);margin:0}
-.cap-open-btn{
-  margin-top:auto;appearance:none;background:transparent;color:var(--accent);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:9px 12px;min-height:42px;font-family:var(--font-mono);font-size:12px;font-weight:600;
-  text-align:center;
-}
-.cap-open-btn:hover{background:var(--surface);border-color:var(--accent);color:var(--ink)}
-
-@media (max-width:960px){
-  .cap-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .cap-lead{grid-template-columns:1fr;text-align:left}
-}
-@media (max-width:640px){
-  .cap-grid{grid-template-columns:1fr}
-  .cap-open-btn{min-height:44px}
-}
-
-/* Lightbox Modal */
-.lb{
-  position:fixed;inset:0;z-index:200;background:rgba(10,13,17,.94);
-  color:#EEF2F0;display:none;flex-direction:column;align-items:center;justify-content:center;
-  padding:24px;gap:16px;
-}
-.lb.on{display:flex}
-.lb img{
-  width:min(466px,86vw);height:auto;border-radius:50%;
-  background:#090B0E;border:2px solid #2C3540;padding:8px;
-}
-.lb-cap{font-size:15px;text-align:center;max-width:52ch;margin:0;color:#EEF2F0}
-.lb-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
-.lb-btn{
-  appearance:none;background:#1B222C;color:#EEF2F0;
-  border:1px solid #66737F;border-radius:var(--r-sm);
-  padding:10px 16px;min-height:44px;font-family:var(--font-mono);font-size:13px;font-weight:600;
-}
-.lb-btn:hover{background:#283240;border-color:#EEF2F0}
-.lb-btn:focus-visible{outline:2px solid #7EE6CC;outline-offset:3px}
-
-/* Chapter 4: 6-Stage Architecture Pipeline (band-tint) */
-.pipe-rail{
-  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;
-  margin-bottom:20px;
-}
-.pipe-step{
-  appearance:none;background:var(--card);color:var(--ink);
-  border:1px solid var(--border);border-radius:var(--r-md);
-  padding:12px 12px 13px;text-align:left;min-height:74px;
-  display:flex;flex-direction:column;gap:4px;
-  transition:border-color .15s var(--ease),background-color .15s var(--ease);
-}
-.pipe-step:hover{background:var(--bg);border-color:var(--ink)}
-.pipe-step[aria-selected="true"]{
-  background:var(--accent);color:var(--accent-ink);border-color:var(--accent);
-}
-.pipe-num{
-  font-family:var(--font-mono);font-size:11px;font-weight:600;
-  color:var(--muted);
-}
-.pipe-step[aria-selected="true"] .pipe-num{color:var(--accent-ink)}
-.pipe-name{font-size:14.5px;font-weight:700;line-height:1.2}
-.pipe-sub{font-family:var(--font-mono);font-size:11px;color:var(--muted);line-height:1.3}
-.pipe-step[aria-selected="true"] .pipe-sub{color:var(--accent-ink)}
-
-.pipe-spec{
-  background:var(--card);border:1px solid var(--hairline);border-radius:var(--r-lg);
-  padding:22px 24px;
-  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:24px;align-items:start;
-}
-.pipe-spec-main h3{font-size:22px;margin-bottom:8px}
-.pipe-spec-main p{font-size:15px;color:var(--muted);margin-bottom:14px}
-.symbol-row{display:flex;flex-wrap:wrap;gap:7px}
-.symbol-tag{
-  font-family:var(--font-mono);font-size:12px;font-weight:500;
-  padding:4px 9px;border-radius:var(--r-sm);
-  background:var(--surface);color:var(--ink);border:1px solid var(--hairline);
-}
-.pipe-kv{
-  margin:0;border-left:1px solid var(--hairline);padding-left:22px;
-  display:grid;gap:12px;
-}
-.pipe-kv div{display:grid;gap:2px}
-.pipe-kv dt{font-family:var(--font-mono);font-size:11.5px;color:var(--muted)}
-.pipe-kv dd{margin:0;font-family:var(--font-mono);font-size:13px;font-weight:600;color:var(--ink)}
-
-@media (max-width:960px){
-  .pipe-rail{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .pipe-spec{grid-template-columns:1fr;gap:18px}
-  .pipe-kv{border-left:0;border-top:1px solid var(--hairline);padding-left:0;padding-top:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
-}
-@media (max-width:640px){
-  .pipe-rail{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .pipe-kv{grid-template-columns:1fr}
-}
-
-/* Chapter 5: Providers, Pairing Walkthrough & Security */
-.table-scroll{
-  overflow-x:auto;background:var(--card);border:1px solid var(--hairline);
-  border-radius:var(--r-lg);margin-bottom:32px;
-}
-.proto-table,.evidence-table{
-  width:100%;border-collapse:collapse;font-size:14px;min-width:660px;
-}
-.proto-table th,.proto-table td,.evidence-table th,.evidence-table td{
-  padding:13px 16px;text-align:left;vertical-align:top;border-bottom:1px solid var(--hairline);
-}
-.proto-table thead th,.evidence-table thead th{
-  font-family:var(--font-mono);font-size:12px;color:var(--muted);
-  background:var(--surface);border-bottom:1px solid var(--border);
-}
-.proto-table tbody tr:last-child td,.evidence-table tbody tr:last-child td{border-bottom:0}
-
-.prose-pair{
-  display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);
-  gap:28px;border-top:1px solid var(--hairline);padding-top:28px;align-items:start;
-}
-.prose-col{min-width:0}
-.prose-col + .prose-col{border-left:1px solid var(--hairline);padding-left:28px}
-.prose-col h3{font-size:21px;margin-bottom:10px}
-.prose-col p{font-size:15px;color:var(--muted);margin-bottom:12px}
-.spec-inline{
-  font-family:var(--font-mono);font-size:12.5px;color:var(--ink);
-  padding:10px 12px;background:var(--card);border:1px solid var(--hairline);border-radius:var(--r-sm);
-}
-
-.pair-steps{
-  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0 12px;
-}
-.pair-step-btn{
-  appearance:none;background:var(--card);color:var(--ink);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:8px 10px;min-height:44px;text-align:left;
-  font-family:var(--font-mono);font-size:11.5px;font-weight:600;line-height:1.3;
-}
-.pair-step-btn:hover{background:var(--surface);border-color:var(--ink)}
-.pair-step-btn[aria-selected="true"]{
-  background:var(--accent);color:var(--accent-ink);border-color:var(--accent);
-}
-.pair-panel{
-  background:var(--card);border:1px solid var(--hairline);border-radius:var(--r-md);
-  padding:16px;
-}
-.pair-panel h4{
-  font-family:var(--font-sans);font-size:15.5px;font-weight:700;margin:0 0 6px;color:var(--ink);
-}
-.pair-panel p{font-size:14.5px;color:var(--muted);margin:0 0 12px}
-.pair-kv{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
-  border-top:1px solid var(--hairline);padding-top:10px;margin:0;
-}
-.pair-kv dt{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
-.pair-kv dd{margin:2px 0 0;font-family:var(--font-mono);font-size:12.5px;font-weight:600;color:var(--ink)}
-
-@media (max-width:900px){
-  .prose-pair{grid-template-columns:1fr}
-  .prose-col + .prose-col{border-left:0;border-top:1px solid var(--hairline);padding-left:0;padding-top:24px}
-}
-@media (max-width:640px){
-  .pair-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .pair-kv{grid-template-columns:1fr}
-}
-
-/* Chapter 6: Evidence Filter + Install */
-.ev-controls{
-  display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between;
-  margin-bottom:16px;
-}
-.search-field{display:flex;flex-direction:column;gap:5px;min-width:min(280px,100%)}
-.search-field label{font-family:var(--font-mono);font-size:12px;color:var(--muted);font-weight:600}
-.search-field input{
-  background:var(--card);color:var(--ink);border:1px solid var(--border);
-  border-radius:var(--r-sm);padding:9px 12px;min-height:42px;font-size:14px;
-}
-.empty-row-box{
-  padding:24px;text-align:center;background:var(--card);border:1px solid var(--hairline);
-  border-radius:var(--r-lg);margin-bottom:20px;
-}
-.empty-row-box[hidden]{display:none}
-.boundaries-box{
-  margin-top:22px;padding:18px 20px;background:var(--card);
-  border:1px solid var(--border);border-radius:var(--r-lg);
-}
-.boundaries-box h3{font-size:19px;margin-bottom:8px}
-.boundaries-box p{font-size:14.5px;color:var(--muted);max-width:none;margin-bottom:10px}
-.issue-links{display:flex;flex-wrap:wrap;gap:8px}
-.issue-link{
-  display:inline-flex;align-items:center;padding:6px 10px;min-height:36px;
-  font-family:var(--font-mono);font-size:12px;border:1px solid var(--border);
-  border-radius:var(--r-sm);background:var(--bg);color:var(--ink);text-decoration:none;
-}
-.issue-link:hover{border-color:var(--accent);color:var(--accent)}
-
-.install-split{
-  display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);
-  gap:clamp(24px,4vw,44px);align-items:start;margin-top:52px;padding-top:44px;
-  border-top:1px solid var(--hairline);
-}
-.install-box{
-  background:var(--card);border:1px solid var(--hairline);border-radius:var(--r-lg);
-  padding:20px;min-width:0;
-}
-.itabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
-.itab{
-  appearance:none;background:var(--bg);color:var(--ink);
-  border:1px solid var(--border);border-radius:var(--r-sm);
-  padding:9px 14px;min-height:42px;font-family:var(--font-mono);font-size:12.5px;font-weight:600;
-}
-.itab:hover{background:var(--surface)}
-.itab[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
-.ipanel[hidden]{display:none}
-.code-box{
-  background:#0B0F14;color:#EEF2F0;border-radius:var(--r-sm);
-  margin:12px 0;border:1px solid #26303B;overflow:hidden;
-}
-.code-bar{
-  display:flex;justify-content:space-between;align-items:center;
-  padding:6px 10px 6px 14px;border-bottom:1px solid #26303B;background:#11171F;
-  font-family:var(--font-mono);font-size:11.5px;color:#9BA5AE;
-}
-.code-box pre{margin:0;padding:12px 14px;font-size:12.5px;line-height:1.55;overflow-x:auto}
-.copy-btn{
-  appearance:none;background:#1B222C;color:#EEF2F0;border:1px solid #66737F;border-radius:var(--r-sm);
-  padding:8px 12px;min-height:44px;min-width:56px;font-family:var(--font-mono);font-size:11.5px;font-weight:600;
-}
-.copy-btn:hover{border-color:#7EE6CC}
-
-.faq-list{display:grid;gap:10px;min-width:0}
-.faq-list details{
-  background:var(--card);border:1px solid var(--hairline);border-radius:var(--r-md);padding:12px 16px;
-}
-.faq-list summary{
-  font-weight:700;font-size:15px;list-style:none;display:flex;justify-content:space-between;
-  align-items:center;gap:12px;min-height:32px;
-}
-.faq-list summary::-webkit-details-marker{display:none}
-.faq-list summary::after{content:"+";font-family:var(--font-mono);font-size:16px;color:var(--accent)}
-.faq-list details[open] summary::after{content:"-"}
-.faq-list details p{margin-top:10px;font-size:14.5px;color:var(--muted)}
-
-@media (max-width:960px){
-  .install-split{grid-template-columns:1fr}
-}
-@media (max-width:680px){
-  .itab,.search-field input,.issue-link{min-height:44px}
-}
-
-/* Compact 2-Zone Footer (R-05) */
-.colophon{
-  border-top:1px solid var(--hairline);padding:34px 0 46px;font-size:14px;color:var(--muted);
-}
-.colo-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;margin-bottom:14px}
-.colo-links{display:flex;flex-wrap:wrap;gap:8px}
-.colo-links a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:8px 8px;color:var(--ink);text-decoration:none}
-.colo-links a:hover{color:var(--accent);text-decoration:underline}
-</style>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NiroWear | Bring-Your-Own-Key AI Chat Client for Wear OS</title>
+  <meta name="description" content="Open-source MIT AI chat client for Wear OS 3 to 7. Connect directly with your own OpenAI, Gemini, Anthropic, or compatible key. Full Markdown, native JLaTeXMath, responsive tables, and 1-step LAN pairing." />
+  <link rel="canonical" href="https://michaelxdips.github.io/NiroWear/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="NiroWear | AI Chat for Wear OS" />
+  <meta property="og:description" content="Bring your own API key to Wear OS 3 to 7 watches. Native LaTeX math, full document scrolling, Android Keystore encryption, zero relay servers." />
+  <meta property="og:url" content="https://michaelxdips.github.io/NiroWear/" />
+  <meta property="og:image" content="https://michaelxdips.github.io/NiroWear/branding/og-card.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/png" href="branding/nirowear-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("nirowear-theme");
+        var dark = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="assets/site.css" />
+  <script defer src="assets/site.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
 
-<header class="masthead">
-  <div class="masthead-in">
-    <a class="brand" href="#top">
-      <img src="branding/nirowear-icon.png" width="28" height="28" alt="">
-      <span>NiroWear</span>
-    </a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-link" href="index.html">
+        <img
+          class="brand-mark-img"
+          src="branding/nirowear-mark-reversed.svg"
+          data-light-src="branding/nirowear-mark-reversed.svg"
+          data-dark-src="branding/nirowear-mark.svg"
+          width="28"
+          height="28"
+          alt="NiroWear mark"
+        />
+        <span>NiroWear</span>
+      </a>
 
-    <nav class="nav-primary" aria-label="Primary">
-      <a href="#workbench">Workbench</a>
-      <a href="#captures">Captures</a>
-      <a href="#pipeline">Pipeline</a>
-      <a href="#providers">Providers</a>
-      <a href="#evidence">Evidence</a>
-      <a href="#install">Install</a>
-      <a href="changelog.html">Changelog</a>
-    </nav>
+      <nav class="desktop-nav" aria-label="Primary">
+        <a class="nav-link" href="#reader">Reader</a>
+        <a class="nav-link" href="#security">Security</a>
+        <a class="nav-link" href="#evidence">Evidence</a>
+        <a class="nav-link" href="changelog.html">Changelog</a>
+      </nav>
 
-    <div class="nav-actions">
-      <button class="tbtn" id="themeBtn" type="button" aria-pressed="false">Dark mode</button>
-      <a class="nav-cta" href="#install">Install v0.3.6</a>
-      <button class="menu-btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="mobileNav">Menu</button>
+      <div class="header-controls">
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
+          Dark dial
+        </button>
+        <a class="btn btn-primary header-install" href="#install">Install v0.4.0</a>
+        <button
+          id="menu-toggle"
+          class="menu-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+        >
+          Menu
+        </button>
+      </div>
     </div>
-  </div>
 
-  <nav class="mobile-drawer" id="mobileNav" aria-label="Mobile navigation" hidden>
-    <a href="#workbench">Watch workbench</a>
-    <a href="#captures">Watch captures</a>
-    <a href="#pipeline">Architecture pipeline</a>
-    <a href="#providers">Providers &amp; pairing</a>
-    <a href="#evidence">Verification ledger</a>
-    <a href="#install">Install v0.3.6</a>
-    <a href="changelog.html">Changelog</a>
-  </nav>
-</header>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav class="container" aria-label="Mobile menu">
+        <ul class="mobile-drawer-list">
+          <li><a href="#reader">Document Reader</a></li>
+          <li><a href="#security">BYOK and Security</a></li>
+          <li><a href="#compatibility">Providers and Watch Matrix</a></li>
+          <li><a href="#evidence">Verification Evidence</a></li>
+          <li><a href="#install">Install v0.4.0 APK</a></li>
+          <li><a href="changelog.html">Release Changelog</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
 
-<main id="main">
-  <!-- CHAPTER 1: HERO -->
-  <section class="hero" id="top">
-    <div class="wrap">
-      <div class="hero-grid">
-        <div>
-          <p class="kicker">Wear OS 3+ · Round 384-480 px &amp; Square · MIT License</p>
-          <h1>Read full AI answers on your wrist.</h1>
+  <main id="main-content">
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 id="hero-heading">Read full AI answers on your wrist.</h1>
           <p class="hero-lead">
-            NiroWear is a standalone bring-your-own-key chat client adaptive across circular and square Wear OS screens. Connect directly to OpenAI, Gemini, Anthropic, or compatible endpoints with encrypted on-device keys and zero truncation tricks.
+            NiroWear is an open-source, bring-your-own-key chat client for Wear OS 3 to 7 watches. Your keys stay encrypted inside Android Keystore and talk straight to your chosen provider with no relay server.
           </p>
-          <div class="hero-cta-row">
-            <a class="btn-primary" href="#install">Install v0.3.6 APK</a>
-            <a class="btn-secondary" href="#workbench">Try the watch workbench</a>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/michaelxdips/NiroWear/releases/latest">
+              Download v0.4.0 APK
+            </a>
+            <a class="btn" href="#install">Verify SHA-256</a>
           </div>
 
-          <dl class="hero-ledger">
-            <div><dt>Release APK</dt><dd class="tnum">4.0 MB (v0.3.6)</dd></div>
-            <div><dt>Protocols</dt><dd>4 SSE adapters</dd></div>
-            <div><dt>Localization</dt><dd class="tnum">160 EN / ID keys</dd></div>
-            <div><dt>Key storage</dt><dd>Keystore AES-GCM</dd></div>
+          <dl class="spec-strip">
+            <div>
+              <dt>Latest Release</dt>
+              <dd class="tnum">v0.4.0 (4,342,571 B)</dd>
+            </div>
+            <div>
+              <dt>Wear OS Range</dt>
+              <dd class="tnum">API 30 to 37</dd>
+            </div>
+            <div>
+              <dt>Watch Geometry</dt>
+              <dd class="tnum">384 to 480 px</dd>
+            </div>
+            <div>
+              <dt>License</dt>
+              <dd>MIT Open Source</dd>
+            </div>
           </dl>
         </div>
 
-        <div class="hero-watch-col">
-          <div class="watch-hardware">
-            <svg class="bezel-ticks" viewBox="0 0 400 400" aria-hidden="true">
-              <circle cx="200" cy="200" r="191" fill="none" stroke="#242C36" stroke-width="1"/>
-              <g stroke="#5E6A76" stroke-width="1.2">
-                <line x1="200" y1="4" x2="200" y2="11"/><line x1="200" y1="389" x2="200" y2="396"/>
-                <line x1="4" y1="200" x2="11" y2="200"/><line x1="389" y1="200" x2="396" y2="200"/>
-              </g>
-              <g stroke="#3A4552" stroke-width="1">
-                <line x1="298" y1="30" x2="295" y2="36"/><line x1="370" y1="102" x2="364" y2="105"/>
-                <line x1="370" y1="298" x2="364" y2="295"/><line x1="298" y1="370" x2="295" y2="364"/>
-                <line x1="102" y1="370" x2="105" y2="364"/><line x1="30" y1="298" x2="36" y2="295"/>
-                <line x1="30" y1="102" x2="36" y2="105"/><line x1="102" y1="30" x2="105" y2="36"/>
-              </g>
-            </svg>
-            <img id="heroWatchImg" src="screenshots/real-response.png" width="466" height="466" fetchpriority="high" alt="NiroWear rendering prose, heading hierarchy, and blocks inside a 466 pixel watch dial">
-            <div class="safe-ring" id="heroSafeRing" aria-hidden="true"></div>
+        <div class="hero-stage thread-frame" aria-label="Live watch dial gallery">
+          <div class="watch-bezel">
+            <img
+              id="hero-dial-img"
+              src="screenshots/real-response.png"
+              width="466"
+              height="466"
+              fetchpriority="high"
+              alt="NiroWear reader displaying a multi-paragraph formatted answer on a 466 by 466 px circular Wear OS dial"
+            />
           </div>
-          <div class="hero-watch-controls" role="group" aria-label="Watch capture switcher">
-            <button class="seg-btn" type="button" data-hero-src="screenshots/real-response.png" data-hero-alt="NiroWear rendering prose, heading hierarchy, and blocks inside a 466 pixel watch dial" aria-pressed="true">Mixed answer</button>
-            <button class="seg-btn" type="button" data-hero-src="screenshots/code-reader.png" data-hero-alt="Kotlin code chunk panning horizontally inside the watch reader" aria-pressed="false">Code pan</button>
-            <button class="seg-btn" type="button" data-hero-src="screenshots/table-record.png" data-hero-alt="Markdown table rendered as labelled vertical records" aria-pressed="false">Table records</button>
-            <button class="seg-btn" type="button" id="safeRingBtn" aria-pressed="false">466 px safe ring</button>
+
+          <div class="dial-caption" aria-live="polite">
+            <strong id="hero-dial-title">Mixed Markdown Answer</strong>
+            <span id="hero-dial-caption">466 x 466 px watch capture. Document blocks stack vertically without chat bubble padding.</span>
+          </div>
+
+          <div class="dial-controls" role="group" aria-label="Choose watch screen">
+            <button
+              class="chip-btn"
+              type="button"
+              data-dial-btn
+              aria-pressed="true"
+              data-src="screenshots/real-response.png"
+              data-title="Mixed Markdown Answer"
+              data-caption="466 x 466 px watch capture. Document blocks stack vertically without chat bubble padding."
+              data-alt="NiroWear reader displaying a multi-paragraph formatted answer on a 466 by 466 px circular Wear OS dial"
+            >
+              Markdown
+            </button>
+            <button
+              class="chip-btn"
+              type="button"
+              data-dial-btn
+              aria-pressed="false"
+              data-src="screenshots/code-reader.png"
+              data-title="24-Line Code Pan"
+              data-caption="Fenced code splits into 24-line lazy items with horizontal panning instead of line-wrapping destruction."
+              data-alt="NiroWear reader panning a fenced code block horizontally on a 466 px watch dial"
+            >
+              Code
+            </button>
+            <button
+              class="chip-btn"
+              type="button"
+              data-dial-btn
+              aria-pressed="false"
+              data-src="screenshots/table-record.png"
+              data-title="Tables as Records"
+              data-caption="Multi-column tables unwrap column headers into labelled vertical rows for 384 to 480 px screens."
+              data-alt="NiroWear reader showing a Markdown table converted into labelled vertical records"
+            >
+              Tables
+            </button>
+            <button
+              class="chip-btn"
+              type="button"
+              data-dial-btn
+              aria-pressed="false"
+              data-src="screenshots/streaming-stop.png"
+              data-title="Streaming and Stop"
+              data-caption="Token stream stays live while reading; tapping Stop cancels HTTP immediately and saves partial output."
+              data-alt="NiroWear reader streaming tokens with the centered Stop button at the bottom of the dial"
+            >
+              Streaming
+            </button>
+            <button
+              class="chip-btn"
+              type="button"
+              data-dial-btn
+              aria-pressed="false"
+              data-src="screenshots/chat-home.png"
+              data-title="Keyboard and Voice Home"
+              data-caption="Minimal entry point built around keyboard dictation, voice input, and quick menu access."
+              data-alt="NiroWear empty home screen with keyboard and voice entry icons"
+            >
+              Home
+            </button>
+            <button
+              class="chip-btn"
+              type="button"
+              data-dial-btn
+              aria-pressed="false"
+              data-src="screenshots/history.png"
+              data-title="History and Search"
+              data-caption="Full linear threads stored in Room with offline search across saved prompts and answers."
+              data-alt="NiroWear conversation history list and search input on watch"
+            >
+              History
+            </button>
           </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- CHAPTER 2: WATCH READER & STREAM WORKBENCH (OBSIDIAN STUDIO) -->
-  <section class="band-dark" id="workbench">
-    <div class="wrap">
-      <div class="band-head">
-        <span class="chapter-label">01 · Watch layout &amp; streaming lab</span>
-        <h2>One circular viewport, tested against hard content</h2>
-        <p class="sub">
-          Inspect how <code>ResponseParser</code> turns headings, native LaTeX math, piecewise cases, tables, code blocks, and refusal fallbacks into lazy circular items, compare Room raw Markdown against dial blocks, or run the 16 ms coalesced SSE simulator.
-        </p>
-      </div>
+    <section id="reader" class="section" aria-labelledby="reader-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Document Reader</span>
+          <h2 id="reader-heading">Solved by layout, never truncated answers.</h2>
+          <p>
+            Instead of compressing an assistant reply into one huge text node or shortening replies for a watch screen, Room stores raw Markdown and splits every block into lazy Wear OS items.
+          </p>
+        </div>
 
-      <div class="wb-grid">
-        <div class="dial-column">
-          <div class="dial-shell" id="wbDialShell">
-            <svg class="bezel-ticks" viewBox="0 0 400 400" aria-hidden="true">
-              <circle cx="200" cy="200" r="196" fill="none" stroke="#1E2730" stroke-width="1"/>
-              <g stroke="#66737F" stroke-width="1.2">
-                <line x1="200" y1="2" x2="200" y2="8"/><line x1="200" y1="392" x2="200" y2="398"/>
-                <line x1="2" y1="200" x2="8" y2="200"/><line x1="392" y1="200" x2="398" y2="200"/>
-              </g>
-              <g stroke="#323E4B" stroke-width="1">
-                <line x1="299" y1="28" x2="296" y2="33"/><line x1="372" y1="101" x2="367" y2="104"/>
-                <line x1="372" y1="299" x2="367" y2="296"/><line x1="299" y1="372" x2="296" y2="367"/>
-                <line x1="101" y1="372" x2="104" y2="367"/><line x1="28" y1="299" x2="33" y2="296"/>
-                <line x1="28" y1="101" x2="33" y2="104"/><line x1="101" y1="28" x2="104" y2="33"/>
-              </g>
-            </svg>
-            <div class="dial-topbar" aria-hidden="true">NiroWear · <span id="wbDialTag">466 px</span></div>
-            <div class="dial-scroll" id="wbDial" tabindex="0" role="region" aria-label="Simulated Wear OS reader viewport"></div>
-            <button class="dial-jump" id="wbJumpBtn" type="button" hidden>Jump to latest</button>
-            <div class="dial-footer" role="group" aria-label="Watch dial quick inputs">
-              <button class="dial-foot-btn" type="button" id="wbKeyBtn" aria-expanded="false">Keyboard</button>
-              <button class="dial-foot-btn" type="button" id="wbVoiceBtn">Voice</button>
-            </div>
+        <div class="tablist" role="tablist" aria-label="Reader capabilities">
+          <button
+            id="tab-math"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-math"
+            tabindex="0"
+          >
+            Native LaTeX and Math Keyboard
+          </button>
+          <button
+            id="tab-tables"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-tables"
+            tabindex="-1"
+          >
+            Tables as Records
+          </button>
+          <button
+            id="tab-code"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-code"
+            tabindex="-1"
+          >
+            24-Line Code Chunks
+          </button>
+          <button
+            id="tab-stream"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-stream"
+            tabindex="-1"
+          >
+            Follow and Linear Edit
+          </button>
+        </div>
+
+        <div id="panel-math" class="reader-panel-grid" role="tabpanel" aria-labelledby="tab-math">
+          <div class="reader-notes">
+            <h3>JLaTeXMath typesetting and hybrid wrist composer</h3>
+            <p>
+              Both debug and release APKs compile native JLaTeXMath rendering. Wide equations pan horizontally first and scale modestly before falling back to readable source.
+            </p>
+            <ul class="reader-points">
+              <li>v0.4.0 adds an optional in-app Math Keyboard behind the Menu setting toggle.</li>
+              <li>Inserts clean Unicode outside math blocks and JLaTeXMath syntax inside dollar delimiters.</li>
+              <li>Includes a live rendered MathCanvas preview bar, next-slot navigation across braces and matrix cells, undo stack, and circular bezel chord fitting from 384 px up to 480 px.</li>
+            </ul>
           </div>
-
-          <div class="dial-controls-bar" role="group" aria-label="Watch viewport size">
-            <button class="dbtn" type="button" data-dial-size="466" aria-pressed="true">466 px dial</button>
-            <button class="dbtn" type="button" data-dial-size="384" aria-pressed="false">384 px compact</button>
+          <div class="reader-shot">
+            <div class="watch-bezel">
+              <img
+                src="screenshots/real-response.png"
+                width="466"
+                height="466"
+                loading="lazy"
+                alt="Multi-block answer layout rendered cleanly inside circular watch boundaries"
+              />
+            </div>
           </div>
         </div>
 
-        <div class="deck-card">
-          <div class="wb-tabs" role="tablist" aria-label="Workbench mode">
-            <button class="dtab" type="button" role="tab" id="tabReaderBtn" aria-selected="true" aria-controls="panelReader" data-tab="panelReader" tabindex="0">Document Reader</button>
-            <button class="dtab" type="button" role="tab" id="tabStreamBtn" aria-selected="false" aria-controls="panelStream" data-tab="panelStream" tabindex="-1">Live Stream &amp; Wire Errors</button>
+        <div id="panel-tables" class="reader-panel-grid" role="tabpanel" aria-labelledby="tab-tables" hidden>
+          <div class="reader-notes">
+            <h3>Multi-column tables converted to vertical records</h3>
+            <p>
+              Squeezing four columns across a 192 dp to 240 dp watch face destroys legibility. NiroWear parses GFM tables via CommonMark and emits each data row as its own lazy item with column names repeated as field labels.
+            </p>
+            <ul class="reader-points">
+              <li>Verified up to 120 table rows with zero artificial truncation cap.</li>
+              <li>Handles tables inside blockquotes and nested bullet lists cleanly.</li>
+            </ul>
+          </div>
+          <div class="reader-shot">
+            <div class="watch-bezel">
+              <img
+                src="screenshots/table-record.png"
+                width="466"
+                height="466"
+                loading="lazy"
+                alt="GFM table rendered with repeated column headers as vertical watch records"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-code" class="reader-panel-grid" role="tabpanel" aria-labelledby="tab-code" hidden>
+          <div class="reader-notes">
+            <h3>Chunked code fences with horizontal panning</h3>
+            <p>
+              Large code blocks split into 24-line lazy slices (verified to 200 lines) so Compose never allocates a single giant paragraph that causes dropped frames or ANRs.
+            </p>
+            <ul class="reader-points">
+              <li>Horizontal pan gestures stay isolated per code block alongside subtle edge pan cues.</li>
+              <li>Language headings and monospace syntax remain legible inside dark OLED contrast.</li>
+            </ul>
+          </div>
+          <div class="reader-shot">
+            <div class="watch-bezel">
+              <img
+                src="screenshots/code-reader.png"
+                width="466"
+                height="466"
+                loading="lazy"
+                alt="Code fence block panning horizontally on watch"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-stream" class="reader-panel-grid" role="tabpanel" aria-labelledby="tab-stream" hidden>
+          <div class="reader-notes">
+            <h3>Interruptible streaming and linear conversation editing</h3>
+            <p>
+              When you stay near the bottom, incoming tokens follow smoothly. Scroll upward while streaming and NiroWear detaches cleanly, surfacing a compact Jump to latest action without yanking you back.
+            </p>
+            <ul class="reader-points">
+              <li>Tapping Stop cancels the active OkHttp call and saves partial output with status STOPPED.</li>
+              <li>Editing any earlier user prompt replaces that message, removes later turns linearly without branching trees, and regenerates cleanly.</li>
+            </ul>
+          </div>
+          <div class="reader-shot">
+            <div class="watch-bezel">
+              <img
+                src="screenshots/streaming-stop.png"
+                width="466"
+                height="466"
+                loading="lazy"
+                alt="Streaming state on watch showing live text and Stop button"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="security" class="section" aria-labelledby="security-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">BYOK Security and 1-Step LAN Pairing</span>
+          <h2 id="security-heading">Your key moves once over your own Wi-Fi, then never leaves Keystore.</h2>
+          <p>
+            No companion Android phone app, no cloud account, and no proxy backend sit between your watch and your AI provider.
+          </p>
+        </div>
+
+        <div class="security-split">
+          <div class="diagram-box">
+            <svg viewBox="0 0 480 230" width="480" height="230" role="img" aria-labelledby="sec-diagram-title">
+              <title id="sec-diagram-title">Direct watch to AI provider HTTPS path and local phone browser pairing diagram</title>
+              <rect x="16" y="24" width="144" height="72" rx="6" fill="var(--tray)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="88" y="55" text-anchor="middle" fill="var(--ink)" font-size="14" font-weight="600" font-family="IBM Plex Sans, sans-serif">Phone Browser</text>
+              <text x="88" y="75" text-anchor="middle" fill="var(--ink-muted)" font-size="11" font-family="IBM Plex Sans, sans-serif">Local Wi-Fi setup page</text>
+
+              <rect x="172" y="130" width="144" height="78" rx="6" fill="var(--surface)" stroke="var(--accent)" stroke-width="2" />
+              <text x="244" y="162" text-anchor="middle" fill="var(--ink)" font-size="14" font-weight="700" font-family="IBM Plex Sans, sans-serif">NiroWear Watch</text>
+              <text x="244" y="182" text-anchor="middle" fill="var(--ink-muted)" font-size="11" font-family="IBM Plex Sans, sans-serif">Android Keystore AES-GCM</text>
+
+              <rect x="320" y="24" width="144" height="72" rx="6" fill="var(--tray)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="392" y="55" text-anchor="middle" fill="var(--ink)" font-size="14" font-weight="600" font-family="IBM Plex Sans, sans-serif">AI Provider API</text>
+              <text x="392" y="75" text-anchor="middle" fill="var(--ink-muted)" font-size="11" font-family="IBM Plex Sans, sans-serif">OpenAI / Gemini / Claude</text>
+
+              <path d="M 88 96 V 168 H 164" fill="none" stroke="var(--accent)" stroke-width="2" />
+              <polygon points="170,168 161,163 161,173" fill="var(--accent)" />
+              <text x="128" y="156" text-anchor="middle" fill="var(--accent)" font-size="11" font-weight="600" font-family="IBM Plex Sans, sans-serif">ECDH + AES-GCM</text>
+
+              <path d="M 316 168 H 392 V 104" fill="none" stroke="var(--ink)" stroke-width="2" />
+              <polygon points="392,98 387,107 397,107" fill="var(--ink)" />
+              <text x="358" y="156" text-anchor="middle" fill="var(--ink)" font-size="11" font-weight="600" font-family="IBM Plex Sans, sans-serif">Direct TLS</text>
+            </svg>
+            <p class="diagram-caption">
+              LAN HTTPS pairing stays on your local router for at most 120 seconds, binds explicitly to TRANSPORT_WIFI, and never uses an external relay.
+            </p>
           </div>
 
-          <div class="wb-panel" id="panelReader" role="tabpanel" aria-labelledby="tabReaderBtn">
-            <div class="btn-group" role="group" aria-label="Reader content scenarios">
-              <button class="dbtn" type="button" data-scene="math" aria-pressed="true">LaTeX &amp; Matrix</button>
-              <button class="dbtn" type="button" data-scene="cases" aria-pressed="false">Aligned &amp; Cases</button>
-              <button class="dbtn" type="button" data-scene="table" aria-pressed="false">Table -&gt; Records</button>
-              <button class="dbtn" type="button" data-scene="code" aria-pressed="false">Wide Code Pan</button>
-              <button class="dbtn" type="button" data-scene="refused" aria-pressed="false">Blocked Macro</button>
-              <button class="dbtn" type="button" data-scene="empty" aria-pressed="false">Empty Chat</button>
+          <dl class="ledger-list">
+            <div class="ledger-row">
+              <dt>Hardware-backed AES-GCM</dt>
+              <dd>API keys persist only as versioned AES-256-GCM ciphertext outside Android Keystore. Any decryption failure requires re-entry with zero plaintext fallback.</dd>
             </div>
-
-            <div class="view-mode-bar">
-              <span class="view-mode-label">Inspector view (compare dial vs persisted DB text)</span>
-              <div class="view-mode-btns" role="group" aria-label="Reader inspector mode">
-                <button class="dbtn" type="button" id="readerViewBlocks" data-reader-view="blocks" aria-pressed="true">Watch Blocks</button>
-                <button class="dbtn" type="button" id="readerViewRoom" data-reader-view="room" aria-pressed="false">Raw Markdown (Room)</button>
-              </div>
+            <div class="ledger-row">
+              <dt>1-Step LAN HTTPS Pairing</dt>
+              <dd>Since v0.4.0, your phone browser encrypts keys with ephemeral ECDH P-256 and HKDF-SHA256 bound to a single-use capability token without a blocking PIN step.</dd>
             </div>
-
-            <div class="deck-readout" id="readerTelemetryPanel" aria-live="polite">
-              <p id="sceneExplain"></p>
-              <dl class="deck-kv">
-                <div><dt>Blocks parsed</dt><dd id="sceneBlocks">-</dd></div>
-                <div><dt>Lazy RenderUnits</dt><dd id="sceneUnits">-</dd></div>
-                <div><dt>Contract guard</dt><dd id="sceneGuard">-</dd></div>
-              </dl>
+            <div class="ledger-row">
+              <dt>Clean Watch Wi-Fi Selection</dt>
+              <dd>Requests TRANSPORT_WIFI directly and filters companion proxies (ifb*), Bluetooth PAN, P2P, tunnels, and host-only /32 addresses.</dd>
             </div>
-
-            <div class="room-source-panel" id="readerRoomPanel" hidden aria-live="polite">
-              <div class="room-source-head">
-                <span><strong>ChatDatabase v3</strong> · <code>StoredMessage.rawContent</code></span>
-                <span id="roomBytesLabel">0 B UTF-8</span>
-              </div>
-              <pre class="room-source-pre" id="roomSourcePre"></pre>
+            <div class="ledger-row">
+              <dt>Zero Backup Exposure</dt>
+              <dd>Ships with allowBackup="false" and release non-debuggable builds because Keystore entries are device-bound. Read <a href="adr/0002-local-storage-and-keystore-policy.md">ADR-0002</a> and <a href="release/PRIVACY.md">Privacy Policy</a>.</dd>
             </div>
+          </dl>
+        </div>
+      </div>
+    </section>
 
-            <form class="w-composer" id="wbComposer" hidden>
-              <label class="w-composer-label" for="wbPromptInput">Keyboard prompt (Markdown &amp; list blocks preview)</label>
-              <textarea id="wbPromptInput">## Watch Keystore Rule
+    <section id="compatibility" class="section" aria-labelledby="compat-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Compatibility and Providers</span>
+          <h2 id="compat-heading">Built for Wear OS 3 to 7 watches and four provider protocols.</h2>
+          <p>
+            Protocol adapters live behind distinct implementations rather than guessing endpoints from model names. Compatible endpoints always let you enter any model ID manually even if /models discovery fails.
+          </p>
+        </div>
 
-Private keys stay hardware-backed; Room stores encrypted token refs.
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Surface</th>
+              <th scope="col">Supported Configurations</th>
+              <th scope="col">Behavior Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-label="Surface"><strong>Provider Adapters</strong></td>
+              <td data-label="Supported">OpenAI Responses, Google Gemini GenerateContent, Anthropic Messages, OpenAI-Compatible Chat Completions</td>
+              <td data-label="Details">Streaming SSE parsing, explicit terminal event verification, 8 MiB /models discovery cap (OpenRouter-sized catalogs), and unified Model Switcher.</td>
+            </tr>
+            <tr>
+              <td data-label="Surface"><strong>Wear OS Versions</strong></td>
+              <td data-label="Supported">API 30 (Wear OS 3.0) through API 37 (Android 17 / Wear OS 7)</td>
+              <td data-label="Details">Self-signed pairing TLS verified on API 30 and 33; runtime ACCESS_LOCAL_NETWORK permission check verified on API 37.</td>
+            </tr>
+            <tr>
+              <td data-label="Surface"><strong>Watch Displays</strong></td>
+              <td data-label="Supported">Round 384 to 480 px (Pixel Watch, Galaxy Watch, Xiaomi Watch 2 / Ultra) and Square screens</td>
+              <td data-label="Details">WatchMetrics and MathPaletteMetrics calculate circular chord widths dynamically plus compact stacking below 220/230 dp.</td>
+            </tr>
+            <tr>
+              <td data-label="Surface"><strong>CPU Architectures</strong></td>
+              <td data-label="Supported">32-bit ARM (armeabi-v7a) and 64-bit ARM (arm64-v8a), plus x86 / x86_64 emulators</td>
+              <td data-label="Details">Standalone watch APK with Baseline Profile (8,174 B) and R8 release optimization enabled.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
-- AES-256-GCM ciphertext outside Keystore
-- Backups stay disabled (allowBackup=false)</textarea>
-              <div class="w-composer-actions">
-                <button class="dbtn dbtn-primary" type="submit" id="wbRenderBtn">Render on dial</button>
-                <button class="dbtn" type="button" id="wbComposerCloseBtn">Close</button>
-              </div>
-            </form>
+    <section id="evidence" class="section" aria-labelledby="evidence-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Engineering Evidence</span>
+          <h2 id="evidence-heading">Measured numbers only, from emulators and real hardware.</h2>
+          <p>
+            Every figure below comes directly from CI runs, disposable API 30 to 37 Wear OS emulators, or Xiaomi Watch 2 hardware logs recorded in <a href="VERIFICATION_HISTORY.md">VERIFICATION_HISTORY.md</a>.
+          </p>
+        </div>
+
+        <div class="tablist" role="tablist" aria-label="Verification scope">
+          <button
+            id="tab-emu"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="panel-emu"
+            tabindex="0"
+          >
+            Multi-API Emulators (API 30 to 37)
+          </button>
+          <button
+            id="tab-hw"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-hw"
+            tabindex="-1"
+          >
+            Xiaomi Watch 2 Hardware
+          </button>
+          <button
+            id="tab-ci"
+            class="chip-btn"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="panel-ci"
+            tabindex="-1"
+          >
+            Host CI and Open Limits
+          </button>
+        </div>
+
+        <div id="panel-emu" class="tab-panel" role="tabpanel" aria-labelledby="tab-emu">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Target Emulator</th>
+                <th scope="col">Suites Run</th>
+                <th scope="col">Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Emulator"><strong>Wear OS 7 / API 37 (466 x 466)</strong></td>
+                <td data-label="Suites">PairingUiTest, MathPaletteUiTest, ModelSwitcherUiTest, ByokPersistenceTest, SettingsRecoveryTest, NativeMathTest</td>
+                <td data-label="Result" class="tnum">14/14 passed (33.445s). Confirmed ACCESS_LOCAL_NETWORK installs granted=false (USER_SENSITIVE) and grants cleanly at runtime.</td>
+              </tr>
+              <tr>
+                <td data-label="Emulator"><strong>Wear OS 5 / API 34 (466 x 466)</strong></td>
+                <td data-label="Suites">Full UI matrix incl. StopButtonCenterTest, StreamingUiTest, MathPaletteUiTest, ModelSwitcherUiTest, PairingUiTest, ProviderSetupUiTest</td>
+                <td data-label="Result" class="tnum">20/20 passed (356.89s) on v0.4.0 cut; post-fix PR #158 re-verified 4/4 targeted UI tests (29.197s) plus full CI smoke in 5m59s.</td>
+              </tr>
+              <tr>
+                <td data-label="Emulator"><strong>Wear OS 5 / API 34 Small (384 x 384)</strong></td>
+                <td data-label="Suites">MathPaletteUiTest, ModelSwitcherUiTest</td>
+                <td data-label="Result" class="tnum">2/2 passed (18.452s). Confirmed zero bezel clipping across 192 dp round viewports.</td>
+              </tr>
+              <tr>
+                <td data-label="Emulator"><strong>Wear OS 4 / API 33 (466 x 466)</strong></td>
+                <td data-label="Suites">PairingUiTest, ByokPersistenceTest, SettingsRecoveryTest, NativeMathTest</td>
+                <td data-label="Result" class="tnum">12/12 passed (12.497s) after fixing API 34 UiAutomation.clearCache() compatibility guard.</td>
+              </tr>
+              <tr>
+                <td data-label="Emulator"><strong>Wear OS 3 / API 30 (466 x 466)</strong></td>
+                <td data-label="Suites">PairingUiTest, ByokPersistenceTest, SettingsRecoveryTest, NativeMathTest</td>
+                <td data-label="Result" class="tnum">12/12 passed (14.149s). Confirmed self-signed PKCS12 TLS and Android Keystore AES-GCM work back to minSdk 30.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="panel-hw" class="tab-panel" role="tabpanel" aria-labelledby="tab-hw" hidden>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Watch Build</th>
+                <th scope="col">Hardware Telemetry</th>
+                <th scope="col">Verified Behaviors</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Build"><strong>Signed v0.4.0 (versionCode 23)</strong></td>
+                <td data-label="Telemetry" class="tnum">In-place upgrade over v0.3.6: COLD start TotalTime 1068 ms, WaitTime 1076 ms, 0 FATAL logs</td>
+                <td data-label="Behaviors">Signed with CN=NiroWear Release, non-debuggable. Verified 466 px bezel-masked screens, 1-step wlan0 HTTPS pairing (192.168.8.18), and RenderLab Math PSS 91,239 KB (Thermal Status 0) in pre-tag isolated QA.</td>
+              </tr>
+              <tr>
+                <td data-label="Build"><strong>Signed v0.3.6 (versionCode 22)</strong></td>
+                <td data-label="Telemetry" class="tnum">Cold median 564 ms, warm HOT median 78 ms, idle PSS 38,493 KB, 0.40% scroll jank (494 frames, P50 5 ms)</td>
+                <td data-label="Behaviors">Multi-run startup, scroll, memory, and thermal baseline on Xiaomi Watch 2 (axolotlaxie, API 34, armeabi-v7a).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="panel-ci" class="tab-panel" role="tabpanel" aria-labelledby="tab-ci" hidden>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th scope="col">Gate or Constraint</th>
+                <th scope="col">Observed Output</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td data-label="Gate"><strong>Host Gradle and CI</strong></td>
+                <td data-label="Observed" class="tnum">Main branch commit 28aa92b: 389 JVM tests across 58 suites (388 passed, 1 skipped LiveProviderSmokeTest, 0 failures), ktlintCheck 0 violations, lintDebug 0 errors / 0 source warnings, CI run 47026558852 green.</td>
+              </tr>
+              <tr>
+                <td data-label="Constraint"><strong>Open Hardware Issue #152 (Item 1)</strong></td>
+                <td data-label="Observed">Off-ADB, off-charger wrist-down sleep test during the 120 s pairing window remains open on <a href="https://github.com/michaelxdips/NiroWear/issues/152">GitHub Issue #152</a> for physical user verification.</td>
+              </tr>
+              <tr>
+                <td data-label="Constraint"><strong>Release Non-Debuggable Boundaries</strong></td>
+                <td data-label="Observed">allowBackup="false" and debuggable=false block injecting unencrypted disk databases on release builds; NativeMathRenderer falls back to readable LaTeX source if recursion or pixel bounds are exceeded.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section" aria-labelledby="install-heading">
+      <div class="container">
+        <div class="thread-frame">
+          <div class="section-header">
+            <span class="section-kicker">Sideload and Checksum Verification</span>
+            <h2 id="install-heading">Install NiroWear 0.4.0 over ADB.</h2>
+            <p>
+              Requires Wear OS 3.0+ (minSdk 30). All signed builds from v0.1.1 through v0.4.0 share the CN=NiroWear Release key and upgrade in place without losing conversations or Keystore-bound API keys.
+            </p>
           </div>
 
-          <div class="wb-panel" id="panelStream" role="tabpanel" aria-labelledby="tabStreamBtn" hidden>
-            <div class="btn-group" role="group" aria-label="Stream test fixtures">
-              <button class="dbtn" type="button" data-preset="0" aria-pressed="true" id="presetBtn0">Aurora</button>
-              <button class="dbtn" type="button" data-preset="1" aria-pressed="false" id="presetBtn1">Basalt</button>
-              <button class="dbtn" type="button" data-preset="2" aria-pressed="false" id="presetBtn2">Cinder</button>
+          <div class="install-layout">
+            <div style="display: grid; gap: 0.85rem; align-content: start;">
+              <h3>1. Download and install</h3>
+              <p>
+                Fetch <code>app-release.apk</code> (<span class="tnum">4,342,571 B</span>, published <span class="tnum">2026-12-02T15:53:09Z</span>) from <a href="https://github.com/michaelxdips/NiroWear/releases/tag/v0.4.0">GitHub Releases v0.4.0</a>, then push via ADB:
+              </p>
+              <div class="code-block">
+                <code>adb install -r app-release.apk</code>
+                <button class="copy-btn" type="button" data-copy="adb install -r app-release.apk">Copy</button>
+              </div>
+              <p class="note-banner">
+                <strong>Upgrading from early v0.1.0?</strong> Early v0.1.0 builds used the Android Debug key. Export or re-save keys manually and uninstall v0.1.0 before installing v0.4.0.
+              </p>
             </div>
 
-            <div class="btn-group">
-              <button class="dbtn dbtn-primary" type="button" id="streamStartBtn">Start stream</button>
-              <button class="dbtn" type="button" id="streamPauseBtn" disabled>Pause</button>
-              <button class="dbtn" type="button" id="streamStopBtn" disabled>Stop &amp; keep partial</button>
-              <button class="dbtn" type="button" id="streamScrollUpBtn" disabled>Simulate scroll up</button>
-            </div>
+            <div style="display: grid; gap: 0.85rem; align-content: start;">
+              <h3>2. Verify SHA-256 checksum</h3>
+              <div class="tablist" role="tablist" aria-label="Checksum verification shell">
+                <button
+                  id="tab-sha-posix"
+                  class="chip-btn"
+                  type="button"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="panel-sha-posix"
+                  tabindex="0"
+                >
+                  macOS / Linux
+                </button>
+                <button
+                  id="tab-sha-win"
+                  class="chip-btn"
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="panel-sha-win"
+                  tabindex="-1"
+                >
+                  Windows PowerShell
+                </button>
+              </div>
 
-            <div class="deck-readout" aria-live="polite">
-              <p id="streamStatusText">Ready. Select Start stream to inspect 16 ms frame coalescing and scroll-follow lock.</p>
-              <dl class="deck-kv">
-                <div><dt>Deltas -&gt; Parses</dt><dd id="streamPerfKv" class="tnum">0 -&gt; 0</dd></div>
-                <div><dt>Follow mode</dt><dd id="streamFollowKv">follow:true</dd></div>
-                <div><dt>Stored tokens</dt><dd>12 FailureTokens</dd></div>
-              </dl>
-            </div>
-
-            <div style="margin-top:16px">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
-                <span class="mono" style="font-size:12px;color:var(--stage-muted)">Wire error localization (127 EN / in-ID keys)</span>
-                <div role="group" aria-label="Wire error language" style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button class="dbtn" type="button" data-lang="en" aria-pressed="true" style="padding:8px 12px">English</button>
-                  <button class="dbtn" type="button" data-lang="id" aria-pressed="false" style="padding:8px 12px">Bahasa Indonesia</button>
+              <div id="panel-sha-posix" class="tab-panel" role="tabpanel" aria-labelledby="tab-sha-posix">
+                <div class="code-block">
+                  <code>sha256sum app-release.apk</code>
+                  <button class="copy-btn" type="button" data-copy="sha256sum app-release.apk">Copy</button>
                 </div>
               </div>
-              <div class="btn-group" role="group" aria-label="Wire failure scenarios">
-                <button class="dbtn" type="button" data-wire="TRUNCATED" aria-pressed="true">max_tokens</button>
-                <button class="dbtn" type="button" data-wire="PROTOCOL|partial" aria-pressed="false">Socket EOF</button>
-                <button class="dbtn" type="button" data-wire="INVALID_CREDENTIAL" aria-pressed="false">400 API Key</button>
-                <button class="dbtn" type="button" data-wire="ANSWER_NOT_SAVED" aria-pressed="false">DB Save Fail</button>
+
+              <div id="panel-sha-win" class="tab-panel" role="tabpanel" aria-labelledby="tab-sha-win" hidden>
+                <div class="code-block">
+                  <code>Get-FileHash .\app-release.apk -Algorithm SHA256</code>
+                  <button class="copy-btn" type="button" data-copy="Get-FileHash .\app-release.apk -Algorithm SHA256">Copy</button>
+                </div>
               </div>
-              <div class="wire-banner" aria-live="polite">
-                <pre id="wireFramePre"></pre>
-                <p id="wireResolvedText" style="margin:0;color:var(--stage-signal);font-weight:600;font-size:13.5px"></p>
+
+              <div class="code-block">
+                <code class="tnum">292C1FEFF708C150BE182F36A487A79C759569D7CF49AD4C5DD573509582A574</code>
+                <button class="copy-btn" type="button" data-copy="292C1FEFF708C150BE182F36A487A79C759569D7CF49AD4C5DD573509582A574">Copy SHA</button>
               </div>
+              <span id="copy-status" class="sr-only" aria-live="polite"></span>
             </div>
           </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- CHAPTER 3: REAL WATCH CAPTURES -->
-  <section class="band" id="captures">
-    <div class="wrap">
-      <div class="band-head">
-        <span class="chapter-label">02 · Uncropped 466 x 466 captures</span>
-        <h2>Verified screens from the round display</h2>
-        <p class="sub">
-          Five captures come unmodified from signed candidate builds; the active Stop screen was recaptured on Wear OS 5 AVD <code>nirowear-b</code> after centering the Stop label to <code>dx = 0, dy = 0</code> (see <code>docs/screenshots/provenance.json</code>).
-        </p>
-      </div>
-
-      <article class="cap-lead">
-        <div class="cap-lead-img">
-          <img src="screenshots/real-response.png" width="466" height="466" loading="lazy" alt="Mixed Markdown answer rendered on the watch face with readable margins">
-        </div>
-        <div>
-          <h3>Structured reading instead of chat bubbles</h3>
+    <section id="scope" class="section-tight" aria-labelledby="scope-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Honest Boundaries</span>
+          <h2 id="scope-heading">What NiroWear builds for the wrist, and what it leaves out.</h2>
           <p>
-            Assistant answers sit flush inside the circular safe margins as semantic blocks. Long explanations scroll smoothly without tiny avatars stealing usable chord width, and raw Markdown stays in Room so future parser updates improve existing chats.
+            Explicit product boundaries prevent watch bloat and keep memory low on wearable SoCs.
           </p>
-          <button class="cap-open-btn" type="button" data-lb="0">Inspect 466 px capture in lightbox</button>
         </div>
-      </article>
 
-      <div class="cap-grid">
-        <article class="cap-item">
-          <button class="cap-thumb" type="button" data-lb="1" aria-label="Open Active stream with centered Stop button capture in lightbox">
-            <img src="screenshots/streaming-stop.png" width="466" height="466" loading="lazy" alt="Streaming answer with centered Stop control at dx=0 dy=0">
-          </button>
-          <h3 class="cap-title">Active stream &amp; Stop</h3>
-          <p class="cap-desc">Cancels the active OkHttp call immediately and saves received tokens as <code>STOPPED</code>.</p>
-          <button class="cap-open-btn" type="button" data-lb="1">Open capture</button>
-        </article>
-
-        <article class="cap-item">
-          <button class="cap-thumb" type="button" data-lb="2" aria-label="Open New chat keyboard and voice entry capture in lightbox">
-            <img src="screenshots/chat-home.png" width="466" height="466" loading="lazy" alt="New chat idle chrome showing 48 dp Keyboard and Voice entry controls">
-          </button>
-          <h3 class="cap-title">Keyboard &amp; Voice home</h3>
-          <p class="cap-desc">Both entry targets meet 48 dp (96 px at 320 dpi). Back-exit drafts persist in Room v3.</p>
-          <button class="cap-open-btn" type="button" data-lb="2">Open capture</button>
-        </article>
-
-        <article class="cap-item">
-          <button class="cap-thumb" type="button" data-lb="3" aria-label="Open Horizontal code pan capture in lightbox">
-            <img src="screenshots/code-reader.png" width="466" height="466" loading="lazy" alt="Kotlin code block scrolling horizontally with right-edge pan fade cue">
-          </button>
-          <h3 class="cap-title">24-line code pan</h3>
-          <p class="cap-desc">Long fenced code blocks chunk at 24 lines and surface a right-edge pan cue when wider than the watch chord.</p>
-          <button class="cap-open-btn" type="button" data-lb="3">Open capture</button>
-        </article>
-
-        <article class="cap-item">
-          <button class="cap-thumb" type="button" data-lb="4" aria-label="Open Tables as vertical records capture in lightbox">
-            <img src="screenshots/table-record.png" width="466" height="466" loading="lazy" alt="Multi-column Markdown table unwrapped into labelled vertical records">
-          </button>
-          <h3 class="cap-title">Tables as records</h3>
-          <p class="cap-desc">Multi-column Markdown tables unwrap into lazy per-row records with repeated headers up to 120 rows.</p>
-          <button class="cap-open-btn" type="button" data-lb="4">Open capture</button>
-        </article>
-
-        <article class="cap-item">
-          <button class="cap-thumb" type="button" data-lb="5" aria-label="Open History and search capture in lightbox">
-            <img src="screenshots/history.png" width="466" height="466" loading="lazy" alt="Conversation history screen with ASCII LIKE search across stored chats">
-          </button>
-          <h3 class="cap-title">History &amp; search</h3>
-          <p class="cap-desc">Linear conversation history across switched providers, searchable via escaped ASCII <code>LIKE</code> queries.</p>
-          <button class="cap-open-btn" type="button" data-lb="5">Open capture</button>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- CHAPTER 4: INTERACTIVE ARCHITECTURE PIPELINE -->
-  <section class="band band-tint" id="pipeline">
-    <div class="wrap">
-      <div class="band-head">
-        <span class="chapter-label">03 · Six-stage runtime pipeline</span>
-        <h2>From voice or Gboard tap to a 466 px circular dial</h2>
-        <p class="sub">
-          Inspect each stage of NiroWear's single-module Kotlin architecture, the exact classes enforcing each boundary, and the verified latency and memory budgets.
-        </p>
-      </div>
-
-      <div class="pipe-rail" role="tablist" aria-label="NiroWear signal pipeline stages">
-        <button class="pipe-step" type="button" role="tab" id="pipeTab0" aria-selected="true" aria-controls="pipePanel" data-pipe="0" tabindex="0">
-          <span class="pipe-num">01</span>
-          <span class="pipe-name">Input</span>
-          <span class="pipe-sub">Voice &amp; Gboard</span>
-        </button>
-        <button class="pipe-step" type="button" role="tab" id="pipeTab1" aria-selected="false" aria-controls="pipePanel" data-pipe="1" tabindex="-1">
-          <span class="pipe-num">02</span>
-          <span class="pipe-name">Storage</span>
-          <span class="pipe-sub">Room v3 Draft</span>
-        </button>
-        <button class="pipe-step" type="button" role="tab" id="pipeTab2" aria-selected="false" aria-controls="pipePanel" data-pipe="2" tabindex="-1">
-          <span class="pipe-num">03</span>
-          <span class="pipe-name">Wire</span>
-          <span class="pipe-sub">4 SSE Adapters</span>
-        </button>
-        <button class="pipe-step" type="button" role="tab" id="pipeTab3" aria-selected="false" aria-controls="pipePanel" data-pipe="3" tabindex="-1">
-          <span class="pipe-num">04</span>
-          <span class="pipe-name">Parser</span>
-          <span class="pipe-sub">16 ms + Cache</span>
-        </button>
-        <button class="pipe-step" type="button" role="tab" id="pipeTab4" aria-selected="false" aria-controls="pipePanel" data-pipe="4" tabindex="-1">
-          <span class="pipe-num">05</span>
-          <span class="pipe-name">Renderer</span>
-          <span class="pipe-sub">Lazy RenderUnits</span>
-        </button>
-        <button class="pipe-step" type="button" role="tab" id="pipeTab5" aria-selected="false" aria-controls="pipePanel" data-pipe="5" tabindex="-1">
-          <span class="pipe-num">06</span>
-          <span class="pipe-name">Dial</span>
-          <span class="pipe-sub">466 px Chord</span>
-        </button>
-      </div>
-
-      <div class="pipe-spec" id="pipePanel" role="tabpanel" aria-labelledby="pipeTab0" aria-live="polite">
-        <div class="pipe-spec-main">
-          <h3 id="pipeTitle"></h3>
-          <p id="pipeDesc"></p>
-          <div class="symbol-row" id="pipeSymbols"></div>
-        </div>
-        <dl class="pipe-kv" id="pipeKv"></dl>
-      </div>
-    </div>
-  </section>
-
-  <!-- CHAPTER 5: PROVIDERS, PAIRING & SECURITY -->
-  <section class="band" id="providers">
-    <div class="wrap">
-      <div class="band-head">
-        <span class="chapter-label">04 · Wire protocols &amp; on-device security</span>
-        <h2>Explicit adapters, private LAN pairing, and fail-closed keys</h2>
-        <p class="sub">
-          Model names never choose the wire format. Every profile binds explicitly to one of four streaming SSE adapters and validates protocol terminal events before marking a turn complete.
-        </p>
-      </div>
-
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Supported AI wire adapters">
-        <table class="proto-table">
-          <thead>
-            <tr>
-              <th scope="col">Adapter</th>
-              <th scope="col">Streaming Endpoint</th>
-              <th scope="col">System Mapping</th>
-              <th scope="col">Terminal SSE Event</th>
-              <th scope="col">Discovery &amp; Fallback</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>OpenAI</strong></td>
-              <td><code>POST {base}/responses</code></td>
-              <td>Top-level <code>instructions</code> (<code>store: false</code>)</td>
-              <td><code>response.completed</code></td>
-              <td><code>GET /models</code>; manual ID allowed</td>
-            </tr>
-            <tr>
-              <td><strong>Compatible</strong></td>
-              <td><code>POST {base}/chat/completions</code></td>
-              <td>Leading <code>system</code> message</td>
-              <td><code>finish_reason: "stop"</code></td>
-              <td>Optional <code>GET /models</code>; works offline</td>
-            </tr>
-            <tr>
-              <td><strong>Gemini</strong></td>
-              <td><code>POST {base}/models/{m}:streamGenerateContent?alt=sse</code></td>
-              <td><code>systemInstruction</code> object</td>
-              <td><code>finishReason: "STOP"</code></td>
-              <td>Filtered by generation capability</td>
-            </tr>
-            <tr>
-              <td><strong>Anthropic</strong></td>
-              <td><code>POST {base}/messages</code></td>
-              <td>Top-level <code>system</code> field</td>
-              <td><code>message_stop</code></td>
-              <td><code>GET /models</code>; 4096 safe fallback</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="prose-pair">
-        <div class="prose-col">
-          <h3>Private-LAN phone pairing walkthrough</h3>
-          <p>
-            Entering a long API key on a watch keyboard is error-prone. Step through the 4-stage ephemeral local Wi-Fi handshake built in <code>PairingServer</code>, <code>PhoneLauncher</code>, and <code>SecretStore</code>, with 1-tap Open on phone, QR/URL setup, and encrypted phone-page model fetching (legacy NFC HCE removed).
-          </p>
-
-          <div class="pair-steps" role="tablist" aria-label="Phone pairing protocol steps">
-            <button class="pair-step-btn" type="button" role="tab" id="pairTab0" aria-selected="true" aria-controls="pairPanel" data-pair="0" tabindex="0">1. LAN HTTPS</button>
-            <button class="pair-step-btn" type="button" role="tab" id="pairTab1" aria-selected="false" aria-controls="pairPanel" data-pair="1" tabindex="-1">2. ECDH + AAD</button>
-            <button class="pair-step-btn" type="button" role="tab" id="pairTab2" aria-selected="false" aria-controls="pairPanel" data-pair="2" tabindex="-1">3. Keystore</button>
-            <button class="pair-step-btn" type="button" role="tab" id="pairTab3" aria-selected="false" aria-controls="pairPanel" data-pair="3" tabindex="-1">4. Teardown</button>
+        <div class="scope-grid">
+          <div class="scope-col">
+            <h3>Built into NiroWear</h3>
+            <ul>
+              <li>Streaming Markdown, LaTeX math, matrices, cases, aligned equations, tables, and code blocks</li>
+              <li>System keyboard, voice dictation, and optional Hybrid Math Keyboard</li>
+              <li>Full Room conversation history with offline text search</li>
+              <li>Linear edit of past messages and retry of assistant replies</li>
+              <li>Device-bound Keystore encryption and 1-step LAN HTTPS phone pairing</li>
+              <li>Full English and Indonesian localization</li>
+            </ul>
           </div>
 
-          <div class="pair-panel" id="pairPanel" role="tabpanel" aria-labelledby="pairTab0" aria-live="polite">
-            <h4 id="pairTitle"></h4>
-            <p id="pairDesc"></p>
-            <dl class="pair-kv" id="pairKv"></dl>
+          <div class="scope-col">
+            <h3>Deliberately left out</h3>
+            <ul>
+              <li>Companion phone apps, cloud accounts, or telemetry servers</li>
+              <li>Camera capture, image generation, image uploads, or PDF uploads</li>
+              <li>In-app web browser, web search UI, or local on-watch LLMs</li>
+              <li>Multi-branch conversation trees or alternate variant carousels</li>
+              <li>Token cost trackers, memory managers, or verbose sampling sliders</li>
+              <li>Floating messenger bubbles, avatars, or desktop copy-button clutter</li>
+            </ul>
           </div>
         </div>
-
-        <div class="prose-col">
-          <h3>Keystore encryption &amp; linear edits</h3>
-          <p>
-            Keys are encrypted inside <code>SecretStore</code> with a non-exportable Android Keystore AES-256-GCM key, version byte <code>1</code>, 12-byte IV, and <code>credentialRef</code> AAD inside <code>noBackupFilesDir</code>. Transient Keystore IPC errors never destroy sibling profiles' keys, while permanent key invalidation fails closed and prompts re-entry rather than falling back to plaintext.
-          </p>
-          <p>
-            Editing an earlier user message executes one Room transaction replacing that row and deleting all messages after it, keeping history strictly linear across switched providers.
-          </p>
-          <div class="spec-inline">Manifest: allowBackup="false" · usesCleartextTraffic="false" · FLAG_SECURE</div>
-        </div>
       </div>
-    </div>
-  </section>
+    </section>
+  </main>
 
-  <!-- CHAPTER 6: VERIFIED EVIDENCE, HONEST BOUNDARIES & INSTALL -->
-  <section class="band band-tint" id="evidence">
-    <div class="wrap">
-      <div class="band-head">
-        <span class="chapter-label">05 · Empirical measurements &amp; boundaries</span>
-        <h2>Verification ledger from Gradle XML and adb logs</h2>
-        <p class="sub">
-          Host gates cover the signed <code>v0.3.6</code> cut; emulator metrics come from Wear OS 5 AVD <code>nirowear-b</code> (466 x 466 px @ 320 dpi, headless SwiftShader); physical Xiaomi Watch 2 hardware runs sit separately.
-        </p>
-      </div>
-
-      <div class="ev-controls">
-        <div class="btn-group" role="group" aria-label="Filter verification scope" style="margin:0">
-          <button class="seg-btn" type="button" data-scope="all" aria-pressed="true">All</button>
-          <button class="seg-btn" type="button" data-scope="avd" aria-pressed="false">v0.3.6 &amp; AVD</button>
-          <button class="seg-btn" type="button" data-scope="host" aria-pressed="false">Host &amp; CI</button>
-          <button class="seg-btn" type="button" data-scope="watch" aria-pressed="false">Watch 2</button>
-        </div>
-
-        <div class="search-field">
-          <label for="evidenceSearch">Filter ledger rows</label>
-          <input id="evidenceSearch" type="search" placeholder="e.g. 564 ms, Room, ktlint, Watch 2">
-        </div>
-      </div>
-
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Verification results ledger">
-        <table class="evidence-table" id="evidenceTable">
-          <thead>
-            <tr>
-              <th scope="col">Check</th>
-              <th scope="col">Target</th>
-              <th scope="col">Measured result</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr data-cat="host">
-              <td>Release &amp; JVM suite</td>
-              <td>Host &amp; CI (<code>v0.3.6</code>)</td>
-              <td><code>v0.3.6</code> tag cut (<code>versionCode 22</code>, <code>4,181,675 B</code>, SHA-256 <code>1b520644...09849f78</code>, <code>CN=NiroWear Release</code>, <code>assets/dexopt/baseline.prof</code> <code>8,022 B</code>): <strong>353</strong> JVM tests / <strong>53</strong> suites (<strong>352 passed, 1 skipped, 0 failures</strong>), <code>ktlintCheck</code> <strong>0 violations</strong>, <code>lintDebug</code> <strong>0 errors, 0 source warnings</strong> (<strong>7</strong> pinned dependency advisories), <strong>0</strong> Kotlin compiler warnings.</td>
-            </tr>
-            <tr data-cat="avd">
-              <td>CI instrumented &amp; Wear OS 5 AVD</td>
-              <td>AVD 466 / 384 / 360 px (<code>v0.3.6</code> / <code>v0.3.0</code>)</td>
-              <td><code>v0.3.6</code> PR #108 CI instrumented smoke passes <strong>28/28 tests (10 classes)</strong> in <code>5m8s</code> on Wear OS 5 API 34 (<code>466 x 466</code>), plus <code>nirowear-b</code> multi-size Delete-pill QA across <code>384x384</code>, <code>466x466</code>, and <code>360x402</code>. <code>v0.3.0</code> closeout baseline recorded <strong>11/11 classes (19/19 tests)</strong>, <code>0 FATAL</code> upgrade from <code>v0.2.1</code>, cold start median <strong>549 ms</strong>, first frame <strong>365.993 ms</strong>, warm <strong>37 ms</strong>, signed scroll <strong>2.92% jank</strong> (377 frames), PSS <strong>30,836 KB</strong>.</td>
-            </tr>
-            <tr data-cat="avd">
-              <td>5,000-msg upgrade &amp; search scale</td>
-              <td>AVD 466 px (probe run)</td>
-              <td>Room v2 schema (<code>9ae11899...</code>) with <strong>200 chats / 5,000 messages</strong> migrated to v3 in <strong>286.48 ms</strong>; 50 <code>LIKE</code> queries measured <strong>0.53 ms</strong> median (<strong>4.15 ms</strong> P95); 18-swipe History scroll <strong>494 frames / 2.23% jank</strong>; 4,485 B torture fixture <strong>460 frames / 6.09% jank</strong> on SwiftShader debug; 4 KB mixed stream parse P95 <strong>1.080 ms</strong>.</td>
-            </tr>
-            <tr data-cat="host avd">
-              <td>Localization, cache &amp; TalkBack order</td>
-              <td>Host &amp; AVD 466 px</td>
-              <td>Exact EN/ID resource string parity in <code>values/strings.xml</code> (<strong>160</strong> keys) and <code>values-in/strings.xml</code> + <code>renderer_strings.xml</code> (<strong>11</strong> entries; 0 missing/extra); locale-change <code>streamPrefixCache.clear()</code> confined to <code>parseDispatcher</code>; TalkBack traversal <code>Menu -&gt; Reader -&gt; Footer</code> verified (<code>TalkBackTraversalOrderTest</code>); code-block right-edge pan cue verified (<code>CodeBlockPanCueTest</code>).</td>
-            </tr>
-            <tr data-cat="watch">
-              <td>Xiaomi Watch 2 (v0.3.6 signed + v0.3.2 debug)</td>
-              <td>Watch 2 HW (<code>armeabi-v7a</code>, API 34)</td>
-              <td>Signed <code>v0.3.6</code> installed in-place over signed <code>v0.3.5</code> (<code>0 FATAL</code>, <code>versionCode 22</code>, non-<code>DEBUGGABLE</code>, <code>dumpsys nfc</code> clean, Menu verified incl. <code>Text size</code>): cold start median <strong>564 ms</strong> (<code>665, 632, 564, 551, 553 ms</code>; <code>WaitTime</code> <strong>577 ms</strong>; vs <code>593 ms</code> on <code>v0.3.5</code>), warm <code>HOT</code> <strong>78 ms</strong> (<code>78, 86, 71, 75, 84 ms</code>, <code>WaitTime</code> <strong>82 ms</strong>), idle Home <strong>PSS 38,493 KB</strong> (<code>RSS 120,752 KB</code>, post-Providers <code>51,852 KB</code>), Providers 18-swipe <code>gfxinfo</code> <strong>494 frames, 2 janky (0.40%, legacy 0 / 0.00%)</strong> (P50 <code>5 ms</code>, P90/P95/P99 <code>14 ms</code>; GPU P50 <code>2 ms</code>, P99 <code>10 ms</code>), <code>Thermal Status: 0</code>, battery <code>level 60, temp 325</code>. Prior <code>v0.3.2</code>-prep Watch 2 debug sweep closed <code>#62</code> &amp; <code>#84</code> (<code>InputResultUiTest</code> <strong>8/8</strong>, <code>CompatibleChatTest</code> <strong>4/4</strong>, <code>ReaderNavigationTest</code> <strong>7/7</strong> pre-notice-scroll).</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="empty-row-box" id="evidenceEmpty" hidden>
-        <p style="margin:0 0 10px">No verification rows match your filter.</p>
-        <button class="seg-btn" id="evidenceResetBtn" type="button">Reset filter</button>
-      </div>
-
-      <div class="boundaries-box">
-        <h3>Verified Watch 2 baseline &amp; closed hardware issues</h3>
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand-link" href="index.html">
+          <img
+            class="brand-mark-img"
+            src="branding/nirowear-mark-reversed.svg"
+            data-light-src="branding/nirowear-mark-reversed.svg"
+            data-dark-src="branding/nirowear-mark.svg"
+            width="28"
+            height="28"
+            alt="NiroWear mark"
+          />
+          <span>NiroWear</span>
+        </a>
         <p>
-          Physical Xiaomi Watch 2 runs closed rotary-absence confirmation (<code>#47</code>), signed <code>v0.3.6</code> in-place upgrade over <code>v0.3.5</code> (<code>564 ms</code> cold median, <code>78 ms</code> warm HOT median, idle Home <code>38,493 KB</code> PSS, <code>0.40%</code> scroll jank with <code>5 ms</code> P50 frame time on Providers), NFC HCE removal, owner live watch verification (<code>#27</code>), phone-browser pairing confirmation (<code>#28</code>), and the <code>v0.3.2</code> debug instrumentation suite (<code>#62</code>, <code>#84</code>). Pre-upgrade v2 database injection onto the signed container stays intentionally blocked by <code>allowBackup="false"</code> and <code>debuggable=false</code>.
+          Independent MIT open-source project by Stephen Michael. Not affiliated with OpenAI, Google, or Anthropic. Wear OS and Android are trademarks of Google LLC.
         </p>
-        <div class="issue-links">
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/27">#27 Watch 2 acceptance (closed)</a>
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/28">#28 Phone LAN cert UX (closed)</a>
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/47">#47 Rotary absence (closed)</a>
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/62">#62 Composer trace (closed)</a>
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/65">#65 Cold start (closed)</a>
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/84">#84 Watch 2 logcat (closed)</a>
-          <a class="issue-link" href="https://github.com/michaelxdips/NiroWear/issues/89">#89 v0.3.1 timing (closed)</a>
-        </div>
       </div>
 
-      <!-- INSTALL SECTION (COMBINED INTO CLOSING BAND) -->
-      <div class="install-split" id="install">
-        <div class="install-box">
-          <span class="chapter-label">06 · Install &amp; verify</span>
-          <h2 style="font-size:clamp(24px,2.8vw,34px);margin-bottom:10px">Get NiroWear on your watch</h2>
-          <p style="font-size:15px;color:var(--muted);margin-bottom:16px">
-            Needs Wear OS 3+ (minSdk 30), 32- or 64-bit ARM, 3.6 MB of storage, and a provider key you own, typed on the watch or sent from a phone on the same Wi-Fi. No account, no relay, no server of ours.
-          </p>
-
-          <div class="itabs" role="tablist" aria-label="Install method">
-            <button class="itab" type="button" role="tab" id="itApk" aria-selected="true" aria-controls="ipApk" data-itab="ipApk" tabindex="0">ADB Sideload</button>
-            <button class="itab" type="button" role="tab" id="itSrc" aria-selected="false" aria-controls="ipSrc" data-itab="ipSrc" tabindex="-1">Build from Source</button>
-          </div>
-
-          <div class="ipanel" id="ipApk" role="tabpanel" aria-labelledby="itApk">
-            <p style="font-size:14px;color:var(--muted)">
-              Download <code>app-release.apk</code> from the latest GitHub Release and verify SHA-256 before installing. Builds <code>0.1.1</code> through <code>0.3.6</code> share <code>CN=NiroWear Release</code> and upgrade in place.
-            </p>
-            <div class="code-box">
-              <div class="code-bar"><span>Terminal</span><button class="copy-btn" type="button" data-copy="cmdApk">Copy</button></div>
-              <pre id="cmdApk">adb install -r app-release.apk
-sha256sum app-release.apk
-# Expected v0.3.6: 1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78</pre>
-            </div>
-            <a class="btn-primary" href="https://github.com/michaelxdips/NiroWear/releases/latest">Download v0.3.6 on GitHub Releases</a>
-          </div>
-
-          <div class="ipanel" id="ipSrc" role="tabpanel" aria-labelledby="itSrc" hidden>
-            <p style="font-size:14px;color:var(--muted)">
-              Requires JDK 17+ and Android SDK 37. Builds without signing environment variables emit <code>app-release-unsigned.apk</code>.
-            </p>
-            <div class="code-box">
-              <div class="code-bar"><span>Terminal</span><button class="copy-btn" type="button" data-copy="cmdSrc">Copy</button></div>
-              <pre id="cmdSrc">git clone https://github.com/michaelxdips/NiroWear.git
-cd NiroWear
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:ktlintCheck :app:assembleDebug</pre>
-            </div>
-            <p class="mono" style="font-size:12px;color:var(--muted)">See <code>docs/release/BUILD_AND_RECOVERY.md</code> for safe emulator flags.</p>
-          </div>
-          <span class="sr-only" id="copyLive" aria-live="polite"></span>
-        </div>
-
-        <div>
-          <h3 style="font-size:22px;margin-bottom:14px">Engineering FAQ</h3>
-          <div class="faq-list">
-            <details>
-              <summary>Why is Android cloud backup disabled?</summary>
-              <p>API keys are encrypted under a non-exportable Keystore AES-256-GCM alias bound to that physical device. Restoring ciphertext onto another watch cannot decrypt without the hardware key, so <code>allowBackup="false"</code> stays enforced.</p>
-            </details>
-            <details>
-              <summary>Why store raw Markdown in Room instead of HTML?</summary>
-              <p>Keeping canonical raw Markdown in Room <code>messages</code> lets parser, math, and table-layout improvements apply to historical conversations without migrating saved threads.</p>
-            </details>
-            <details>
-              <summary>Why do Markdown tables unwrap vertically?</summary>
-              <p>Inside a 466 px circle, wide tables squash column headers and truncate digits. Emitting each row as a lazy record with repeated column labels keeps cells readable under vertical scroll.</p>
-            </details>
-            <details>
-              <summary>What happens if an endpoint has no /models route?</summary>
-              <p>Model discovery and credential storage stay separate. Compatible providers accept any manually entered model ID and save offline even when discovery returns 404.</p>
-            </details>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="colophon">
-  <div class="wrap">
-    <div class="colo-top">
-      <strong>NiroWear · MIT License</strong>
-      <nav class="colo-links" aria-label="Footer">
-        <a href="https://github.com/michaelxdips/NiroWear">GitHub</a>
-        <a href="https://github.com/michaelxdips/NiroWear/releases/latest">Releases</a>
+      <nav class="footer-links" aria-label="Footer">
         <a href="changelog.html">Changelog</a>
+        <a href="https://github.com/michaelxdips/NiroWear">GitHub Source</a>
+        <a href="https://github.com/michaelxdips/NiroWear/releases">Releases</a>
         <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/PRIVACY.md">Privacy</a>
-        <a href="https://github.com/michaelxdips/NiroWear/blob/main/CONTRIBUTING.md">Contributing</a>
+        <a href="https://github.com/michaelxdips/NiroWear/blob/main/SECURITY.md">Security</a>
         <a href="https://github.com/michaelxdips/NiroWear/issues">Issues</a>
       </nav>
     </div>
-    <p style="font-size:13px;max-width:none">
-      Application source is MIT licensed. Third-party notices (JLaTeXMath GPL-2.0 with linking exception, Public Suffix List MPL-2.0, AndroidX Apache-2.0) ship in <code>assets/legal/</code>. Wear OS and Android are trademarks of Google LLC.
-    </p>
-  </div>
-</footer>
-
-<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Watch capture lightbox" tabindex="-1">
-  <img id="lbImg" width="466" height="466" alt="">
-  <p class="lb-cap" id="lbCap"></p>
-  <div class="lb-bar">
-    <button class="lb-btn" id="lbPrev" type="button">Previous</button>
-    <button class="lb-btn" id="lbClose" type="button">Close (Esc)</button>
-    <button class="lb-btn" id="lbNext" type="button">Next</button>
-  </div>
-</div>
-
-<script>
-(function () {
-  "use strict";
-  var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-  /* 1. Theme toggle */
-  var root = document.documentElement;
-  var themeBtn = document.getElementById("themeBtn");
-  function syncThemeBtn() {
-    if (!themeBtn) return;
-    var isDark = root.getAttribute("data-theme") === "dark";
-    themeBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
-    themeBtn.textContent = isDark ? "Light mode" : "Dark mode";
-  }
-  try {
-    var savedScheme = localStorage.getItem("nirowear-scheme");
-    if (savedScheme === "dark" || savedScheme === "light") root.setAttribute("data-theme", savedScheme);
-  } catch (e) {}
-  syncThemeBtn();
-  if (themeBtn) {
-    themeBtn.addEventListener("click", function () {
-      var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      root.setAttribute("data-theme", next);
-      try { localStorage.setItem("nirowear-scheme", next); } catch (e) {}
-      syncThemeBtn();
-    });
-  }
-
-  /* 2. Mobile drawer */
-  var menuBtn = document.getElementById("menuBtn");
-  var mobileNav = document.getElementById("mobileNav");
-  function closeDrawer(restoreFocus) {
-    if (!menuBtn || !mobileNav) return;
-    mobileNav.hidden = true;
-    menuBtn.setAttribute("aria-expanded", "false");
-    if (restoreFocus) menuBtn.focus();
-  }
-  if (menuBtn && mobileNav) {
-    menuBtn.addEventListener("click", function () {
-      var willOpen = mobileNav.hidden;
-      mobileNav.hidden = !willOpen;
-      menuBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-    });
-    Array.prototype.forEach.call(mobileNav.querySelectorAll("a"), function (a) {
-      a.addEventListener("click", function () { closeDrawer(false); });
-    });
-  }
-
-  /* 3. Hero capture switcher & safe ring */
-  var heroImg = document.getElementById("heroWatchImg");
-  var heroSafeRing = document.getElementById("heroSafeRing");
-  var safeRingBtn = document.getElementById("safeRingBtn");
-  var heroSwitchBtns = Array.prototype.slice.call(document.querySelectorAll("[data-hero-src]"));
-  heroSwitchBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      if (heroImg) {
-        heroImg.src = btn.getAttribute("data-hero-src");
-        heroImg.alt = btn.getAttribute("data-hero-alt") || "";
-      }
-      heroSwitchBtns.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
-    });
-  });
-  if (safeRingBtn && heroSafeRing) {
-    safeRingBtn.addEventListener("click", function () {
-      var on = heroSafeRing.classList.toggle("on");
-      safeRingBtn.setAttribute("aria-pressed", on ? "true" : "false");
-    });
-  }
-
-  /* 4. Workbench Dial & Reader Scenarios */
-  var wbDialShell = document.getElementById("wbDialShell");
-  var wbDialTag = document.getElementById("wbDialTag");
-  var wbDial = document.getElementById("wbDial");
-  var wbJumpBtn = document.getElementById("wbJumpBtn");
-
-  var dialSizeBtns = Array.prototype.slice.call(document.querySelectorAll("[data-dial-size]"));
-  dialSizeBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var sz = btn.getAttribute("data-dial-size");
-      if (wbDialShell) wbDialShell.classList.toggle("is-384", sz === "384");
-      if (wbDialTag) wbDialTag.textContent = sz + " px";
-      dialSizeBtns.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
-      window.setTimeout(updatePanLabels, 240);
-    });
-  });
-
-  var SCENES = {
-    math: {
-      explain: "Native JLaTeXMath renders Greek symbols, fractions, matrices, and aligned derivations once into a bounded bitmap (up to 16,384 x 1,024 px, 3,000,000 px max area) and enables horizontal pan inside the watch chord.",
-      blocks: "3 blocks",
-      units: "3 lazy units",
-      guard: "Half-scale floor enforced",
-      raw: "## Authenticated GCM tag\n\nVerification derives GHASH over associated data before releasing key bytes:\n\n$$\nT = \\mathrm{GHASH}_H(A \\parallel C) \\oplus E_K(J_0) \\quad [\\text{iv: 12B, tag: 16B}]\n$$\n\n$$\n\\begin{pmatrix} a_{11} & a_{12} \\\\ a_{21} & a_{22} \\end{pmatrix}\n\\times\n\\begin{pmatrix} x_1 \\\\ x_2 \\end{pmatrix}\n=\n\\begin{pmatrix} y_1 \\\\ y_2 \\end{pmatrix}\n+ \\frac{\\varepsilon}{2}\n$$",
-      html: "<h3 class=\"w-h\">Authenticated GCM tag</h3>" +
-        "<p class=\"w-p\">Verification derives GHASH over associated data before releasing key bytes:</p>" +
-        "<div class=\"w-pan-card\">" +
-          "<div class=\"w-math-scroll\" tabindex=\"0\" aria-label=\"Display equation with horizontal pan\">" +
-            "<div class=\"w-math-expr\">" +
-              "<span class=\"mvar\">T</span><span class=\"msym\">=</span>" +
-              "<span class=\"mop\">GHASH<sub><span class=\"mvar\">H</span></sub></span>(<span class=\"mvar\">A</span><span class=\"msym\">&#x2225;</span><span class=\"mvar\">C</span>)" +
-              "<span class=\"mop\">&#x2295;</span><span class=\"mvar\">E<sub>K</sub></span>(<span class=\"mvar\">J<sub>0</sub></span>)" +
-              "<span class=\"mmeta\">[iv: 12B, tag: 16B]</span>" +
-            "</div>" +
-          "</div>" +
-          "<div class=\"w-pan-bar\"><span>Display math · bitmap cached</span><button class=\"w-pan-btn\" type=\"button\" data-pan-box>Pan -&gt;</button></div>" +
-        "</div>" +
-        "<div class=\"w-pan-card\">" +
-          "<div class=\"w-math-scroll\" tabindex=\"0\" aria-label=\"2x2 Matrix multiplication with horizontal pan\">" +
-            "<div class=\"w-math-expr\">" +
-              "<span class=\"mmat\"><span class=\"mvar\">a<sub>11</sub></span><span class=\"mvar\">a<sub>12</sub></span><span class=\"mvar\">a<sub>21</sub></span><span class=\"mvar\">a<sub>22</sub></span></span>" +
-              "<span class=\"mop\">&times;</span>" +
-              "<span class=\"mcol\"><span class=\"mvar\">x<sub>1</sub></span><span class=\"mvar\">x<sub>2</sub></span></span>" +
-              "<span class=\"msym\">=</span>" +
-              "<span class=\"mcol\"><span class=\"mvar\">y<sub>1</sub></span><span class=\"mvar\">y<sub>2</sub></span></span>" +
-              "<span class=\"msym\">+</span>" +
-              "<span class=\"mfrac\"><span><span class=\"mvar\">&epsilon;</span></span><span>2</span></span>" +
-            "</div>" +
-          "</div>" +
-          "<div class=\"w-pan-bar\"><span>2&times;2 matrix · JLaTeXMath</span><button class=\"w-pan-btn\" type=\"button\" data-pan-box>Pan -&gt;</button></div>" +
-        "</div>"
-    },
-    cases: {
-      explain: "Piecewise cases and aligned derivations pan horizontally inside a single bounded bitmap rather than shrinking subscripts below readable wear-screen size.",
-      blocks: "3 blocks",
-      units: "3 lazy units",
-      guard: "Pan before 0.5x scale",
-      raw: "## Coalescer & scale guard\n\nPiecewise delay used by `StreamParse.coalesceDelayMs` and `NativeMathRenderer` aspect ratio bound:\n\n$$\n\\Delta t(\\text{now}, t_0) =\n\\begin{cases}\n0, & \\text{if } \\text{now} - t_0 < 0 \\text{ or } \\text{now} - t_0 \\ge 16 \\\\\n16 - (\\text{now} - t_0), & \\text{otherwise}\n\\end{cases}\n$$\n\n$$\n\\begin{aligned}\nr &= \\min\\!\\left(\\frac{W_{\\max}}{w},\\; \\frac{H_{\\max}}{h},\\; \\sqrt{\\frac{A_{\\max}}{w \\cdot h}}\\right) \\\\\ns_{\\text{next}} &= \\begin{cases} \\text{fallback}, & r \\le 0.5 \\\\ s_0 \\cdot r, & 0.5 < r < 1 \\end{cases}\n\\end{aligned}\n$$",
-      html: "<h3 class=\"w-h\">Coalescer &amp; scale guard</h3>" +
-        "<p class=\"w-p\">Piecewise delay in <code>coalesceDelayMs</code> and <code>NativeMathRenderer</code> aspect bound:</p>" +
-        "<div class=\"w-pan-card\">" +
-          "<div class=\"w-math-scroll\" tabindex=\"0\" aria-label=\"Piecewise cases formula with horizontal pan\">" +
-            "<div class=\"w-math-expr\">" +
-              "<span class=\"msym\">&Delta;<span class=\"mvar\">t</span>(<span class=\"mvar\">now</span>, <span class=\"mvar\">t<sub>0</sub></span>) =</span>" +
-              "<span class=\"mcases\">" +
-                "<span>0</span><span class=\"mcond\">if now - t<sub>0</sub> &lt; 0 or &ge; 16 ms</span>" +
-                "<span>16 - (<span class=\"mvar\">now</span> - <span class=\"mvar\">t<sub>0</sub></span>)</span><span class=\"mcond\">otherwise (throttle)</span>" +
-              "</span>" +
-            "</div>" +
-          "</div>" +
-          "<div class=\"w-pan-bar\"><span>Piecewise cases · 16 ms throttle</span><button class=\"w-pan-btn\" type=\"button\" data-pan-box>Pan -&gt;</button></div>" +
-        "</div>" +
-        "<div class=\"w-pan-card\">" +
-          "<div class=\"w-math-scroll\" tabindex=\"0\" aria-label=\"Aligned math scale floor derivation with horizontal pan\">" +
-            "<div class=\"w-math-expr\">" +
-              "<span class=\"mvar\">r</span><span class=\"msym\">=</span>" +
-              "<span class=\"mop\">min</span>(" +
-              "<span class=\"mfrac\"><span>16384</span><span><span class=\"mvar\">w</span></span></span>," +
-              "<span class=\"mfrac\"><span>1024</span><span><span class=\"mvar\">h</span></span></span>," +
-              "<span class=\"msym\">&radic;(</span><span class=\"mfrac\"><span>3&times;10<sup>6</sup></span><span><span class=\"mvar\">w&middot;h</span></span></span><span class=\"msym\">)</span>" +
-              ") <span class=\"msym\">&rarr;</span> " +
-              "<span class=\"mcases\">" +
-                "<span>source fallback</span><span class=\"mcond\">r &le; 0.5</span>" +
-                "<span><span class=\"mvar\">s<sub>0</sub> &middot; r</span></span><span class=\"mcond\">0.5 &lt; r &lt; 1</span>" +
-              "</span>" +
-            "</div>" +
-          "</div>" +
-          "<div class=\"w-pan-bar\"><span>Aligned guard · MIN_SCALE 0.5f</span><button class=\"w-pan-btn\" type=\"button\" data-pan-box>Pan -&gt;</button></div>" +
-        "</div>"
-    },
-    table: {
-      explain: "A multi-column Markdown table never compresses onto a 28-character chord. RenderUnit emits one lazy vertical record per row with repeated column headers (tested to 120 rows).",
-      blocks: "2 blocks",
-      units: "4 lazy row units",
-      guard: "Verified to 120 rows",
-      raw: "## Adapter summary\n\n| Adapter | Terminal |\n|---|---|\n| OpenAI | response.completed |\n| Anthropic | message_stop |\n| Gemini | finishReason STOP |",
-      html: "<h3 class=\"w-h\">Adapter summary</h3>" +
-        "<div class=\"w-record\"><div class=\"w-record-row\"><span>Adapter</span><span>OpenAI</span></div><div class=\"w-record-row\"><span>Terminal</span><span>response.completed</span></div></div>" +
-        "<div class=\"w-record\"><div class=\"w-record-row\"><span>Adapter</span><span>Anthropic</span></div><div class=\"w-record-row\"><span>Terminal</span><span>message_stop</span></div></div>" +
-        "<div class=\"w-record\"><div class=\"w-record-row\"><span>Adapter</span><span>Gemini</span></div><div class=\"w-record-row\"><span>Terminal</span><span>finishReason STOP</span></div></div>"
-    },
-    code: {
-      explain: "Long fenced code blocks split at 24 lines per lazy RenderUnit item and surface a horizontal pan cue when line width exceeds the circular chord.",
-      blocks: "2 blocks",
-      units: "2 lazy units",
-      guard: "24-line chunk cap",
-      raw: "## Keystore decrypt envelope\n\n```kotlin\nval cipher = Cipher.getInstance(\"AES/GCM/NoPadding\")\ncipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))\ncipher.updateAAD(credentialRef.toByteArray(Charsets.UTF_8))\nreturn SecretValue(String(cipher.doFinal(ciphertext)))\n```",
-      html: "<h3 class=\"w-h\">Keystore decrypt envelope</h3>" +
-        "<div class=\"w-pan-card\">" +
-          "<div class=\"w-code-scroll\" tabindex=\"0\" aria-label=\"Kotlin snippet with horizontal pan\"><pre>val cipher = Cipher.getInstance(\"AES/GCM/NoPadding\")\ncipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))\ncipher.updateAAD(credentialRef.toByteArray(Charsets.UTF_8))\nreturn SecretValue(String(cipher.doFinal(ciphertext)))</pre></div>" +
-          "<div class=\"w-pan-bar\"><span>Kotlin · 24-line unit</span><button class=\"w-pan-btn\" type=\"button\" data-pan-box>Pan -&gt;</button></div>" +
-        "</div>"
-    },
-    refused: {
-      explain: "Error state (R-27): NativeMathGuard rejects file-inclusion macros (\\input), macro definitions (\\def), and unbalanced braces, falling back to readable source text rather than throwing.",
-      blocks: "2 blocks",
-      units: "2 lazy units",
-      guard: "Macro refused safely",
-      raw: "## Guard fallback\n\nBlocked macro sequence detected before JLaTeXMath parse:\n\n$$\n\\input{/etc/passwd}\n$$",
-      html: "<h3 class=\"w-h\">Guard fallback</h3>" +
-        "<p class=\"w-p\">Blocked macro sequence detected before JLaTeXMath parse:</p>" +
-        "<div class=\"w-math-refused\">\\input{/etc/passwd} &nbsp; -&gt; &nbsp; rendered as plain text source</div>"
-    },
-    empty: {
-      explain: "Empty state (R-27): matches MainActivity idle screen copy verbatim when no conversation rows exist yet.",
-      blocks: "0 blocks",
-      units: "Empty state slot",
-      guard: "Keyboard & Voice ready",
-      raw: "(Room messages table has 0 rows for active conversation)",
-      html: "<div class=\"w-empty\"><strong>Use keyboard or voice to start.</strong><span>Open Menu -&gt; Providers / model if no API key is configured.</span></div>"
-    }
-  };
-
-  var sceneBtns = Array.prototype.slice.call(document.querySelectorAll("[data-scene]"));
-  var sceneExplain = document.getElementById("sceneExplain");
-  var sceneBlocks = document.getElementById("sceneBlocks");
-  var sceneUnits = document.getElementById("sceneUnits");
-  var sceneGuard = document.getElementById("sceneGuard");
-  var readerViewBlocks = document.getElementById("readerViewBlocks");
-  var readerViewRoom = document.getElementById("readerViewRoom");
-  var readerTelemetryPanel = document.getElementById("readerTelemetryPanel");
-  var readerRoomPanel = document.getElementById("readerRoomPanel");
-  var roomSourcePre = document.getElementById("roomSourcePre");
-  var roomBytesLabel = document.getElementById("roomBytesLabel");
-  var currentRawMarkdown = SCENES.math.raw;
-  var currentReaderView = "blocks";
-
-  function syncRoomSourceView(rawText) {
-    currentRawMarkdown = rawText || "";
-    if (roomSourcePre) roomSourcePre.textContent = currentRawMarkdown;
-    if (roomBytesLabel) {
-      var byteCount = typeof TextEncoder !== "undefined" ? new TextEncoder().encode(currentRawMarkdown).length : currentRawMarkdown.length;
-      roomBytesLabel.textContent = byteCount + " B UTF-8";
-    }
-  }
-
-  function setReaderView(mode) {
-    currentReaderView = mode === "room" ? "room" : "blocks";
-    if (readerViewBlocks) readerViewBlocks.setAttribute("aria-pressed", currentReaderView === "blocks" ? "true" : "false");
-    if (readerViewRoom) readerViewRoom.setAttribute("aria-pressed", currentReaderView === "room" ? "true" : "false");
-    if (readerTelemetryPanel) readerTelemetryPanel.hidden = currentReaderView !== "blocks";
-    if (readerRoomPanel) readerRoomPanel.hidden = currentReaderView !== "room";
-  }
-  if (readerViewBlocks) readerViewBlocks.addEventListener("click", function () { setReaderView("blocks"); });
-  if (readerViewRoom) readerViewRoom.addEventListener("click", function () { setReaderView("room"); });
-
-  function renderScene(key) {
-    var s = SCENES[key] || SCENES.math;
-    if (wbDial) { wbDial.innerHTML = s.html; wbDial.scrollTop = 0; }
-    if (wbJumpBtn) wbJumpBtn.hidden = true;
-    if (sceneExplain) sceneExplain.textContent = s.explain;
-    if (sceneBlocks) sceneBlocks.textContent = s.blocks;
-    if (sceneUnits) sceneUnits.textContent = s.units;
-    if (sceneGuard) sceneGuard.textContent = s.guard;
-    syncRoomSourceView(s.raw);
-    sceneBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-scene") === key ? "true" : "false"); });
-    if (typeof updatePanLabels === "function") window.setTimeout(updatePanLabels, 10);
-  }
-  sceneBtns.forEach(function (b) {
-    b.addEventListener("click", function () { renderScene(b.getAttribute("data-scene")); });
-  });
-  renderScene("math");
-
-  var wbKeyBtn = document.getElementById("wbKeyBtn");
-  var wbVoiceBtn = document.getElementById("wbVoiceBtn");
-  var wbComposer = document.getElementById("wbComposer");
-  var wbPromptInput = document.getElementById("wbPromptInput");
-  var wbComposerCloseBtn = document.getElementById("wbComposerCloseBtn");
-
-  function renderCustomMarkdown(md) {
-    var raw = (md || "").trim();
-    if (!raw) { renderScene("empty"); return; }
-    var html = simpleBlocksHtml(raw);
-    if (wbDial) { wbDial.innerHTML = html; wbDial.scrollTop = 0; }
-    if (wbJumpBtn) wbJumpBtn.hidden = true;
-    var chunks = raw.split(/\n\n+/).filter(Boolean).length;
-    if (sceneExplain) sceneExplain.textContent = "Custom Keyboard preview rendered directly into semantic watch dial blocks inside the safe chord.";
-    if (sceneBlocks) sceneBlocks.textContent = chunks + (chunks === 1 ? " block" : " blocks");
-    if (sceneUnits) sceneUnits.textContent = chunks + " lazy units";
-    if (sceneGuard) sceneGuard.textContent = "Chord padding active";
-    syncRoomSourceView(raw);
-    sceneBtns.forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
-  }
-
-  if (wbKeyBtn && wbComposer) {
-    wbKeyBtn.addEventListener("click", function () {
-      var readerTab = document.getElementById("tabReaderBtn");
-      if (readerTab && readerTab.getAttribute("aria-selected") !== "true") activateWbTab(readerTab, false);
-      var openNow = wbComposer.hidden;
-      wbComposer.hidden = !openNow;
-      wbKeyBtn.setAttribute("aria-pressed", openNow ? "true" : "false");
-      wbKeyBtn.setAttribute("aria-expanded", openNow ? "true" : "false");
-      if (openNow && wbPromptInput) {
-        renderCustomMarkdown(wbPromptInput.value);
-        wbPromptInput.focus();
-      }
-    });
-  }
-  if (wbComposerCloseBtn && wbComposer && wbKeyBtn) {
-    wbComposerCloseBtn.addEventListener("click", function () {
-      wbComposer.hidden = true;
-      wbKeyBtn.setAttribute("aria-pressed", "false");
-      wbKeyBtn.setAttribute("aria-expanded", "false");
-    });
-  }
-  if (wbComposer && wbPromptInput) {
-    wbComposer.addEventListener("submit", function (e) {
-      e.preventDefault();
-      renderCustomMarkdown(wbPromptInput.value);
-    });
-  }
-  if (wbVoiceBtn) {
-    wbVoiceBtn.addEventListener("click", function () {
-      if (wbComposer) wbComposer.hidden = true;
-      if (wbKeyBtn) { wbKeyBtn.setAttribute("aria-pressed", "false"); wbKeyBtn.setAttribute("aria-expanded", "false"); }
-      var streamTab = document.getElementById("tabStreamBtn");
-      if (streamTab) activateWbTab(streamTab, false);
-      startStream();
-      if (streamStatusText) streamStatusText.textContent = "Voice dictation simulated -> streaming " + STREAM_PRESETS[streamIdx].name + "...";
-    });
-  }
-
-  /* 5. Live Stream Simulator + Wire Errors */
-  var STREAM_PRESETS = [
-    {
-      name: "Aurora",
-      text: "## Coalesced streaming on a round watch\n\nIncoming SSE deltas coalesce inside a 16 ms frame budget via StreamParse.\n\nIf you scroll upward while tokens stream in, auto-follow pauses and a Jump to latest action appears instead of pulling the reader down.\n\nTapping Stop cancels the active OkHttp call immediately and saves the partial answer under STOPPED."
-    },
-    {
-      name: "Basalt",
-      text: "## Ephemeral LAN pairing cipher\n\nYour phone and watch mint ephemeral ECDH P-256 pairs and bind a 128-bit single-use token as AES-GCM Associated Data.\n\nThe foreground listener accepts at most 8 concurrent requests with a 16 KiB body cap and closes after 120 seconds."
-    },
-    {
-      name: "Cinder",
-      text: "## Explicit protocol completion\n\nEvery adapter requires an explicit wire termination event: response.completed on OpenAI, message_stop on Anthropic, finishReason STOP on Gemini, or finish_reason stop on Compatible.\n\nA dropped TCP socket without that event surfaces a localization error."
-    }
-  ];
-
-  STREAM_PRESETS.forEach(function (p, idx) {
-    var btn = document.getElementById("presetBtn" + idx);
-    if (btn) btn.textContent = p.name + " · " + p.text.length + " chars";
-  });
-
-  var streamIdx = 0;
-  var streamPos = 0;
-  var streamDeltas = 0;
-  var streamParses = 0;
-  var streamFollow = true;
-  var streamPaused = false;
-  var streamTimer = null;
-
-  var presetBtns = Array.prototype.slice.call(document.querySelectorAll("[data-preset]"));
-  var streamStartBtn = document.getElementById("streamStartBtn");
-  var streamPauseBtn = document.getElementById("streamPauseBtn");
-  var streamStopBtn = document.getElementById("streamStopBtn");
-  var streamScrollUpBtn = document.getElementById("streamScrollUpBtn");
-  var streamStatusText = document.getElementById("streamStatusText");
-  var streamPerfKv = document.getElementById("streamPerfKv");
-  var streamFollowKv = document.getElementById("streamFollowKv");
-
-  function escapeHtml(str) {
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-
-  function renderInline(str) {
-    return escapeHtml(str).replace(/`([^`]+)`/g, "<code>$1</code>");
-  }
-
-  function simpleBlocksHtml(md) {
-    return md.split(/\n\n+/).map(function (chunk) {
-      var trimmed = chunk.trim();
-      if (!trimmed) return "";
-      if (trimmed.indexOf("## ") === 0) return "<h3 class=\"w-h\">" + renderInline(trimmed.slice(3)) + "</h3>";
-      if (trimmed.indexOf("# ") === 0) return "<h3 class=\"w-h\">" + renderInline(trimmed.slice(2)) + "</h3>";
-      var lines = trimmed.split(/\n/);
-      if (lines.every(function (l) { return /^[-*]\s+/.test(l); })) {
-        return "<div class=\"w-record\">" + lines.map(function (l) {
-          return "<div class=\"w-record-row\"><span>&bull;</span><span style=\"text-align:left;font-weight:400\">" + renderInline(l.replace(/^[-*]\s+/, "")) + "</span></div>";
-        }).join("") + "</div>";
-      }
-      return "<p class=\"w-p\">" + renderInline(trimmed) + "</p>";
-    }).join("");
-  }
-
-  function updatePanLabels() {
-    if (!wbDial) return;
-    Array.prototype.forEach.call(wbDial.querySelectorAll(".w-pan-card"), function (card) {
-      var scroller = card.querySelector(".w-math-scroll, .w-code-scroll");
-      var btn = card.querySelector("[data-pan-box]");
-      if (!scroller || !btn) return;
-      var maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
-      if (maxScroll <= 4) { btn.textContent = "Fits dial"; btn.disabled = true; }
-      else { btn.disabled = false; btn.textContent = scroller.scrollLeft > maxScroll - 8 ? "<- Reset pan" : "Pan ->"; }
-    });
-  }
-
-  if (wbDial) {
-    wbDial.addEventListener("click", function (e) {
-      var btn = e.target.closest ? e.target.closest("[data-pan-box]") : null;
-      if (!btn || btn.disabled) return;
-      var card = btn.closest(".w-pan-card");
-      var scroller = card ? card.querySelector(".w-math-scroll, .w-code-scroll") : null;
-      if (!scroller) return;
-      var maxScroll = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
-      var targetLeft = scroller.scrollLeft > maxScroll - 8 ? 0 : Math.min(maxScroll, scroller.scrollLeft + Math.max(84, Math.round(scroller.clientWidth * 0.72)));
-      if (typeof scroller.scrollTo === "function") scroller.scrollTo({ left: targetLeft, behavior: reduceMotion ? "auto" : "smooth" });
-      else scroller.scrollLeft = targetLeft;
-      window.setTimeout(updatePanLabels, reduceMotion ? 10 : 260);
-    });
-    var panDrag = null;
-    wbDial.addEventListener("pointerdown", function (e) {
-      var scroller = e.target.closest ? e.target.closest(".w-math-scroll, .w-code-scroll") : null;
-      if (!scroller) return;
-      panDrag = { el: scroller, startX: e.clientX, startLeft: scroller.scrollLeft };
-    });
-    window.addEventListener("pointermove", function (e) {
-      if (!panDrag) return;
-      panDrag.el.scrollLeft = panDrag.startLeft - (e.clientX - panDrag.startX);
-      updatePanLabels();
-    });
-    window.addEventListener("pointerup", function () { panDrag = null; });
-    window.addEventListener("pointercancel", function () { panDrag = null; });
-    window.setTimeout(updatePanLabels, 40);
-  }
-
-  function updateStreamTelemetry() {
-    if (streamPerfKv) streamPerfKv.textContent = streamDeltas + " -> " + streamParses;
-    if (streamFollowKv) streamFollowKv.textContent = "follow:" + (streamFollow ? "true" : "false");
-  }
-
-  function cancelStreamTimer() {
-    if (streamTimer) { window.clearTimeout(streamTimer); streamTimer = null; }
-  }
-
-  function finishStream(stoppedEarly) {
-    cancelStreamTimer();
-    var text = STREAM_PRESETS[streamIdx].text.slice(0, streamPos);
-    var html = simpleBlocksHtml(text);
-    if (stoppedEarly) html += "<div class=\"w-banner\">Stopped · partial answer kept</div>";
-    if (wbDial) {
-      wbDial.innerHTML = html;
-      if (streamFollow) wbDial.scrollTop = wbDial.scrollHeight;
-    }
-    if (streamStatusText) {
-      streamStatusText.textContent = stoppedEarly
-        ? "Stopped at " + streamPos + " of " + STREAM_PRESETS[streamIdx].text.length + " chars; partial text saved in Room."
-        : "Terminal SSE event verified (" + STREAM_PRESETS[streamIdx].text.length + " chars).";
-    }
-    streamStartBtn.disabled = false;
-    streamStartBtn.textContent = "Restart stream";
-    streamPauseBtn.disabled = true;
-    streamPauseBtn.textContent = "Pause";
-    streamStopBtn.disabled = true;
-    streamScrollUpBtn.disabled = true;
-    updateStreamTelemetry();
-  }
-
-  function tickStream() {
-    if (streamPaused) return;
-    var full = STREAM_PRESETS[streamIdx].text;
-    if (reduceMotion) {
-      streamDeltas += Math.ceil(full.length / 8);
-      streamParses += 1;
-      streamPos = full.length;
-      finishStream(false);
-      return;
-    }
-    var burst = 3;
-    streamDeltas += burst;
-    streamParses += 1;
-    streamPos = Math.min(full.length, streamPos + 14);
-    if (wbDial) {
-      wbDial.innerHTML = simpleBlocksHtml(full.slice(0, streamPos));
-      if (streamFollow) wbDial.scrollTop = wbDial.scrollHeight;
-    }
-    updateStreamTelemetry();
-    if (streamPos >= full.length) {
-      finishStream(false);
-      return;
-    }
-    streamTimer = window.setTimeout(tickStream, 95);
-  }
-
-  function startStream() {
-    cancelStreamTimer();
-    streamPos = 0;
-    streamDeltas = 0;
-    streamParses = 0;
-    streamFollow = true;
-    streamPaused = false;
-    if (wbJumpBtn) wbJumpBtn.hidden = true;
-    if (wbDial) { wbDial.innerHTML = ""; wbDial.scrollTop = 0; }
-    streamStartBtn.disabled = true;
-    streamPauseBtn.disabled = false;
-    streamPauseBtn.textContent = "Pause";
-    streamStopBtn.disabled = false;
-    streamScrollUpBtn.disabled = false;
-    if (streamStatusText) streamStatusText.textContent = "Streaming " + STREAM_PRESETS[streamIdx].name + "...";
-    tickStream();
-  }
-
-  presetBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      streamIdx = parseInt(btn.getAttribute("data-preset"), 10) || 0;
-      presetBtns.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
-      cancelStreamTimer();
-      streamPos = 0;
-      streamDeltas = 0;
-      streamParses = 0;
-      streamFollow = true;
-      streamPaused = false;
-      if (wbJumpBtn) wbJumpBtn.hidden = true;
-      if (wbDial) wbDial.innerHTML = simpleBlocksHtml(STREAM_PRESETS[streamIdx].text);
-      streamStartBtn.disabled = false;
-      streamStartBtn.textContent = "Start stream";
-      streamPauseBtn.disabled = true;
-      streamStopBtn.disabled = true;
-      streamScrollUpBtn.disabled = true;
-      if (streamStatusText) streamStatusText.textContent = "Loaded " + STREAM_PRESETS[streamIdx].name + " (" + STREAM_PRESETS[streamIdx].text.length + " chars). Press Start stream to replay.";
-      updateStreamTelemetry();
-    });
-  });
-
-  if (streamStartBtn) streamStartBtn.addEventListener("click", startStream);
-  if (streamPauseBtn) {
-    streamPauseBtn.addEventListener("click", function () {
-      streamPaused = !streamPaused;
-      streamPauseBtn.textContent = streamPaused ? "Resume" : "Pause";
-      if (streamStatusText) streamStatusText.textContent = streamPaused ? "Stream paused by user." : "Streaming resumed.";
-      if (!streamPaused) tickStream();
-    });
-  }
-  if (streamStopBtn) streamStopBtn.addEventListener("click", function () { finishStream(true); });
-  if (streamScrollUpBtn) {
-    streamScrollUpBtn.addEventListener("click", function () {
-      streamFollow = false;
-      if (wbDial) wbDial.scrollTop = 0;
-      if (wbJumpBtn) wbJumpBtn.hidden = false;
-      updateStreamTelemetry();
-    });
-  }
-  if (wbJumpBtn) {
-    wbJumpBtn.addEventListener("click", function () {
-      streamFollow = true;
-      if (wbDial) wbDial.scrollTop = wbDial.scrollHeight;
-      wbJumpBtn.hidden = true;
-      updateStreamTelemetry();
-    });
-  }
-
-  /* Verbatim values/strings.xml & values-in/strings.xml wire resolution */
-  var WIRE_SCENARIOS = {
-    "TRUNCATED": {
-      frame: "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"max_tokens\"}}\nevent: message_stop",
-      en: "Answer ended early and may be incomplete.",
-      id: "Jawaban berhenti lebih awal dan mungkin tidak lengkap."
-    },
-    "PROTOCOL|partial": {
-      frame: "data: {\"choices\":[{\"delta\":{\"content\":\"Partial\"}}]}\n[TCP socket closed before terminal finish_reason]",
-      en: "Stream interrupted or unsupported. Partial answer kept.",
-      id: "Stream terputus atau tidak didukung. Jawaban sebagian disimpan."
-    },
-    "INVALID_CREDENTIAL": {
-      frame: "HTTP 400 Bad Request -> details[0].reason = API_KEY_INVALID",
-      en: "API key rejected. Check your key.",
-      id: "API key ditolak. Periksa key Anda."
-    },
-    "ANSWER_NOT_SAVED": {
-      frame: "Room dao.finish() failed -> FailureToken.ANSWER_NOT_SAVED (pendingSave active)",
-      en: "Answer not saved. Keep app open; Copy unsaved answer or Retry saving. New chat/send blocked until saved.",
-      id: "Jawaban belum tersimpan. Biarkan aplikasi terbuka; Salin jawaban belum tersimpan atau Coba simpan lagi. Chat baru/kirim diblokir sampai tersimpan."
-    }
-  };
-
-  var wireKey = "TRUNCATED";
-  var wireLang = "en";
-  var wireFramePre = document.getElementById("wireFramePre");
-  var wireResolvedText = document.getElementById("wireResolvedText");
-  var wireBtns = Array.prototype.slice.call(document.querySelectorAll("[data-wire]"));
-  var langBtns = Array.prototype.slice.call(document.querySelectorAll("[data-lang]"));
-
-  function renderWire() {
-    var d = WIRE_SCENARIOS[wireKey] || WIRE_SCENARIOS["TRUNCATED"];
-    if (wireFramePre) wireFramePre.textContent = d.frame;
-    if (wireResolvedText) wireResolvedText.textContent = (wireLang === "id" ? "in-ID: " : "EN: ") + d[wireLang];
-    wireBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-wire") === wireKey ? "true" : "false"); });
-    langBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-lang") === wireLang ? "true" : "false"); });
-  }
-  wireBtns.forEach(function (b) {
-    b.addEventListener("click", function () { wireKey = b.getAttribute("data-wire"); renderWire(); });
-  });
-  langBtns.forEach(function (b) {
-    b.addEventListener("click", function () { wireLang = b.getAttribute("data-lang"); renderWire(); });
-  });
-  renderWire();
-
-  /* 6. Workbench Tablist */
-  var wbTabs = Array.prototype.slice.call(document.querySelectorAll(".wb-tabs [role='tab']"));
-  var wbPanels = Array.prototype.slice.call(document.querySelectorAll(".wb-panel[role='tabpanel']"));
-  function activateWbTab(tab, focusTab) {
-    var targetId = tab.getAttribute("data-tab");
-    wbTabs.forEach(function (t) {
-      var active = t === tab;
-      t.setAttribute("aria-selected", active ? "true" : "false");
-      t.setAttribute("tabindex", active ? "0" : "-1");
-    });
-    wbPanels.forEach(function (p) { p.hidden = p.id !== targetId; });
-    if (targetId === "panelReader") {
-      cancelStreamTimer();
-      var activeSceneBtn = document.querySelector("[data-scene][aria-pressed='true']");
-      renderScene(activeSceneBtn ? activeSceneBtn.getAttribute("data-scene") : "math");
-    } else if (wbDial) {
-      wbDial.innerHTML = simpleBlocksHtml(STREAM_PRESETS[streamIdx].text);
-    }
-    if (focusTab) tab.focus();
-  }
-  wbTabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { activateWbTab(tab, false); });
-    tab.addEventListener("keydown", function (e) {
-      var next = null;
-      if (e.key === "ArrowRight") next = (i + 1) % wbTabs.length;
-      else if (e.key === "ArrowLeft") next = (i - 1 + wbTabs.length) % wbTabs.length;
-      else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = wbTabs.length - 1;
-      if (next !== null) { e.preventDefault(); activateWbTab(wbTabs[next], true); }
-    });
-  });
-
-  /* 7. 6-Stage Architecture Pipeline */
-  var PIPELINE_STAGES = [
-    {
-      title: "Stage 1: Voice & Gboard entry",
-      desc: "MainActivity preserves full TextFieldValue selection and composition spans across Gboard input and launches Android's speech recognizer with VoiceLanguage locale tags. Back-exiting the composer writes the draft into Room v3 so process death never drops half-typed prompts.",
-      symbols: ["MainActivity", "VoiceLanguage", "TextFieldValue", "ChatViewModel"],
-      kv: [
-        ["Touch targets", "48 dp (96 px @ 320 dpi)"],
-        ["Draft persistence", "Back-exit Room v3"],
-        ["Composition state", "Full selection kept"]
-      ]
-    },
-    {
-      title: "Stage 2: Room v3 atomic persistence & linear history",
-      desc: "ChatDatabase v3 stores provider-neutral USER/ASSISTANT raw Markdown alongside profile ID and model ID provenance. Send commits the prompt and clears the saved draft in one transaction; editing an earlier message replaces that row and deletes trailing turns linearly.",
-      symbols: ["ChatDatabase", "StoredMessage", "SearchQuery", "ChatViewModel"],
-      kv: [
-        ["5,000-msg upgrade", "286.48 ms (v2 -> v3)"],
-        ["Search P50 / P95", "0.53 ms / 4.15 ms"],
-        ["Edit model", "Linear replace + truncate"]
-      ]
-    },
-    {
-      title: "Stage 3: Four explicit SSE wire adapters",
-      desc: "NiroApplication routes each profile directly to OpenAiProvider, OpenAiCompatibleProvider, GeminiProvider, or AnthropicProvider. SecretStore decrypts the API key in memory with Keystore AES-256-GCM; adapters cancel OkHttp calls on Stop and require an explicit terminal SSE event.",
-      symbols: ["ProviderContract", "ProviderHttp", "SecretStore", "FailureToken"],
-      kv: [
-        ["Credential crypto", "AES-256-GCM + ref AAD"],
-        ["Stream checkpoint", "400 ms (NonCancellable)"],
-        ["Error mapping", "12 FailureTokens (EN/ID)"]
-      ]
-    },
-    {
-      title: "Stage 4: 16 ms coalescer & confined prefix cache",
-      desc: "StreamParse.coalesceDelayMs throttles incoming token bursts to a 16 ms window while clamping backwards wall-clock steps to zero wait. ResponseParser.parseIncremental reuses an immutable parsed prefix inside streamPrefixCache, strictly confined to single-flight parseDispatcher.",
-      symbols: ["StreamParse", "ResponseParser", "parseIncremental", "parseDispatcher"],
-      kv: [
-        ["Coalesce window", "16 ms throttle"],
-        ["4 KB parse P95", "1.080 ms (3,755 B cached)"],
-        ["Retained chats", "MAX_RETAINED = 3"]
-      ]
-    },
-    {
-      title: "Stage 5: Bounded lazy RenderUnits & JLaTeXMath guard",
-      desc: "RenderUnit expands long fenced code blocks every 24 lines and unwraps multi-column tables into one lazy item per row. NativeMathGuard blocks \\input, \\def, and unbalanced braces before NativeMathRenderer typesets bitmaps bounded by pixels and readability floor.",
-      symbols: ["RenderUnit", "NativeMathGuard", "NativeMathRenderer", "DocumentBlock"],
-      kv: [
-        ["Code / table chunk", "24 lines / 1 row per unit"],
-        ["Math bitmap cap", "16,384 x 1,024 (3M px)"],
-        ["Scale / LRU cache", "MIN_SCALE 0.5f / 8 bitmaps"]
-      ]
-    },
-    {
-      title: "Stage 6: 466 px circular safe chord & TalkBack order",
-      desc: "ReaderList and ReaderAnchor track block-level scroll position inside circular screen insets at both 466 px and 384 px. Scrolling up pauses auto-follow and surfaces a Latest jump pill instead of pulling the reader down; TalkBack traverses Menu -> Reader -> Footer.",
-      symbols: ["ReaderList", "ReaderAnchor", "ContentBlock", "MainActivity"],
-      kv: [
-        ["Reference dial", "466 x 466 & 384 x 384 px"],
-        ["Signed scroll jank", "2.92% AVD / 1.18% HW"],
-        ["TalkBack traversal", "Menu -> Reader -> Footer"]
-      ]
-    }
-  ];
-
-  var pipeTabs = Array.prototype.slice.call(document.querySelectorAll("[data-pipe]"));
-  var pipePanel = document.getElementById("pipePanel");
-  var pipeTitle = document.getElementById("pipeTitle");
-  var pipeDesc = document.getElementById("pipeDesc");
-  var pipeSymbols = document.getElementById("pipeSymbols");
-  var pipeKv = document.getElementById("pipeKv");
-
-  function renderPipelineStage(idx, focusTab) {
-    var st = PIPELINE_STAGES[idx] || PIPELINE_STAGES[0];
-    if (pipeTitle) pipeTitle.textContent = st.title;
-    if (pipeDesc) pipeDesc.textContent = st.desc;
-    if (pipeSymbols) {
-      pipeSymbols.innerHTML = st.symbols.map(function (sym) {
-        return "<code class=\"symbol-tag\">" + escapeHtml(sym) + "</code>";
-      }).join("");
-    }
-    if (pipeKv) {
-      pipeKv.innerHTML = st.kv.map(function (pair) {
-        return "<div><dt>" + escapeHtml(pair[0]) + "</dt><dd>" + escapeHtml(pair[1]) + "</dd></div>";
-      }).join("");
-    }
-    if (pipePanel) pipePanel.setAttribute("aria-labelledby", "pipeTab" + idx);
-    pipeTabs.forEach(function (t, i) {
-      var active = i === idx;
-      t.setAttribute("aria-selected", active ? "true" : "false");
-      t.setAttribute("tabindex", active ? "0" : "-1");
-    });
-    if (focusTab && pipeTabs[idx]) pipeTabs[idx].focus();
-  }
-  pipeTabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { renderPipelineStage(i, false); });
-    tab.addEventListener("keydown", function (e) {
-      var next = null;
-      if (e.key === "ArrowRight") next = (i + 1) % pipeTabs.length;
-      else if (e.key === "ArrowLeft") next = (i - 1 + pipeTabs.length) % pipeTabs.length;
-      else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = pipeTabs.length - 1;
-      if (next !== null) { e.preventDefault(); renderPipelineStage(next, true); }
-    });
-  });
-  renderPipelineStage(0, false);
-
-  /* 8. 4-Step Private-LAN Phone Pairing Walkthrough */
-  var PAIR_STEPS = [
-    {
-      title: "1. 120 s Private-LAN HTTPS, Open on phone & QR",
-      desc: "PairingServer binds strictly to the advertised private LAN interface (never 0.0.0.0) with a per-session SelfSignedCert so phone browsers unlock WebCrypto crypto.subtle. Launch the URL on a paired phone via 1-tap Open on phone (PhoneLauncher RemoteActivityHelper), bezel-safe QR canvas, or typed URL, and fetch models over POST /<CAP>/models.",
-      kv: [
-        ["Session TTL", "120,000 ms (120 s)"],
-        ["Handoff", "Open on phone / QR / URL"],
-        ["Socket bind", "Private LAN IP only"]
-      ]
-    },
-    {
-      title: "2. Ephemeral ECDH P-256 + 128-bit token AAD",
-      desc: "Phone browser and watch mint fresh secp256r1 key pairs (separate from the TLS certificate key). The browser encrypts the JSON credential payload with AES-GCM using the 16-byte (128-bit) capability URL path token as Associated Data (updateAAD), blocking cross-session replay.",
-      kv: [
-        ["Key agreement", "ECDH P-256 (secp256r1)"],
-        ["Token AAD", "128-bit (16 B) random"],
-        ["IV length", "12-byte GCM nonce"]
-      ]
-    },
-    {
-      title: "3. Concurrency caps, CAS burn & Keystore commit",
-      desc: "PairingServer bounds concurrency to 8 in-flight handler threads (32-slot accept backlog) and a 16 KiB body cap, returning generic 400 on malformed payloads and using compareAndSet(false, true) so replay attempts get 401. SecretStore encrypts the key under Android Keystore AES-256-GCM before atomic file commit.",
-      kv: [
-        ["Request limits", "Max 8 reqs / 16 KiB cap"],
-        ["Replay defense", "CAS single-use burn"],
-        ["Storage path", "noBackupFilesDir + fsync"]
-      ]
-    },
-    {
-      title: "4. Listener teardown & fail-closed zeroing",
-      desc: "Immediately after payload handoff, screen exit, or 120 s timeout (plus grace window returning HTTP 410), PairingServer.close() closes every live client socket. Shared ECDH secret and plaintext byte arrays are wiped via fill(0) in finally blocks while FLAG_SECURE and allowBackup=\"false\" stay enforced.",
-      kv: [
-        ["Memory wipe", "shared.fill(0) / plain.fill(0)"],
-        ["Screen guard", "FLAG_SECURE active"],
-        ["Backup policy", "allowBackup=\"false\""]
-      ]
-    }
-  ];
-
-  var pairTabs = Array.prototype.slice.call(document.querySelectorAll("[data-pair]"));
-  var pairPanel = document.getElementById("pairPanel");
-  var pairTitle = document.getElementById("pairTitle");
-  var pairDesc = document.getElementById("pairDesc");
-  var pairKv = document.getElementById("pairKv");
-
-  function renderPairStep(idx, focusTab) {
-    var st = PAIR_STEPS[idx] || PAIR_STEPS[0];
-    if (pairTitle) pairTitle.textContent = st.title;
-    if (pairDesc) pairDesc.textContent = st.desc;
-    if (pairKv) {
-      pairKv.innerHTML = st.kv.map(function (pair) {
-        return "<div><dt>" + escapeHtml(pair[0]) + "</dt><dd>" + escapeHtml(pair[1]) + "</dd></div>";
-      }).join("");
-    }
-    if (pairPanel) pairPanel.setAttribute("aria-labelledby", "pairTab" + idx);
-    pairTabs.forEach(function (t, i) {
-      var active = i === idx;
-      t.setAttribute("aria-selected", active ? "true" : "false");
-      t.setAttribute("tabindex", active ? "0" : "-1");
-    });
-    if (focusTab && pairTabs[idx]) pairTabs[idx].focus();
-  }
-  pairTabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { renderPairStep(i, false); });
-    tab.addEventListener("keydown", function (e) {
-      var next = null;
-      if (e.key === "ArrowRight") next = (i + 1) % pairTabs.length;
-      else if (e.key === "ArrowLeft") next = (i - 1 + pairTabs.length) % pairTabs.length;
-      else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = pairTabs.length - 1;
-      if (next !== null) { e.preventDefault(); renderPairStep(next, true); }
-    });
-  });
-  renderPairStep(0, false);
-
-  /* 9. Accessible Gallery Lightbox */
-  var GALLERY = [
-    { src: "screenshots/real-response.png", cap: "Mixed Markdown response rendered inside the 466 px watch safe area" },
-    { src: "screenshots/streaming-stop.png", cap: "Active streaming view with centered Stop button (dx = 0, dy = 0)" },
-    { src: "screenshots/chat-home.png", cap: "New chat home screen with 48 dp Keyboard and Voice entry controls" },
-    { src: "screenshots/code-reader.png", cap: "24-line chunked code block panning horizontally inside the circular reader" },
-    { src: "screenshots/table-record.png", cap: "Multi-column Markdown table unwrapped into vertical labelled records" },
-    { src: "screenshots/history.png", cap: "Conversation history list with escaped ASCII LIKE search across stored threads" }
-  ];
-  var lb = document.getElementById("lb");
-  var lbImg = document.getElementById("lbImg");
-  var lbCap = document.getElementById("lbCap");
-  var lbPrev = document.getElementById("lbPrev");
-  var lbNext = document.getElementById("lbNext");
-  var lbClose = document.getElementById("lbClose");
-  var lbIdx = 0;
-  var lbReturnEl = null;
-
-  function showGalleryItem(idx) {
-    lbIdx = (idx + GALLERY.length) % GALLERY.length;
-    var item = GALLERY[lbIdx];
-    if (lbImg) { lbImg.src = item.src; lbImg.alt = item.cap; }
-    if (lbCap) lbCap.textContent = (lbIdx + 1) + " / " + GALLERY.length + " · " + item.cap;
-  }
-  function openLb(idx, trigger) {
-    lbReturnEl = trigger || document.activeElement;
-    showGalleryItem(idx);
-    if (lb) { lb.classList.add("on"); lbClose.focus(); }
-  }
-  function closeLb() {
-    if (!lb || !lb.classList.contains("on")) return;
-    lb.classList.remove("on");
-    if (lbReturnEl && typeof lbReturnEl.focus === "function") lbReturnEl.focus();
-  }
-  Array.prototype.forEach.call(document.querySelectorAll("[data-lb]"), function (btn) {
-    btn.addEventListener("click", function () { openLb(parseInt(btn.getAttribute("data-lb"), 10) || 0, btn); });
-  });
-  if (lbPrev) lbPrev.addEventListener("click", function () { showGalleryItem(lbIdx - 1); });
-  if (lbNext) lbNext.addEventListener("click", function () { showGalleryItem(lbIdx + 1); });
-  if (lbClose) lbClose.addEventListener("click", closeLb);
-  if (lb) {
-    lb.addEventListener("click", function (e) { if (e.target === lb) closeLb(); });
-    lb.addEventListener("keydown", function (e) {
-      if (e.key === "ArrowLeft") { e.preventDefault(); showGalleryItem(lbIdx - 1); }
-      else if (e.key === "ArrowRight") { e.preventDefault(); showGalleryItem(lbIdx + 1); }
-      else if (e.key === "Tab") {
-        var focusables = [lbPrev, lbClose, lbNext];
-        var pos = focusables.indexOf(document.activeElement);
-        e.preventDefault();
-        if (e.shiftKey) focusables[(pos <= 0 ? focusables.length : pos) - 1].focus();
-        else focusables[(pos + 1) % focusables.length].focus();
-      }
-    });
-  }
-
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") {
-      if (lb && lb.classList.contains("on")) closeLb();
-      else if (mobileNav && !mobileNav.hidden) closeDrawer(true);
-    }
-  });
-
-  /* 10. Evidence Ledger Scope + Text Filter */
-  var activeScope = "all";
-  var scopeBtns = Array.prototype.slice.call(document.querySelectorAll("[data-scope]"));
-  var evidenceSearch = document.getElementById("evidenceSearch");
-  var evidenceRows = Array.prototype.slice.call(document.querySelectorAll("#evidenceTable tbody tr"));
-  var evidenceEmpty = document.getElementById("evidenceEmpty");
-  var evidenceResetBtn = document.getElementById("evidenceResetBtn");
-
-  function filterEvidence() {
-    var q = evidenceSearch ? evidenceSearch.value.trim().toLowerCase() : "";
-    var visible = 0;
-    evidenceRows.forEach(function (tr) {
-      var cat = tr.getAttribute("data-cat") || "";
-      var scopeMatch = activeScope === "all" || cat.indexOf(activeScope) !== -1;
-      var textMatch = !q || tr.textContent.toLowerCase().indexOf(q) !== -1;
-      var show = scopeMatch && textMatch;
-      tr.hidden = !show;
-      if (show) visible++;
-    });
-    if (evidenceEmpty) evidenceEmpty.hidden = visible > 0;
-  }
-  scopeBtns.forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      activeScope = btn.getAttribute("data-scope") || "all";
-      scopeBtns.forEach(function (b) { b.setAttribute("aria-pressed", b === btn ? "true" : "false"); });
-      filterEvidence();
-    });
-  });
-  if (evidenceSearch) evidenceSearch.addEventListener("input", filterEvidence);
-  if (evidenceResetBtn) {
-    evidenceResetBtn.addEventListener("click", function () {
-      activeScope = "all";
-      if (evidenceSearch) evidenceSearch.value = "";
-      scopeBtns.forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-scope") === "all" ? "true" : "false"); });
-      filterEvidence();
-      if (evidenceSearch) evidenceSearch.focus();
-    });
-  }
-
-  /* 11. Install Tabs & Copy Buttons */
-  var itabs = Array.prototype.slice.call(document.querySelectorAll("[data-itab]"));
-  var ipanels = Array.prototype.slice.call(document.querySelectorAll(".ipanel[role='tabpanel']"));
-  function activateItab(tab, focusTab) {
-    var targetId = tab.getAttribute("data-itab");
-    itabs.forEach(function (t) {
-      var active = t === tab;
-      t.setAttribute("aria-selected", active ? "true" : "false");
-      t.setAttribute("tabindex", active ? "0" : "-1");
-    });
-    ipanels.forEach(function (p) { p.hidden = p.id !== targetId; });
-    if (focusTab) tab.focus();
-  }
-  itabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { activateItab(tab, false); });
-    tab.addEventListener("keydown", function (e) {
-      var next = null;
-      if (e.key === "ArrowRight") next = (i + 1) % itabs.length;
-      else if (e.key === "ArrowLeft") next = (i - 1 + itabs.length) % itabs.length;
-      else if (e.key === "Home") next = 0;
-      else if (e.key === "End") next = itabs.length - 1;
-      if (next !== null) { e.preventDefault(); activateItab(itabs[next], true); }
-    });
-  });
-
-  var copyLive = document.getElementById("copyLive");
-  Array.prototype.forEach.call(document.querySelectorAll("[data-copy]"), function (btn) {
-    btn.addEventListener("click", function () {
-      var src = document.getElementById(btn.getAttribute("data-copy"));
-      if (!src) return;
-      var text = src.textContent;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(function () {});
-      }
-      btn.textContent = "Copied";
-      if (copyLive) copyLive.textContent = "Command copied to clipboard.";
-      window.setTimeout(function () { btn.textContent = "Copy"; }, 1800);
-    });
-  });
-})();
-</script>
+  </footer>
 </body>
 </html>

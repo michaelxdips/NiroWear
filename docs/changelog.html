@@ -1,637 +1,373 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en" data-theme="light">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NiroWear: Changelog</title>
-<meta name="description" content="Release history for NiroWear, recording artifact digests and verified test gates for each cut.">
-<meta name="color-scheme" content="light dark">
-<link rel="icon" href="branding/nirowear-mark.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
-<style>
-:root{
-  --bg:#F3F1EA;
-  --surface:#E7E3D7;
-  --card:#FAF9F5;
-  --ink:#101418;
-  --muted:#49525B;
-  --border:#707A84;
-  --hairline:#D4CFC2;
-  --accent:#0B5D51;
-  --accent-hover:#08473E;
-  --accent-ink:#FFFFFF;
-  --amber:#924C06;
-  --font-display:"Fraunces",Georgia,"Times New Roman",serif;
-  --font-body:"Plus Jakarta Sans","Segoe UI",system-ui,-apple-system,sans-serif;
-  --font-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
-  --r-sm:6px;
-}
-html[data-theme="dark"]{
-  --bg:#0A0D11;
-  --surface:#12171E;
-  --card:#141A21;
-  --ink:#EEF2F0;
-  --muted:#9BA5AE;
-  --border:#66737F;
-  --hairline:#26303B;
-  --accent:#7EE6CC;
-  --accent-hover:#9EEEDD;
-  --accent-ink:#081412;
-  --amber:#F2B45A;
-}
-*,*::before,*::after{box-sizing:border-box}
-html{scroll-padding-top:76px}
-body{
-  margin:0;
-  background:var(--bg);
-  color:var(--ink);
-  font-family:var(--font-body);
-  font-size:17px;
-  line-height:1.62;
-  -webkit-font-smoothing:antialiased;
-}
-a{color:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
-a:hover{color:var(--accent-hover)}
-a[href],button{cursor:pointer}
-:where(a,button):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
-h1,h2,h3{font-family:var(--font-display);font-weight:700;letter-spacing:-.025em;line-height:1.1;margin:0;text-wrap:balance}
-p{margin:0 0 1rem;max-width:65ch}
-p:last-child{margin-bottom:0}
-
-.skip{position:absolute;left:-9999px;top:0;z-index:200;background:var(--accent);color:var(--accent-ink);padding:10px 16px;font-family:var(--font-mono);font-size:13px;text-decoration:none;border-radius:var(--r-sm)}
-.skip:focus{left:12px;top:12px}
-
-.masthead{
-  position:sticky;top:0;z-index:50;
-  background:var(--bg);
-  border-bottom:1px solid var(--hairline);
-}
-.masthead-in{
-  max-width:980px;margin:0 auto;padding:0 24px;
-  min-height:62px;display:flex;align-items:center;gap:18px;
-}
-.brand{
-  display:flex;align-items:center;gap:10px;
-  font-family:var(--font-display);font-weight:700;font-size:19px;
-  color:var(--ink);text-decoration:none;letter-spacing:-.02em;flex-shrink:0;
-}
-.brand:hover{color:var(--accent)}
-.brand img{border-radius:7px}
-.masthead nav{margin-left:auto;display:flex;align-items:center;gap:14px;font-family:var(--font-mono);font-size:12.5px}
-.masthead nav a{color:var(--muted);text-decoration:none;padding:8px 4px;white-space:nowrap}
-.masthead nav a:hover,.masthead nav a[aria-current="page"]{color:var(--ink)}
-.masthead nav a[aria-current="page"]{text-decoration:underline;text-underline-offset:5px;color:var(--accent)}
-.tbtn{
-  appearance:none;background:var(--card);border:1px solid var(--border);
-  color:var(--ink);min-height:40px;padding:7px 12px;
-  display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
-  font-family:var(--font-mono);font-size:12px;font-weight:500;border-radius:var(--r-sm);white-space:nowrap;
-}
-.tbtn:hover{border-color:var(--ink);background:var(--surface)}
-
-.wrap{max-width:980px;margin:0 auto;padding:0 24px}
-.head{padding:52px 0 34px;border-bottom:1px solid var(--hairline)}
-.kicker{
-  font-family:var(--font-mono);font-size:12px;color:var(--muted);margin:0 0 12px;
-  display:flex;align-items:center;gap:10px;
-}
-.kicker::before{content:"";width:20px;height:1px;background:var(--border);display:inline-block}
-.head h1{font-size:clamp(2.1rem,4.4vw,3.1rem);margin-bottom:14px}
-.head p{color:var(--muted);font-size:17px}
-.head .meta{font-family:var(--font-mono);font-size:12.5px;color:var(--muted);margin-top:18px}
-
-.release{
-  padding:44px 0;border-bottom:1px solid var(--hairline);
-  display:grid;grid-template-columns:170px minmax(0,1fr);gap:24px 36px;align-items:start;
-}
-.release:last-of-type{border-bottom:0}
-.rside{position:sticky;top:84px}
-.rver{
-  font-family:var(--font-mono);font-weight:700;font-size:23px;
-  line-height:1.1;display:block;font-variant-numeric:tabular-nums;color:var(--ink);
-}
-.rdate{font-family:var(--font-mono);font-size:12px;color:var(--muted);display:block;margin-top:6px}
-.rtag{
-  display:inline-block;margin-top:10px;font-family:var(--font-mono);
-  font-size:11px;font-weight:600;color:var(--accent-ink);background:var(--accent);
-  padding:3px 9px;border-radius:var(--r-sm);
-}
-
-.rbody h2{font-size:clamp(1.25rem,2.4vw,1.6rem);margin-bottom:14px;letter-spacing:-.02em}
-.rbody h3{font-size:1.08rem;margin:22px 0 10px}
-.rbody > p{color:var(--muted);font-size:16px}
-.rbody strong{color:var(--ink)}
-.rbody ul{margin:0 0 18px;padding-left:20px;color:var(--muted);font-size:15.5px}
-.rbody li{margin-bottom:8px}
-.rbody li strong{color:var(--ink);font-weight:600}
-.rbody code{
-  font-family:var(--font-mono);font-size:.86em;
-  background:var(--surface);padding:2px 5px;border-radius:3px;
-  color:var(--ink);overflow-wrap:anywhere;
-}
-
-.ident{border:1px solid var(--border);background:var(--card);margin:20px 0 0;border-radius:var(--r-sm);overflow:hidden}
-.ident div{
-  display:grid;grid-template-columns:130px minmax(0,1fr);gap:4px 16px;
-  padding:9px 14px;border-bottom:1px solid var(--hairline);
-  font-family:var(--font-mono);font-size:12px;
-}
-.ident div:last-child{border-bottom:0}
-.ident dt{color:var(--muted);font-weight:600}
-.ident dd{margin:0;color:var(--ink);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-
-.gate{width:100%;border-collapse:collapse;font-family:var(--font-mono);font-size:12px;margin-top:20px}
-.gate th{
-  text-align:left;font-size:11.5px;color:var(--muted);font-weight:600;
-  padding:0 12px 8px 0;border-bottom:1px solid var(--border);
-}
-.gate td{padding:9px 12px 9px 0;border-bottom:1px solid var(--hairline);vertical-align:top;color:var(--ink)}
-.gate td:first-child{color:var(--muted);width:34%}
-.gate tr:last-child td{border-bottom:0}
-
-.note{
-  margin-top:18px;font-family:var(--font-mono);font-size:12px;line-height:1.65;
-  color:var(--muted);border-left:3px solid var(--amber);padding-left:14px;max-width:68ch;
-}
-
-.colophon{border-top:1px solid var(--hairline);padding:36px 0 56px}
-.colophon .fine{font-family:var(--font-mono);font-size:12px;line-height:1.75;color:var(--muted);max-width:74ch}
-
-@media (max-width:760px){
-  .wrap,.masthead-in{padding:0 16px}
-  .masthead-in{gap:10px}
-  .masthead nav{gap:10px;font-size:12px}
-  .release{grid-template-columns:minmax(0,1fr);gap:14px;padding:34px 0}
-  .rside{position:static;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
-  .rtag{margin-top:0}
-  .ident div{grid-template-columns:minmax(0,1fr);gap:2px}
-  .masthead nav a.opt{display:none}
-  .tbtn{min-height:44px}
-  body{font-size:16px}
-}
-@media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{transition-duration:.01ms !important;animation-duration:.01ms !important}
-}
-@media print{
-  .masthead{display:none}
-  body{background:#fff;color:#000}
-  .release{break-inside:avoid}
-}
-</style>
-<script>
-(function () {
-  try {
-    var stored = localStorage.getItem("nirowear-scheme");
-    if (stored === "dark" || stored === "light") {
-      document.documentElement.setAttribute("data-theme", stored);
-    } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-      document.documentElement.setAttribute("data-theme", "dark");
-    }
-  } catch (e) {}
-})();
-</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Release Changelog | NiroWear</title>
+  <meta name="description" content="Complete chronological release ledger for NiroWear on Wear OS, synced with verified release tags, SHA-256 digests, and hardware test metrics." />
+  <link rel="canonical" href="https://michaelxdips.github.io/NiroWear/changelog.html" />
+  <link rel="icon" type="image/png" href="branding/nirowear-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("nirowear-theme");
+        var dark = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="assets/site.css" />
+  <script defer src="assets/site.js"></script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to content</a>
+  <a class="skip-link" href="#main-content">Skip to release ledger</a>
 
-<header class="masthead">
-  <div class="masthead-in">
-    <a class="brand" href="index.html">
-      <img src="branding/nirowear-icon.png" width="28" height="28" alt="">
-      <span>NiroWear</span>
-    </a>
-    <nav aria-label="Primary">
-      <a href="index.html">Overview</a>
-      <a href="index.html#workbench" class="opt">Workbench</a>
-      <a href="index.html#pipeline" class="opt">Pipeline</a>
-      <a href="index.html#evidence" class="opt">Evidence</a>
-      <a href="changelog.html" aria-current="page">Changelog</a>
-      <a href="https://github.com/michaelxdips/NiroWear">GitHub</a>
-      <button class="tbtn" type="button" id="theme" aria-pressed="false">Dark mode</button>
-    </nav>
-  </div>
-</header>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand-link" href="index.html">
+        <img
+          class="brand-mark-img"
+          src="branding/nirowear-mark-reversed.svg"
+          data-light-src="branding/nirowear-mark-reversed.svg"
+          data-dark-src="branding/nirowear-mark.svg"
+          width="28"
+          height="28"
+          alt="NiroWear mark"
+        />
+        <span>NiroWear</span>
+      </a>
 
-<main class="wrap" id="main">
+      <nav class="desktop-nav" aria-label="Primary">
+        <a class="nav-link" href="index.html#reader">Reader</a>
+        <a class="nav-link" href="index.html#security">Security</a>
+        <a class="nav-link" href="index.html#evidence">Evidence</a>
+        <a class="nav-link" href="changelog.html" aria-current="page">Changelog</a>
+      </nav>
 
-  <div class="head">
-    <p class="kicker">Release archive · Signed APK ledger</p>
-    <h1>Changelog</h1>
-    <p>
-      Published builds in reverse chronological order, recording the artifact identity and the tests actually run for each cut.
-    </p>
-    <p class="meta">Synced to tag v0.3.6 and main · Updated 2026-11-28</p>
-  </div>
+      <div class="header-controls">
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
+          Dark dial
+        </button>
+        <a class="btn btn-primary header-install" href="index.html#install">Install v0.4.0</a>
+        <button
+          id="menu-toggle"
+          class="menu-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="mobile-drawer"
+        >
+          Menu
+        </button>
+      </div>
+    </div>
 
-  <!-- 0.3.6 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.6</span>
-      <span class="rdate">2026-11-28</span>
-      <span class="rtag">Latest release</span>
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav class="container" aria-label="Mobile menu">
+        <ul class="mobile-drawer-list">
+          <li><a href="index.html">Home Overview</a></li>
+          <li><a href="index.html#reader">Document Reader</a></li>
+          <li><a href="index.html#security">BYOK and Security</a></li>
+          <li><a href="index.html#evidence">Verification Evidence</a></li>
+          <li><a href="index.html#install">Install v0.4.0 APK</a></li>
+        </ul>
+      </nav>
     </div>
-    <div class="rbody">
-      <h2>Scroll performance recovery, Wear animations, and repaired delete UX</h2>
-      <p>
-        Final <code>0.3.x</code> polish and hardening release on top of <code>0.3.5</code>, reducing idle scroll memory, adding smooth Wear-native screen and action micro-animations, and realigning History and Provider delete buttons with zero new dependencies.
-      </p>
-      <ul>
-        <li><strong>Idle memory &amp; draw-phase scroll performance (<code>WatchMetrics</code>, <code>MainActivity</code>, <code>ProviderScreen</code>):</strong> Replaced Wear M3 <code>ScrollIndicator</code> allocations with draw-phase <code>WatchScrollIndicator</code> (fades in while scrolling, 750 ms idle fade-out, round bezel arc and rectangular edge bar), hoisted reader top/bottom scrim brushes, eliminated the last Kotlin compiler warning, and expanded <code>baseline.prof</code> (<code>8,022 B</code>).</li>
-        <li><strong>Wear-native transitions &amp; micro-interactions (<code>MainActivity</code>, <code>DocumentBlock</code>):</strong> Added smooth <code>AnimatedContent</code> transitions (<code>fadeIn</code>/<code>scaleIn</code> 150 ms, <code>fadeOut</code>/<code>scaleOut</code> 110 ms), <code>AnimatedVisibility</code> on <code>Latest</code>, inline <code>Copy</code> to <code>Copied ✓</code> morphing (1,800 ms) on answer footers and fenced code headers, and a compact live clock caption on the empty Home state.</li>
-        <li><strong>Repaired &amp; realigned two-step Delete UX (<code>MainActivity</code>, <code>ProviderScreen</code>):</strong> Rebuilt History conversation deletion around centered <code>40.dp</code>-min pills inside <code>AnimatedContent</code> + <code>FlowRow</code> (<code>Delete</code> to <code>Tap again to delete</code> + <code>Cancel</code>, 5 s auto-disarm, wrapping cleanly at 384 px), centered <code>Validate</code>/<code>Save</code>/<code>Delete</code> labels in Providers with dark crimson + error tint and 5 s auto-disarm, and updated EN/ID parity to 160 + 11 entries.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>22</dd></div>
-        <div><dt>size</dt><dd>4,181,675 B</dd></div>
-        <div><dt>sha256</dt><dd>1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM &amp; localization</td><td>352 passed, 1 skipped (353 tests across 53 suites, 0 failures; opt-in <code>LiveProviderSmokeTest</code> skipped); exact 160 + 11 EN/in-ID parity</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td><code>ktlintCheck</code> 0 violations; <code>lintDebug</code> 0 errors, 0 source-code warnings (7 pinned dependency advisories); 0 Kotlin compiler warnings</td></tr>
-          <tr><td>CI &amp; multi-size QA</td><td>28/28 smoke tests (10/10 classes, 5m8s) green on Wear OS 5 API 34 (466 x 466) on PR #108; <code>nirowear-b</code> QA passed at 384x384, 466x466, and 360x402</td></tr>
-          <tr><td>Xiaomi Watch 2 HW (v0.3.6 signed)</td><td>In-place upgrade over signed <code>v0.3.5</code> (<code>0 FATAL</code>, <code>versionCode 22</code>, <code>nfc_has_nirowear=False</code>, Menu verified incl. <code>Text size</code>): cold start median <strong>564 ms</strong> (<code>WaitTime</code> 577 ms), warm <code>HOT</code> <strong>78 ms</strong> (<code>WaitTime</code> 82 ms), idle Home <strong>PSS 38,493 KB</strong> (post-Providers 51,852 KB), Providers 18-swipe <code>gfxinfo</code> <strong>494 frames, 2 janky (0.40%, legacy 0.00%)</strong> (P50 5 ms, P90/P95/P99 14 ms), <code>Thermal Status: 0</code></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </article>
+  </header>
 
-  <!-- 0.3.5 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.5</span>
-      <span class="rdate">2026-11-28</span>
-    </div>
-    <div class="rbody">
-      <h2>Adaptive multi-watch layout, redesigned phone pairing web app, and wrist usability polish</h2>
-      <p>
-        UX and adaptive display release adapting across round (384-480 px) and square Wear OS dials, maximizing readable dial area with soft edge scrims, redesigning the local Wi-Fi phone pairing web app, and shipping high-MVP wrist ergonomics with zero new dependencies.
-      </p>
-      <ul>
-        <li><strong>Multi-watch adaptive layout (<code>WatchMetrics</code>):</strong> Compute exact circular chord margins for round dials and tight margins for non-round watches, render a full-bleed <code>LazyColumn</code> framed by top/bottom fade scrims over always-visible compact controls, apply gentle <code>roundEdgeTaper</code> to short edge rows, adapt 2- vs 3-icon footer clearances, and add curved Wear Material 3 <code>ScrollIndicator</code> on Reader, History, and Providers.</li>
-        <li><strong>Redesigned phone pairing web app (<code>PAIRING_PAGE</code>):</strong> Replace the plain setup form with a self-contained dark teal mobile card UI featuring an inline SVG Thread mark, live Wi-Fi ECDH status pill, 4 provider quick-select chips synced with <code>#type</code>, API key Show/Hide and clipboard Paste, collapsible Security &amp; certificate disclosure, animated <code>Fetch models</code> spinner, and color-coded status banners.</li>
-        <li><strong>Wrist usability &amp; polish:</strong> Keep screen awake while generating, add persisted Reader Text size (Compact / Standard / Large) and Menu Quick Provider Switcher, two-tap History deletion with relative timestamps and empty state, Copy answer and fenced code-block Copy headers, NiroWear OLED teal palette, turn dividers, pulsing Thinking state, rounded Composer card, thumb-first pairing order, haptics, and 158 EN/ID + 11 renderer strings.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>21</dd></div>
-        <div><dt>size</dt><dd>4,148,043 B</dd></div>
-        <div><dt>sha256</dt><dd>c5ea10db79208050fa0694f25eb2ed6ea42900877c8c63aeab1f4ca007d6c254</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM &amp; WebCrypto JS</td><td>351 passed, 1 skipped (352 tests across 53 suites, 0 failures; opt-in <code>LiveProviderSmokeTest</code> skipped); Node v26 WebCrypto E2E pairing simulation passed</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td><code>ktlintCheck</code> 0 violations; <code>lintDebug</code> 0 errors, 0 source-code warnings (7 pinned dependency advisories)</td></tr>
-          <tr><td>CI instrumented (Wear OS 5)</td><td>10/10 classes green on Wear OS 5 API 34 (466 x 466) on PR #106 before merge</td></tr>
-          <tr><td>Xiaomi Watch 2 HW (v0.3.5 signed)</td><td>In-place upgrade over signed <code>v0.3.4</code> (<code>0 FATAL</code>, <code>versionCode 21</code>, <code>nfc_has_nirowear=False</code>, Menu verified incl. <code>Text size</code>): cold start median <strong>593 ms</strong> (<code>598, 522, 535, 593, 606 ms</code>, <code>WaitTime</code> 599 ms), warm <code>HOT</code> <strong>65 ms</strong> (<code>77, 79, 61, 63, 65 ms</code>, <code>WaitTime</code> 71 ms), <strong>PSS 40,175 KB</strong> (<code>RSS 125,224 KB</code>), Providers 18-swipe <code>gfxinfo</code> <strong>665 frames, 1 janky (0.15%)</strong> (P50 13 ms, P95 14 ms, P99 14 ms), <code>Thermal Status: 0</code></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </article>
+  <main id="main-content">
+    <section class="section" aria-labelledby="changelog-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-kicker">Release Ledger</span>
+          <h1 id="changelog-heading">Every NiroWear release, checksum, and measured change.</h1>
+          <p>
+            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.4.0</code> plus <code>main</code> (<code>28aa92b</code>).
+          </p>
+        </div>
 
-  <!-- 0.3.4 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.4</span>
-      <span class="rdate">2026-11-28</span>
-    </div>
-    <div class="rbody">
-      <h2>Incremental parser parity, pairing/streaming lifecycle fixes, and Compose/GPU optimizations</h2>
-      <p>
-        Maintenance and reliability cut landing deep bug fixes across <code>ResponseParser</code>, <code>ChatViewModel</code>, <code>ProviderHttp</code>, pairing/provider adapters, and Compose GPU caching, alongside 22 additional regression tests.
-      </p>
-      <ul>
-        <li><strong>Markdown/LaTeX streaming parity (<code>ResponseParser</code>):</strong> Keep <code>listContentIndent</code> frozen inside open fences so nested YAML/list fences never swallow display math; align <code>findSafePrefixCut()</code> across table <code>$$</code>, indented code <code>$$</code>, depth-2 list <code>\[...\]</code>, mid-line <code>$$...$$</code> before fences/Type 1-5 HTML blocks, blank lines inside lists, and multi-line link definitions.</li>
-        <li><strong>Streaming, storage &amp; pairing lifecycle:</strong> Prevent out-of-order UI flushes (<code>advanceLiveContent</code>), scope <code>isLivePersisted</code> by conversation and eliminate <code>retrySaving()</code> stale <code>STREAMING</code> flashes; stop active pairing on profile delete and track <code>sent</code> in <code>PAIRING_PAGE</code>; use <code>AtomicReference</code> cancellation in <code>ProviderHttp</code>; guard non-primitive JSON across provider adapters; delegate <code>SecretStore.read()</code> to <code>AtomicFile.readFully()</code> for <code>.bak</code> recovery; zero PKCS12 keystore passwords in <code>SelfSignedCert</code>.</li>
-        <li><strong>Compose, search &amp; math optimizations:</strong> Cache <code>drawWithCache</code> geometry in QR and <code>ReaderAction</code>; retain <code>rememberMath</code> drawables across LRU eviction; bound <code>\rule[raise]</code> in <code>NativeMathGuard</code>; fix <code>SearchQuery</code> integer overflow &amp; trailing spaces; deflake <code>PairingHostileTest</code> Linux close timing.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>20</dd></div>
-        <div><dt>size</dt><dd>4,076,023 B</dd></div>
-        <div><dt>sha256</dt><dd>e1611d40b3972629b4c514855ba1e6b0bf1bf1ff5c7239e546da4b2e6d881d9c</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM unit tests</td><td>342 passed, 1 skipped (343 tests across 50 suites, 0 failures; opt-in <code>LiveProviderSmokeTest</code> skipped)</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td><code>ktlintCheck</code> 0 violations; <code>lintDebug</code> 0 errors, 0 source-code warnings (7 pinned dependency advisories)</td></tr>
-          <tr><td>CI instrumented (Wear OS 5)</td><td>10/10 classes green on Wear OS 5 API 34 (466 x 466) on PR #104 before merge</td></tr>
-          <tr><td>Xiaomi Watch 2 HW (v0.3.4 signed)</td><td>In-place upgrade over signed <code>v0.3.3</code> (<code>0 FATAL</code>, <code>versionCode 20</code>, <code>nfc_has_nirowear=False</code>, 3-item Menu): cold start median <strong>520 ms</strong> (<code>554, 520, 492, 505, 611 ms</code>, <code>WaitTime</code> 526 ms), warm <code>HOT</code> <strong>64 ms</strong> (<code>64, 82, 62, 63, 86 ms</code>, <code>WaitTime</code> 68 ms), <strong>PSS 26,134 KB</strong> (<code>RSS 107,016 KB</code>), Providers 18-swipe <code>gfxinfo</code> <strong>216 frames, 0 janky (0.00%)</strong> (P50 5 ms, P90 5 ms, P95 6 ms, P99 8 ms), <code>Thermal Status: 0</code></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </article>
+        <div class="filter-toolbar">
+          <div class="search-field">
+            <label for="release-search">Filter releases by version, feature, SHA-256, or test metric</label>
+            <input id="release-search" type="search" placeholder="Search releases (e.g. Math, Keystore, v0.4.0, pairing)" />
+          </div>
 
-  <!-- 0.3.3 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.3</span>
-      <span class="rdate">2026-11-27</span>
-    </div>
-    <div class="rbody">
-      <h2>Direct watch prompt policy, faster ART startup &amp; streaming, Open on phone + pairing model fetcher</h2>
-      <p>
-        Release focused on physical watch speed, directness, and setup reliability: lazy DAO and storage initialization paired with an ART Baseline Profile, 1-tap <code>Open on phone</code> via <code>RemoteActivityHelper</code> replacing broken NFC HCE, and encrypted phone-page model fetching over <code>POST /&lt;CAP&gt;/models</code>.
-      </p>
-      <ul>
-        <li><strong>Direct answer prompt &amp; provider robustness:</strong> Sharpen <code>SYSTEM_INSTRUCTION</code> for concise, accurate, non-lecturing answers (<code>WatchFirstPolicyTest</code>); handle Anthropic <code>refusal</code> stops and deterministic 404 metadata caching, guard <code>JsonNull</code> in Gemini/OpenAI adapters, and surface <code>reasoning_content</code> status in OpenAI-Compatible.</li>
-        <li><strong>Replace NFC HCE with Open on phone &amp; pairing model fetcher:</strong> Remove broken <code>NfcPairingService</code>/<code>NdefTag</code>; add <code>PhoneLauncher</code> (<code>androidx.wear:wear-remote-interactions:1.2.0</code>), dedicated pairing layout with countdown and <code>FLAG_KEEP_SCREEN_ON</code>, <code>Fetch models</code> + filterable dropdown in <code>PAIRING_PAGE</code>, <code>id-kp-serverAuth</code> certificate EKU hardening, two-tap delete confirmation, and EN/ID validation parity.</li>
-        <li><strong>Startup, streaming &amp; input fixes:</strong> Defer <code>Room</code> DAO and <code>SecretStore</code> credential-dir resolution cleanly off Main initialization; ship <code>app/src/main/baseline-prof.txt</code> (<code>assets/dexopt/baseline.prof</code>, <code>7,854 B</code>); decouple <code>50 ms</code> streaming UI flushes from <code>1000 ms</code> SQLite checkpoints; merge single-pass reader parsing; fix rotary-crown polarity/scaling and bind rotary scrolling to History and Providers.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>19</dd></div>
-        <div><dt>size</dt><dd>4,076,023 B</dd></div>
-        <div><dt>sha256</dt><dd>93fbbb70bac8c136181978569e2dd58fa9ef38e8954526b6e8809abc995d4c44</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM unit tests</td><td>320 passed, 1 skipped (321 tests across 50 suites, 0 failures; opt-in <code>LiveProviderSmokeTest</code> skipped)</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td><code>ktlintCheck</code> 0 violations; <code>lintDebug</code> 0 errors, 0 source-code warnings (7 pinned dependency advisories)</td></tr>
-          <tr><td>CI instrumented (Wear OS 5)</td><td>10/10 classes green on Wear OS 5 API 34 (466 x 466) on PR #102 before merge</td></tr>
-          <tr><td>Xiaomi Watch 2 HW (v0.3.3 signed)</td><td>In-place upgrade over signed <code>v0.3.2</code> (<code>0 FATAL</code>, <code>versionCode 19</code>, <code>nfc_has_nirowear=False</code>, 3-item Menu): cold start median <strong>516 ms</strong> (<code>598, 600, 516, 513, 511 ms</code>, <code>WaitTime</code> 550 ms), warm <code>HOT</code> <strong>79 ms</strong> (<code>87, 74, 79, 76, 81 ms</code>), <strong>PSS 22,060 KB</strong> (<code>RSS 107,312 KB</code>), Providers 18-swipe <code>gfxinfo</code> <strong>209 frames, 0 janky (0.00%)</strong> (P50 5 ms, P95 6 ms, P99 10 ms), <code>Thermal Status: 0</code></td></tr>
-        </tbody>
-      </table>
-    </div>
-  </article>
+          <div class="dial-controls" style="justify-content: flex-start;" role="group" aria-label="Filter by release series">
+            <button class="chip-btn" type="button" data-series="all" aria-pressed="true">All</button>
+            <button class="chip-btn" type="button" data-series="unreleased" aria-pressed="false">Main (Unreleased)</button>
+            <button class="chip-btn" type="button" data-series="0.4" aria-pressed="false">0.4.x</button>
+            <button class="chip-btn" type="button" data-series="0.3" aria-pressed="false">0.3.x</button>
+            <button class="chip-btn" type="button" data-series="0.2" aria-pressed="false">0.2.x</button>
+            <button class="chip-btn" type="button" data-series="0.1" aria-pressed="false">0.1.x</button>
+          </div>
 
-  <!-- 0.3.2 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.2</span>
-      <span class="rdate">2026-11-27</span>
-    </div>
-    <div class="rbody">
-      <h2>Reader notice reveal, Watch 2 verification closure (#62, #84), and Compose/parser hardening</h2>
-      <p>
-        Shipping release bundling post-<code>0.3.1</code> concurrency, parser, math, and Compose optimizations together with hardware-verified Xiaomi Watch 2 fixes across notice visibility, pairing replay, and Wear launch transition timing.
-      </p>
-      <ul>
-        <li><strong>Reader notice visibility &amp; concurrency hardening:</strong> Reveal reader <code>notice</code> banners at index 0 via <code>LaunchedEffect(notice)</code> with polite live-region semantics in <code>MainActivity</code> so long threads do not leave banners scrolled offscreen; wrap <code>openEditor</code> with <code>rememberUpdatedState</code>; fix <code>PairingServer</code> close/cancel races, <code>CompatibleStreamDecoder</code> <code>JsonNull</code> error mapping, <code>ResponseParser</code> inline-math backslash bleed, and <code>NativeMathRenderer</code> cache/bounds guards.</li>
-        <li><strong>Compose &amp; streaming performance:</strong> Run <code>historyKeysFor</code>, <code>renderUnitsFor</code>, and <code>unitRangeByBlock</code> on <code>parseDispatcher</code>; hoist shared <code>TextMeasurer</code> in <code>ChatReader</code>, <code>Quote</code>, and <code>Table</code>; add <code>contentType</code> and <code>LazyColumn</code> keys; remove dead code and unused imports.</li>
-        <li><strong>Watch 2 test alignment &amp; Dependabot hygiene:</strong> Treat <code>SocketException</code>, <code>SSLHandshakeException</code>, and <code>EOFException</code> on post-close pairing replay as refused in <code>PairingUiTest</code>; wait 800 ms in <code>InputResultUiTest.launch()</code> for Wear transition animations; closed Dependabot PR #98 due to <code>compose-bom:2026.11.01</code> requiring <code>compileSdk 37.1</code> and <code>Kotlin 2.4.21</code> vs <code>KSP 2.3.14</code>.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>18</dd></div>
-        <div><dt>size</dt><dd>3,778,806 B</dd></div>
-        <div><dt>sha256</dt><dd>0f0a46124b8470f3b45350f5d68289c818fc22bc63fb7c83cb515c1200ac29eb</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM unit tests</td><td>319 passed, 1 skipped (320 tests across 51 suites, 0 failures; opt-in <code>LiveProviderSmokeTest</code> skipped)</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td><code>ktlintCheck</code> 0 violations; <code>lintDebug</code> 0 errors, 0 source-code warnings (7 pinned dependency advisories)</td></tr>
-          <tr><td>CI instrumented (Wear OS 5)</td><td>10/10 classes green on Wear OS 5 API 34 (466 x 466) on PR #100 before merge</td></tr>
-          <tr><td>Xiaomi Watch 2 HW (debug pre-tag + v0.3.1 signed)</td><td>Post-final-edit debug pass: <code>InputResultUiTest</code> 8/8, <code>IndonesianReaderNoticesTest</code> 1/1 (<code>id-ID</code>), <code>CompatibleChatTest</code> 4/4, <code>ComposerSendReachabilityTest</code> 2/2, <code>PairingUiTest</code> 1/1, <code>ComposerImeCommitTest</code> 1/1, <code>ComposerSendButtonTest</code> 1/1, <code>InputControlsUiTest</code> 1/1, <code>TalkBackTraversalOrderTest</code> 1/1, <code>ReaderSemanticsTest</code> 1/1, <code>QuoteSemanticsTest</code> 1/1, plus <code>ReaderNavigationTest</code> 7/7 pre-<code>LaunchedEffect(notice)</code> (#62, #84 closed; signed <code>v0.3.2</code> watch install pending watch reconnection, signed <code>v0.3.1</code> baseline cold 694 ms / warm 71 ms / PSS 31,575 KB)</td></tr>
-        </tbody>
-      </table>
-      <p class="note">
-        Human spoken dictation accuracy and TalkBack speaker audio (#27, plus signed <code>v0.3.2</code> watch install when reconnected) and second-phone Chrome self-signed cert click-through (#28) remain open; 5,000-message disk injection onto the signed container stays blocked by <code>allowBackup="false"</code> and <code>debuggable=false</code>.
-      </p>
-    </div>
-  </article>
+          <p id="release-count" class="tnum" aria-live="polite">Showing 15 of 15 recorded releases.</p>
+        </div>
 
-  <!-- 0.3.1 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.1</span>
-      <span class="rdate">2026-11-26</span>
-    </div>
-    <div class="rbody">
-      <h2>State &amp; concurrency hardening, zero source-code lint warnings, and compileSdk 37.0 dependency updates</h2>
-      <p>
-        Maintenance and hardening release on <code>0.3.0</code> resolving state and concurrency defects across <code>ChatViewModel</code>, <code>MainActivity</code>, and <code>ProviderScreen</code>, stripping dead code down to 0 source-code lint warnings, and tightening the GitHub Pages site.
-      </p>
-      <ul>
-        <li><strong>ChatViewModel &amp; ProviderScreen fixes:</strong> Clear <code>liveAnswer</code> once <code>retrySaving()</code> commits so <code>FailureToken.ANSWER_NOT_SAVED</code> disappears immediately (<code>CompatibleChatTest#retrySavingClearsStaleLiveAnswerError</code>); rethrow <code>CancellationException</code> cleanly in <code>init</code>; default <code>SavedStateHandle? = null</code> (eliminating the <code>lintDebug</code> <code>VisibleForTests</code> warning); guard <code>ProviderScreen</code> <code>Delete</code> with <code>busy</code> so concurrent <code>Save</code> actions cannot race deletion.</li>
-        <li><strong>Reader parse cache thread confinement:</strong> Run locale-change <code>streamPrefixCache.clear()</code> strictly inside <code>parseDispatcher</code> (<code>MainActivity</code>, pinned by <code>StreamParseTest#confinedPrefixCacheSurvivesRepeatedLocaleClearWithoutConcurrentModification</code>).</li>
-        <li><strong>Dead-code &amp; dependency updates:</strong> Remove unused <code>TENF_WELL_KNOWN</code> constant (<code>NdefTag</code>) and 12 unused imports across 7 files; update <code>androidx.room</code> <code>2.8.5</code>, <code>kotlinx-serialization-json</code> <code>1.13.0</code>, <code>com.google.zxing:core</code> <code>3.5.4</code>, <code>androidx.test:runner</code> &amp; <code>core</code> <code>1.7.0</code>, and <code>androidx.test.ext:junit</code> <code>1.3.0</code> (<code>compose-bom:2026.11.01</code> held on <code>compileSdk 37.0</code>).</li>
-        <li><strong>Website &amp; docs sync:</strong> Tighten <code>docs/index.html</code> without any pre-entry splash overlay, add interactive architecture pipeline and pairing walkthroughs, and sync <code>docs/changelog.html</code>, <code>README.md</code>, and <code>docs/release/BUILD_AND_RECOVERY.md</code>.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>17</dd></div>
-        <div><dt>size</dt><dd>3,778,802 B</dd></div>
-        <div><dt>sha256</dt><dd>f623a168eb1696f8c5378c72a478b6d0616c9a447505b2e4ed82d92122fc2127</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM unit tests</td><td><code>v0.3.1</code> tag: 316 passed, 1 skipped (317 tests across 51 suites, 0 failures); post-cut <code>main</code> hardening pass: 319 passed, 1 skipped (320 tests / 51 suites)</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td><code>ktlintCheck</code> 0 violations; <code>lintDebug</code> 0 errors, 0 source-code warnings (7 pinned dependency-update advisories)</td></tr>
-          <tr><td>CI instrumented (Wear OS 5)</td><td>10/10 classes green on Wear OS 5 API 34 (466 x 466), including <code>CompatibleChatTest#retrySavingClearsStaleLiveAnswerError</code></td></tr>
-          <tr><td>Xiaomi Watch 2 HW (v0.3.1)</td><td>Signed <code>v0.3.1</code> non-<code>DEBUGGABLE</code> release: cold median 694 ms (683-818 ms), warm HOT median 71 ms (64-81 ms), PSS 31,575 KB, <code>Thermal Status: 0</code>, <code>D5</code> rotary absent (<code>slate-spi</code> KEYBOARD), <code>D4</code> HCE routed, 20 debug UI/renderer classes + <code>measuredAnswers...</code> passed</td></tr>
-        </tbody>
-      </table>
-      <p class="note">
-        Human spoken dictation accuracy, human TalkBack speaker verification (#27), second-phone Chrome self-signed cert click-through (#28), and hardware MockWebServer / replay handshake / <code>InputResultUiTest</code> (6/8) cases (#62, #84) stay open; 5,000-message disk injection onto the signed shipping container stays blocked by <code>allowBackup="false"</code> and <code>debuggable=false</code>.
-      </p>
-    </div>
-  </article>
+        <div id="release-empty" class="empty-state" hidden>
+          <h3>No recorded release matches your filter.</h3>
+          <p>No version entry matched that query in the current series filter. Clear your filter to inspect all releases from Unreleased through 0.1.0.</p>
+          <button id="release-reset" class="btn btn-primary" type="button">Reset filters</button>
+        </div>
 
-  <!-- 0.3.0 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.3.0</span>
-      <span class="rdate">2026-11-26</span>
-    </div>
-    <div class="rbody">
-      <h2>Atomic drafts, incremental streaming, TalkBack order, and 127-key parity</h2>
-      <p>
-        Exit-saved composer drafts live in Room (<code>ChatDatabase</code> v3) so Back-exit drafts survive process death and <code>Send</code> commits the question while clearing the draft in one transaction (<code>InputResultUiTest</code>).
-      </p>
-      <ul>
-        <li><strong>Incremental Markdown streaming:</strong> adds <code>ResponseParser.needsPreScan</code>, container guards, <code>ResponseParser.parseIncremental</code> prefix caching (3,755 B cached on a 4 KB mixed answer), and single-flight <code>parseDispatcher</code>.</li>
-        <li><strong>Localized unsaved banner &amp; 127-key parity:</strong> moves the unsaved-answer notice under <code>FailureToken.ANSWER_NOT_SAVED</code> (<code>failure_answer_not_saved</code>), bringing <code>values/</code> and <code>values-in/</code> to 127 matching keys with zero missing or extra.</li>
-        <li><strong>TalkBack order &amp; code-block scroll cue:</strong> enforces top-to-bottom <code>Menu -&gt; Reader -&gt; Footer</code> traversal (<code>TalkBackTraversalOrderTest</code>) and adds a conditional horizontal-pan edge fade to code blocks (<code>CodeBlockPanCueTest</code>).</li>
-        <li><strong>Workflow &amp; CI gates:</strong> signed release builds gate keystore decode on <code>ktlintCheck</code>, <code>testDebugUnitTest</code>, <code>lintDebug</code>, and <code>RELEASE_NOTES_0.3.0.md</code> preflight; branch protection requires both <code>jvm</code> and <code>instrumented</code>.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>16</dd></div>
-        <div><dt>size</dt><dd>3,779,197 B</dd></div>
-        <div><dt>sha256</dt><dd>d94a5af3755b1c3d86257525cd643042db4cf64d7f755cbcdcab5ea23e040ca2</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM unit tests</td><td>315 passed, 1 skipped (316 tests across 51 suites, 0 failures; opt-in live smoke skipped); post-cut <code>main</code> runs 316 passed, 1 skipped (317 tests / 51 suites)</td></tr>
-          <tr><td>ktlint &amp; lintDebug</td><td>ktlint 0 violations; 0.3.0 lintDebug 0 errors, 1 warning (VisibleForTests resolved on post-cut <code>main</code>: 0 code warnings)</td></tr>
-          <tr><td>Wear OS 5 AVD (466 x 466)</td><td>11/11 closeout classes (19/19 tests) + 10/10 CI smoke; v0.2.1 -&gt; v0.3.0 cold upgrade 0 FATAL; cold median 549 ms, warm 37 ms, scroll 2.92% jank (377 frames)</td></tr>
-          <tr><td>5,000-msg migration &amp; torture</td><td>Room v2 -&gt; v3 migrated 200 convs / 5,000 msgs in 286.48 ms; search P50 0.53 ms (P95 4.15 ms); History 18-swipe scroll 2.23% jank (494 frames); 4,485 B torture fixture 6.09% jank on SwiftShader debug</td></tr>
-        </tbody>
-      </table>
-      <p class="note">
-        Physical Xiaomi Watch 2 hardware checks (battery %, thermals above status 0, TalkBack audio, real Gboard dictation/taps, phone cert click-through #28, and v0.3.0 watch release timings #65/#89) were skipped for this emulator-first cut.
-      </p>
-    </div>
-  </article>
+        <div class="release-list">
+          <article class="release-card" data-release-item data-series-group="unreleased">
+            <div class="release-meta">
+              <h2 class="release-version">Unreleased (on main, 28aa92b)</h2>
+              <span class="release-date tnum">2026-12-03</span>
+            </div>
+            <ul class="release-bullets">
+              <li>Centered the streaming Stop pill label via a centered Box pill (<code>min 72 x 48 dp</code>), guarded <code>StopButtonCenterTest</code> <code>UiAutomation.clearCache()</code> behind <code>SDK_INT &gt;= 34</code>, and added it to CI <code>SMOKE</code> (PR #158, CI <code>5m7s</code> / <code>5m59s</code>).</li>
+              <li>Added <code>computeMathPaletteMetrics</code> so <code>MathPaletteScreen</code> computes circular chord insets and compact heights dynamically across <code>384 to 480 px</code> round and square Wear OS dials (<code>WatchMetricsTest</code> + <code>384x384</code> <code>wear34_small_qa</code> <code>2/2</code> pass).</li>
+              <li>Added 1-column fallback on <code>Add provider</code> presets for compact dials at <code>&gt;= 1.3x</code> fontScale and screen-size-independent scrolling in <code>ModelSwitcherUiTest</code>.</li>
+              <li>Added <code>MathPaletteUiTest</code> and <code>ModelSwitcherUiTest</code> to CI <code>SMOKE</code>, guarded <code>clearCache()</code> in <code>PairingUiTest</code> / <code>MathPaletteUiTest</code> / <code>ModelSwitcherUiTest</code> for API 33, and verified API 30 (<code>12/12</code>), API 33 (<code>12/12</code>), API 34 (<code>20/20</code>), and API 37 (<code>14/14</code> + <code>ACCESS_LOCAL_NETWORK</code> check) in PR #157.</li>
+            </ul>
+          </article>
 
-  <!-- 0.2.2 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.2.2</span>
-      <span class="rdate">2026-11-17</span>
-    </div>
-    <div class="rbody">
-      <h2>Stop button centering, Indonesian provider screen, and TextFieldValue preservation</h2>
-      <p>
-        Measured on the physical Xiaomi Watch 2: the Stop label sat at <code>Rect(189,344,243,380)</code> inside a button at <code>Rect(161,314,305,410)</code>, 17 px left of center due to Compose Material 3 icon padding. Using a full-width centered label aligned it to <code>dx = 0, dy = 0</code> (<code>StopButtonCenterTest</code>).
-      </p>
-      <ul>
-        <li><strong>Full TextFieldValue retention:</strong> composer and edit body keep selection and composition state after Gboard was measured passing <code>composition=(0,2)</code>. Issue #62 stayed open because lost-word reproduction failed under real taps.</li>
-        <li><strong>End-to-end Indonesian provider UI (#66):</strong> changed <code>Tambah compatible</code> to <code>Tambah kompatibel</code> and moved provider hints into resources (125 keys per locale in 0.2.2).</li>
-        <li><strong>Hardware &amp; release verification:</strong> watch per-class pass with <code>pm clear</code> completed 38 of 45 classes (4 teardown crashes tracked under #84 replacing #50). Debug cold start measured 4375.5 ms median (earlier release note wrote 4373 ms; 4311, 4345, 4406, 4619 ms), hardware scroll 761 frames / 1.18% jank, 20-min stress +3.2 MB PSS at Thermal Status 0.</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>15</dd></div>
-        <div><dt>size</dt><dd>3,761,661 B</dd></div>
-        <div><dt>sha256</dt><dd>1ba0fa8c…802322771</dd></div>
-        <div><dt>certificate</dt><dd>CN=NiroWear Release (0dc50fc0…86543e)</dd></div>
-      </dl>
-    </div>
-  </article>
+          <article class="release-card" data-release-item data-series-group="0.4">
+            <div class="release-meta">
+              <h2 class="release-version">0.4.0</h2>
+              <span class="release-date tnum">2026-12-02</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>23</dd></div>
+              <div><dt>APK Size</dt><dd>4,342,571 B</dd></div>
+              <div><dt>SHA-256</dt><dd>292C1FEFF708C150BE182F36A487A79C759569D7CF49AD4C5DD573509582A574</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Hybrid Math Keyboard (<code>MathPalette</code>, <code>MathPaletteScreen</code>): Unicode symbols outside math blocks, JLaTeXMath inside <code>$...$</code>, smart command spacing, <code>jumpNextSlot</code> across braces/matrix cells, live <code>MathCanvas</code> preview, and 2x4 category picker.</li>
+              <li>Unified <code>Switch model</code> and <code>Edit / replace key</code> flow (<code>ProviderScreen</code>, <code>MainActivity</code>) with vertical provider pill switcher and compact 2x2 presets.</li>
+              <li>Direct 1-step LAN HTTPS pairing: removed the blocking 6-digit SAS code gate while preserving ECDH P-256 + HKDF-SHA256 + AES-256-GCM capability binding, filtered <code>ifb*</code>/<code>sit*</code>/<code>gre*</code>/<code>veth*</code> and <code>/32</code> prefixes, and cleared Setup/Save job races.</li>
+              <li>Raised <code>/models</code> discovery cap to <code>8 MiB</code> (OpenRouter catalogs), non-blocking <code>NativeMathRenderer.layoutBounded()</code>, mid-line <code>\[...\]</code> display math, and Xiaomi Watch 2 in-place signed upgrade (<code>COLD 1068 ms</code>, <code>0 FATAL</code>).</li>
+            </ul>
+          </article>
 
-  <!-- 0.2.1 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.2.1</span>
-      <span class="rdate">2026-11-15</span>
-    </div>
-    <div class="rbody">
-      <h2>Concurrent pairing listener &amp; replay-safe compare-and-set</h2>
-      <p>
-        Moved pairing TLS handling onto per-request threads capped at 8 in-flight with a 32-slot accept backlog and compare-and-set single-use consumption, reducing browser delay behind 8 idle preconnects from 16,018 ms to 2,033 ms.
-      </p>
-      <ul>
-        <li><strong>Dependency update:</strong> <code>androidx.datastore:datastore-preferences</code> 1.2.1 to 1.3.0.</li>
-        <li><strong>Measured checks:</strong> JVM 283 / 283 across 44 suites, ktlint 0, lint 0 issues; watch v0.2.1 cold-start median 723 ms (5 runs).</li>
-      </ul>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>14</dd></div>
-        <div><dt>size</dt><dd>3,702,157 B</dd></div>
-        <div><dt>sha256</dt><dd>56974449…749cb6d9</dd></div>
-      </dl>
-    </div>
-  </article>
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.6</h2>
+              <span class="release-date tnum">2026-11-28</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>22</dd></div>
+              <div><dt>APK Size</dt><dd>4,181,675 B</dd></div>
+              <div><dt>SHA-256</dt><dd>1b5206448984bb8d85f45f5ad61bd7637b6eeb6923439b22cfae0b1409849f78</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Draw-phase <code>WatchScrollIndicator</code> replacing Wear Material 3 <code>ScrollIndicator</code> allocations across Reader, History, and Providers; <code>baseline.prof</code> expanded to <code>8,022 B</code>; <code>0</code> Kotlin warnings.</li>
+              <li>Smooth <code>AnimatedContent</code> screen transitions, <code>AnimatedVisibility</code> on <code>Latest</code>, live local-clock caption on empty Home, and rebuilt two-step Delete confirmations.</li>
+              <li>Watch 2 telemetry: cold median <code>564 ms</code>, warm <code>HOT</code> median <code>78 ms</code>, idle Home <code>PSS 38,493 KB</code>, <code>0.40%</code> Providers scroll jank (<code>494</code> frames, P50 <code>5 ms</code>), <code>353</code> JVM tests (<code>352</code> passed, <code>1</code> skipped).</li>
+            </ul>
+          </article>
 
-  <!-- 0.2.0 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.2.0</span>
-      <span class="rdate">2026-11-08</span>
-    </div>
-    <div class="rbody">
-      <h2>Per-row tables, 24-line code chunks, and complete UI localization</h2>
-      <p>
-        Removed the 40-row table cap by emitting one lazy item per table row and per 24-line code chunk, fixed eight protocol and state bugs, resolved four accessibility dead stops, moved all 89 initial strings into EN/ID resources, and moved pairing key generation off the UI thread.
-      </p>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>13</dd></div>
-        <div><dt>certificate</dt><dd>0dc50fc0…543e</dd></div>
-      </dl>
-      <table class="gate">
-        <thead><tr><th scope="col">Check</th><th scope="col">Result</th></tr></thead>
-        <tbody>
-          <tr><td>JVM unit tests</td><td>269 / 269, 0 failures, 43 suites</td></tr>
-          <tr><td>Instrumented (Wear OS 37 AVD)</td><td>66 tests, 3 failing (pairing phone #28, rotary #27, pre-existing #34)</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </article>
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.5</h2>
+              <span class="release-date tnum">2026-11-28</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>21</dd></div>
+              <div><dt>APK Size</dt><dd>4,148,043 B</dd></div>
+              <div><dt>SHA-256</dt><dd>c5ea10db79208050fa0694f25eb2ed6ea42900877c8c63aeab1f4ca007d6c254</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Full-dial adaptive <code>WatchMetrics</code> for <code>384 to 480 px</code> round and square Wear OS watches with curved top/bottom scrims and <code>roundEdgeTaper</code>.</li>
+              <li>Redesigned self-contained <code>PAIRING_PAGE</code> phone web UI with ECDH status pill, show/hide API key toggle, clipboard paste, and animated model fetcher.</li>
+              <li>Added <code>FLAG_KEEP_SCREEN_ON</code> while generating, persisted Text size (Compact, Standard, Large), Quick Provider Switcher chips, and Watch 2 upgrade (<code>593 ms</code> cold, <code>PSS 40,175 KB</code>).</li>
+            </ul>
+          </article>
 
-  <!-- 0.1.2 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.1.2</span>
-      <span class="rdate">2026-11-07</span>
-    </div>
-    <div class="rbody">
-      <h2>Advisory validation and non-blocking Save</h2>
-      <p>
-        Save no longer requires a live network round-trip; profiles save behind captive portals or offline endpoints and surface credential failures at send time. First audited execution of the 66-test instrumentation suite corrected an older unverified "48 / 48" claim.
-      </p>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>12</dd></div>
-        <div><dt>certificate</dt><dd>0dc50fc0…543e</dd></div>
-      </dl>
-    </div>
-  </article>
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.4</h2>
+              <span class="release-date tnum">2026-11-28</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>20</dd></div>
+              <div><dt>APK Size</dt><dd>4,076,023 B</dd></div>
+              <div><dt>SHA-256</dt><dd>e1611d40b3972629b4c514855ba1e6b0bf1bf1ff5c7239e546da4b2e6d881d9c</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Streaming Markdown/LaTeX <code>findSafePrefixCut()</code> parity across nested fences, table <code>$$</code>, HTML blocks, and multi-line link definitions (pinned by 200-trial fuzz suite).</li>
+              <li>Streamlined <code>advanceLiveContent()</code>, indexed SQLite queries, <code>.bak</code> AtomicFile recovery in <code>SecretStore</code>, positive X.509 serials in <code>SelfSignedCert</code>, and Watch 2 upgrade (<code>520 ms</code> cold, <code>0.00%</code> Providers jank).</li>
+            </ul>
+          </article>
 
-  <!-- 0.1.1 -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.1.1</span>
-      <span class="rdate">2026-11-06</span>
-    </div>
-    <div class="rbody">
-      <h2>CI-signed release key and Keystore fault isolation</h2>
-      <p>
-        Moved release signing to <code>.github/workflows/release.yml</code> under <code>CN=NiroWear Release</code>, isolated transient Keystore lookup errors from wiping sibling keys, preserved failed edits and Stops cleanly, and refined Gemini/Anthropic non-2xx error mapping.
-      </p>
-      <dl class="ident">
-        <div><dt>versionCode</dt><dd>11</dd></div>
-        <div><dt>size</dt><dd>3,621,253 B</dd></div>
-        <div><dt>sha256</dt><dd>0ba7ddefd7ca51528c0d3083b23bd7ee9221715a017cd7058fa8875efb30b207</dd></div>
-        <div><dt>certificate</dt><dd>0dc50fc0…543e</dd></div>
-      </dl>
-    </div>
-  </article>
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.3</h2>
+              <span class="release-date tnum">2026-11-27</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>19</dd></div>
+              <div><dt>APK Size</dt><dd>4,076,023 B</dd></div>
+              <div><dt>SHA-256</dt><dd>93fbbb70bac8c136181978569e2dd58fa9ef38e8954526b6e8809abc995d4c44</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Replaced NFC HCE with <code>RemoteActivityHelper</code> 1-tap "Open on phone" (<code>PhoneLauncher</code>), <code>POST /{CAP}/models</code> fetcher in <code>PAIRING_PAGE</code>, and <code>id-kp-serverAuth</code> EKU hardening.</li>
+              <li>Added <code>app/src/main/baseline-prof.txt</code>, lazy startup initialization (<code>516 ms</code> cold median on Watch 2), <code>EXISTS</code>-indexed history search, and rotary-crown polarity/scaling fixes.</li>
+            </ul>
+          </article>
 
-  <!-- 0.1.0 - beta.1 condensed archive -->
-  <article class="release">
-    <div class="rside">
-      <span class="rver">0.1.0 &lt;= beta.1</span>
-      <span class="rdate">2026-10-10 .. 11-03</span>
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.2</h2>
+              <span class="release-date tnum">2026-11-26</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>18</dd></div>
+              <div><dt>APK Size</dt><dd>3,778,806 B</dd></div>
+              <div><dt>SHA-256</dt><dd>0f0a46124b8470f3b45350f5d68289c818fc22bc63fb7c83cb515c1200ac29eb</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Fixed <code>openEditor</code> <code>rememberUpdatedState</code> closure, <code>PairingServer</code> close races, trailing-backslash inline-math newline bleed, and <code>LaunchedEffect(notice)</code> reader banner placement.</li>
+              <li>Moved <code>historyKeysFor</code>, <code>renderUnitsFor</code>, and <code>unitRangeByBlock</code> off Main onto <code>parseDispatcher</code>; verified <code>InputResultUiTest</code> <code>8/8</code> and <code>ReaderNavigationTest</code> <code>7/7</code> on Xiaomi Watch 2.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.1</h2>
+              <span class="release-date tnum">2026-11-26</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>17</dd></div>
+              <div><dt>APK Size</dt><dd>3,778,802 B</dd></div>
+              <div><dt>SHA-256</dt><dd>f623a168eb1696f8c5378c72a478b6d0616c9a447505b2e4ed82d92122fc2127</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Resolved <code>ChatViewModel</code> stale <code>liveAnswer</code> cleanup on <code>retrySaving()</code>, thread-confined <code>streamPrefixCache</code>, locked <code>Delete</code> during <code>busy</code>, and updated <code>compileSdk 37</code> dependencies.</li>
+              <li>Measured Watch 2 cold start median <code>694 ms</code>, warm <code>HOT</code> median <code>71 ms</code>, <code>PSS 31,575 KB</code>, Thermal Status <code>0</code>.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.3">
+            <div class="release-meta">
+              <h2 class="release-version">0.3.0</h2>
+              <span class="release-date tnum">2026-11-26</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>16</dd></div>
+              <div><dt>APK Size</dt><dd>3,779,197 B</dd></div>
+              <div><dt>SHA-256</dt><dd>d94a5af3755b1c3d86257525cd643042db4cf64d7f755cbcdcab5ea23e040ca2</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Atomic composer draft persistence (<code>ChatDatabase</code> v3), incremental <code>ResponseParser</code> prefix cache cutting 4 KB parse P95 sharply, and TalkBack traversal order guarantees (Menu, Reader, Footer).</li>
+              <li>Verified strict CI instrumented smoke gate (<code>scripts/instrumentation-xml.py</code>) and <code>316</code> unit tests (<code>0</code> failures).</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.2">
+            <div class="release-meta">
+              <h2 class="release-version">0.2.2</h2>
+              <span class="release-date tnum">2026-11-17</span>
+            </div>
+            <ul class="release-bullets">
+              <li>First physical Watch 2 hardware sweep (<code>723 ms</code> cold median, <code>25/43</code> first-pass suites), full <code>TextFieldValue</code> composer preservation, <code>Stop</code> centering (<code>StopButtonCenterTest</code>), localized <code>FailureToken</code> errors, and compact under <code>220 dp</code> dial support.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.2">
+            <div class="release-meta">
+              <h2 class="release-version">0.2.1</h2>
+              <span class="release-date tnum">2026-11-15</span>
+            </div>
+            <ul class="release-bullets">
+              <li>Bounded thread dispatch (backlog <code>32</code>, max <code>8</code> concurrent handlers) eliminating slow-client LAN pairing DoS, display-time <code>ProviderError</code> token resolution, and first full execution of all 6 <code>@HostDrivenGate</code> process-death gates.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.2">
+            <div class="release-meta">
+              <h2 class="release-version">0.2.0</h2>
+              <span class="release-date tnum">2026-11-08</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>13</dd></div>
+              <div><dt>Status</dt><dd>Stable Release</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Removed the 40-row table and single-node code-block truncation limits (emitting lazy rows and 24-line slices), fixed 8 state/pairing/network bugs, moved pairing crypto off the UI thread, and added complete Indonesian localization.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.1">
+            <div class="release-meta">
+              <h2 class="release-version">0.1.2</h2>
+              <span class="release-date tnum">2026-11-07</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>12</dd></div>
+              <div><dt>Test Fix</dt><dd>ProviderSetupUiTest 6/6</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Made <code>Validate</code> advisory instead of blocking <code>Save</code>, added <code>imePadding()</code> + <code>adjustResize</code> for edge-to-edge targetSdk 37 IMEs, moved table rows and code slices onto lazy items, and fixed 4 TalkBack accessibility stops.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.1">
+            <div class="release-meta">
+              <h2 class="release-version">0.1.1</h2>
+              <span class="release-date tnum">2026-11-06</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>11</dd></div>
+              <div><dt>Release Key</dt><dd>CN=NiroWear Release</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>Introduced dedicated release signing key (<code>0D:C5:0F...54:3E</code>), split Keystore fetch/encrypt failure domains, served LAN pairing over self-signed TLS (<code>SelfSignedCert.kt</code>), added <code>StreamEvent.Working</code> for reasoning models, and shipped JLaTeXMath natively in release builds (<code>assets/legal/</code>).</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.1">
+            <div class="release-meta">
+              <h2 class="release-version">0.1.0 (Initial Public Cut and Betas)</h2>
+              <span class="release-date tnum">2026-10-10 to 2026-11-03</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>10</dd></div>
+              <div><dt>License</dt><dd>MIT Open Source</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>2026-11-03 stable cut (<code>0.1.0</code>, signed with early Android Debug lineage): 4 provider adapters (OpenAI Responses, Anthropic Messages, Gemini GenerateContent, OpenAI-Compatible), Android Keystore AES-GCM BYOK, ephemeral ECDH + AES-GCM LAN pairing, linear edit/retry, Room history, keyboard + voice input.</li>
+              <li>2026-10-21 (<code>0.1.0-beta.4</code>): introduced the "Thread" open-page-edge mark; 2026-10-10 to 2026-10-11: validation candidate and first distributed beta.</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-brand">
+        <a class="brand-link" href="index.html">
+          <img
+            class="brand-mark-img"
+            src="branding/nirowear-mark-reversed.svg"
+            data-light-src="branding/nirowear-mark-reversed.svg"
+            data-dark-src="branding/nirowear-mark.svg"
+            width="28"
+            height="28"
+            alt="NiroWear mark"
+          />
+          <span>NiroWear</span>
+        </a>
+        <p>
+          Independent MIT open-source project by Stephen Michael. Wear OS and Android are trademarks of Google LLC.
+        </p>
+      </div>
+
+      <nav class="footer-links" aria-label="Footer">
+        <a href="index.html">Home</a>
+        <a href="https://github.com/michaelxdips/NiroWear">GitHub Source</a>
+        <a href="https://github.com/michaelxdips/NiroWear/releases">Releases</a>
+        <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/PRIVACY.md">Privacy</a>
+        <a href="https://github.com/michaelxdips/NiroWear/blob/main/SECURITY.md">Security</a>
+        <a href="https://github.com/michaelxdips/NiroWear/issues">Issues</a>
+      </nav>
     </div>
-    <div class="rbody">
-      <h2>Foundation lineage (debug-class signing identity)</h2>
-      <p>
-        Initial public cuts from <code>beta.1</code> (25,994,739 B unstripped, SHA-256 <code>25b091753743c5b439bb1413525ddef9f69a28d81bd7dae9773013e32605fdb7</code>) through <code>0.1.0</code> (<code>versionCode 10</code>, 3,609,553 B, SHA-256 <code>319ae1cfbc6ee738f0b5b8b4c185f1ab8ebf3718a2b3d2fc43ab612d51934d71</code>), adding the Thread launcher mark (<code>beta.4</code>), LAN ECDH key pairing (<code>beta.5</code>), native JLaTeXMath typesetting with 30 bundled fonts (<code>beta.6</code>), and bounded stream parse memos (<code>beta.7</code>).
-      </p>
-      <p class="note">
-        Releases 0.1.0 and earlier carried <code>CN=Android Debug</code> (<code>7d4e6e99…abe3</code>) and require uninstalling before upgrading to 0.1.1 or newer.
-      </p>
-    </div>
-  </article>
-
-</main>
-
-<footer class="colophon">
-  <div class="wrap">
-    <p class="fine">
-      Versions, sizes, and digests are read directly from signed APKs and GitHub Releases; gate figures come from JUnit XML reports and adb logs. <a href="index.html">Back to overview</a> · <a href="https://github.com/michaelxdips/NiroWear">Source</a> · <a href="https://github.com/michaelxdips/NiroWear/releases/latest">Releases</a>
-    </p>
-  </div>
-</footer>
-
-<script>
-(function () {
-  "use strict";
-  var root = document.documentElement;
-  var btn = document.getElementById("theme");
-  function syncTheme() {
-    if (!btn) return;
-    var isDark = root.getAttribute("data-theme") === "dark";
-    btn.setAttribute("aria-pressed", isDark ? "true" : "false");
-    btn.textContent = isDark ? "Light mode" : "Dark mode";
-  }
-  syncTheme();
-  if (btn) btn.addEventListener("click", function () {
-    var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    root.setAttribute("data-theme", next);
-    try { localStorage.setItem("nirowear-scheme", next); } catch (e) {}
-    syncTheme();
-  });
-})();
-</script>
+  </footer>
 </body>
 </html>
