@@ -5,6 +5,11 @@ Notable changes to NiroWear. Versions follow the published APK releases at
 
 ## Unreleased
 
+- **Reader `Stop` button alignment (`MainActivity`, `StopButtonCenterTest`, `ci.yml`):**
+  - Centered the streaming `Stop` pill label horizontally and vertically via a `Box(contentAlignment = Alignment.Center)` pill with `min 72 × 48 dp` (fixing Wear Material 3 `Button`'s start-aligned `RowScope` offset introduced when removing `fillMaxWidth`), guarded `StopButtonCenterTest` `clearCache()` behind `SDK_INT >= 34`, and added `StopButtonCenterTest` to the CI `SMOKE` gate.
+- **Multi-watch screen & font-scale adaptivity (`MathPaletteScreen`, `ProviderScreen`, `WatchMetricsTest`):**
+  - Added `computeMathPaletteMetrics` so `MathPaletteScreen` dynamically computes circular chord insets (`chordWidthDp`), compact band/key heights, and action pill sizes across `384–480 px` round and square Wear OS watches (eliminating vertical grid collapse and bezel clipping on `192 dp` small watches).
+  - Updated `ProviderScreen` `Add provider` grid to fall back to 1 column on compact dials (`compactChrome`) when accessibility `fontScale >= 1.3f`.
 - **Test & CI coverage (`MathPaletteUiTest`, `ModelSwitcherUiTest`, `PairingUiTest`, `ci.yml`):**
   - Added automated Watch UI instrumentation suites `MathPaletteUiTest` (math palette bounds, category picker, Unicode vs TeX toggle, slot navigation, undo, and `ABC` draft preservation) and `ModelSwitcherUiTest` (vertical provider pill switcher, manual model override, and multi-profile preservation) to `.github/workflows/ci.yml` `SMOKE` gate.
   - Guarded `UiAutomation.clearCache()` behind `Build.VERSION.SDK_INT >= 34` in `PairingUiTest`, `MathPaletteUiTest`, and `ModelSwitcherUiTest` after Wear OS API 33 testing exposed `NoSuchMethodError` on `< 34`, and verified disposable `466×466 @ 320 dpi` Wear OS emulators across API 30 (`12/12`), API 33 (`12/12`), API 34 (`20/20`), and API 37 (`14/14` plus `ACCESS_LOCAL_NETWORK` install/grant state check).

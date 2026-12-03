@@ -244,6 +244,7 @@ jobs:
           SMOKE="$SMOKE,com.nirowear.chat.ErrorTextTest"
           SMOKE="$SMOKE,com.nirowear.chat.ComposerSendReachabilityTest"
           SMOKE="$SMOKE,com.nirowear.chat.StreamingUiTest"
+          SMOKE="$SMOKE,com.nirowear.chat.StopButtonCenterTest"
           SMOKE="$SMOKE,com.nirowear.chat.StoppedStatusUiTest"
           SMOKE="$SMOKE,com.nirowear.chat.NativeProviderSwitchTest"
           SMOKE="$SMOKE,com.nirowear.security.ByokPersistenceTest"

@@ -87,10 +87,14 @@ class ModelSwitcherUiTest {
     }
 
     private fun scrollTo(value: String) {
+        val dm = app.resources.displayMetrics
+        val x = dm.widthPixels / 2
+        val yStart = (dm.heightPixels * 0.72f).toInt()
+        val yEnd = (dm.heightPixels * 0.34f).toInt()
         repeat(12) {
             clearCacheIfNeeded()
             if (find(value) != null) return
-            shell("input swipe 233 310 233 170 400")
+            shell("input swipe $x $yStart $x $yEnd 400")
             SystemClock.sleep(400)
         }
         await(value)
@@ -163,19 +167,22 @@ class ModelSwitcherUiTest {
                 assertTrue("Switcher pill left clipped", rect.left >= 0)
                 assertTrue("Switcher pill right clipped", rect.right <= dm.widthPixels)
 
-                // Expand vertical provider pills -> switch back to Provider A
+                // Expand vertical provider pills -> verify bounds across viewport and switch to Provider B
                 click("· Change")
                 val pillA = await("Provider A")
+                pillA.getBoundsInScreen(rect)
+                assertTrue("Vertical provider pill left clipped", rect.left >= 0)
+                assertTrue("Vertical provider pill right clipped", rect.right <= dm.widthPixels)
+                scrollTo("Provider B")
                 val pillB = await("Provider B")
-                for (pill in listOf(pillA, pillB)) {
-                    pill.getBoundsInScreen(rect)
-                    assertTrue("Vertical provider pill left clipped", rect.left >= 0)
-                    assertTrue("Vertical provider pill right clipped", rect.right <= dm.widthPixels)
-                }
-                click("Provider A")
-                await("Provider A · Change")
+                pillB.getBoundsInScreen(rect)
+                assertTrue("Vertical provider pill left clipped", rect.left >= 0)
+                assertTrue("Vertical provider pill right clipped", rect.right <= dm.widthPixels)
+                click("Provider B")
+                await("Provider B · Change")
 
                 // Enter manual model override -> save -> verify both profiles stay intact
+                scrollTo("Filter or type model ID")
                 val filter = await("Filter or type model ID", editableOnly = true)
                 check(
                     filter.performAction(
@@ -191,7 +198,7 @@ class ModelSwitcherUiTest {
                 click("Use model: custom-model-99")
 
                 val updatedState = runBlocking { app.settings.state.first() }
-                assertEquals(idA, updatedState.selectedId)
+                assertEquals(idB, updatedState.selectedId)
                 assertEquals("custom-model-99", updatedState.selected?.selectedModelId)
                 assertTrue(
                     "All previously saved profiles must be retained",

@@ -43,7 +43,7 @@ class StopButtonCenterTest {
         if (n == null) emptyList() else listOf(n) + (0 until n.childCount).flatMap { nodes(n.getChild(it)) }
 
     private fun scan(): List<AccessibilityNodeInfo> {
-        i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         val roots = i.uiAutomation.windows.mapNotNull { it.root } + listOfNotNull(i.uiAutomation.rootInActiveWindow)
         return roots.flatMap { nodes(it) }
     }
