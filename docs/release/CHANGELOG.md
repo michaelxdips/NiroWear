@@ -3,10 +3,10 @@
 Notable changes to NiroWear. Versions follow the published APK releases at
 [NiroWear releases](https://github.com/michaelxdips/NiroWear/releases).
 
-## Unreleased
+## 0.4.1 — 2026-12-05
 
 - **NiroBoard dual-page QWERTY + Math composer (`NiroBoardController`, `MathPalette`, `MathPaletteScreen`, `MainActivity`, `ChatViewModel`):**
-  - Redesigned the opt-in composer input into a 2-page watch keyboard with a Gboard-order QWERTY home page (context auto-cap, explicit Shift override, Caps Lock, long-press secondary numbers/punctuation, Space, Undo, `←`/`→`/`⌫`, `Σ` Math toggle) and the 8-category Math keyboard (`KEYPAD` including `x`/`y`/`n`/`k`/`[`/`]`/`{`/`}`/`=`/`<`/`>`, `GREEK`, `OPERATORS`, `RELATIONS`, `SETS`, `ARROWS`, `STRUCTURES`, `FUNCTIONS`), automatic smart page switching with manual `ABC` pause, flicker-free scaled Band 2 preview, dynamic font-scale-aware windowed draft preview, in-place Band 1 error notices, atomic escaped-symbol backspacing, and synchronized `ChatViewModel` draft persistence + `turnSeq` edit failure recovery.
+  - Redesigned the opt-in composer input into a 2-page watch keyboard with a Gboard-order QWERTY home page (context auto-cap, explicit Shift override, Caps Lock, long-press secondary numbers/punctuation, Space, Undo, `←`/`→`/`⌫`, `Σ` Math toggle) and the 8-category Math keyboard (`KEYPAD` including `x`/`y`/`n`/`k`/`[`/`]`/`{`/`}`/`=`/`<`/`>`, `GREEK`, `OPERATORS`, `RELATIONS`, `SETS`, `ARROWS`, `STRUCTURES`, `FUNCTIONS`), automatic smart page switching with manual `ABC` pause, flicker-free scaled Band 2 preview, dynamic font-scale-aware windowed draft preview, in-place Band 1 error notices, `BackHandler` category picker, atomic escaped-symbol backspacing, synchronized `ChatViewModel` `draftMutex` + `turnSeq` edit failure recovery, and updated `"Ask Niro"` / `"Tanya Niro"` composer heading.
 - **Shared math span scanner & parser/renderer hardening (`MathSpanScanner`, `ResponseParser`, `NativeMathRenderer`):**
   - Extracted shared `MathSpanScanner` (`ResponseParser` + `MathPalette`) handling `MAX_INLINE_MATH_SCAN`, matched CommonMark backtick spans, fenced/4-space code blocks, table rows, adjacent/blank display math, CRLF line endings, and literal `!allowIncompleteDisplayMath` unclosed display replay without dropping markers or creating indented code blocks.
   - Separated `NativeMathRenderer.Outcome` (`Hit`, `Failed`, `TimedOut`) so transient timeouts are not cached as permanent misses and added `12 px` fixed-padding headroom for `MIN_SCALE` scaling alongside a dedicated preview cache.
@@ -15,9 +15,10 @@ Notable changes to NiroWear. Versions follow the published APK releases at
 - **Multi-watch screen & font-scale adaptivity (`MathPaletteScreen`, `ProviderScreen`, `WatchMetricsTest`):**
   - Added `computeMathPaletteMetrics` and `computeAlphabetBoardMetrics` so `MathPaletteScreen` dynamically computes circular chord insets (`chordWidthDp`), compact band/key heights, and chord-constrained action rows (preserving the edit-mode spacebar in EN/ID) across `384–480 px` round and square Wear OS watches.
   - Updated `ProviderScreen` `Add provider` grid to fall back to 1 column on compact dials (`compactChrome`) when accessibility `fontScale >= 1.3f`.
-- **Test & CI coverage (`MathPaletteUiTest`, `NiroBoardComposeTest`, `MathSpanAgreementTest`, `NiroBoardControllerTest`, `NativeMathRendererTest`, `ModelSwitcherUiTest`, `PairingUiTest`, `ci.yml`):**
-  - Added automated JVM suites (`MathSpanAgreementTest`, `NiroBoardControllerTest`, `NativeMathRendererTest`), `NiroBoardComposeTest` + `NiroBoardMainActivityComposeTest` (added to `.github/workflows/ci.yml` `SMOKE` gate), and `MathPaletteUiTest` / `ModelSwitcherUiTest` coverage.
-  - Guarded `UiAutomation.clearCache()` behind `Build.VERSION.SDK_INT >= 34` in `PairingUiTest`, `MathPaletteUiTest`, and `ModelSwitcherUiTest` after Wear OS API 33 testing exposed `NoSuchMethodError` on `< 34`, and verified disposable `466×466 @ 320 dpi` Wear OS emulators across API 30 (`12/12`), API 33 (`12/12`), API 34 (`20/20`), and API 37 (`14/14` plus `ACCESS_LOCAL_NETWORK` install/grant state check).
+- **Test, CI & verification (`versionCode 24` / `versionName 0.4.1`):**
+  - Added JVM suites (`MathSpanAgreementTest`, `NiroBoardControllerTest`, `NativeMathRendererTest`), `NiroBoardComposeTest` + `NiroBoardMainActivityComposeTest` (added to `.github/workflows/ci.yml` `SMOKE` gate), and `MathPaletteUiTest` / `ModelSwitcherUiTest` coverage.
+  - Host: `:app:ktlintCheck` `0`, `:app:testDebugUnitTest` `399` tests / `61` suites (`398` passed, `1` skipped `LiveProviderSmokeTest`, `0` failures), `:app:lintDebug` `0` errors / `0` source warnings (`5` `GradleDependency`), EN/`in-ID` parity `347` + `11` + `3` = `361` entries, `app-release-unsigned.apk` `4,418,083 B` (`baseline.prof = 8,312 B`, `baseline.profm = 998 B`, `RENDER_TORTURE_FIXTURE.md` absent, `ui-test-manifest` absent).
+  - Disposable API 34 `466×466` Wear OS emulator: English `11/11` (`31.241s`), Indonesian `8/8` (`23.648s`). Isolated physical Xiaomi Watch 2 (`axolotlaxie`) `com.nirowear.iconpreview` visual check verified 466px bezel screenshots (`Alphabet`, `Math 123`, 2×4 Category Picker).
 
 ## 0.4.0 — 2026-12-02
 

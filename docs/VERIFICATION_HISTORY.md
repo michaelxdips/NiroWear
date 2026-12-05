@@ -3,6 +3,18 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.4.1` pre-tag host, API 34 EN/ID emulator & Watch 2 preview baseline (2026-12-05)
+
+- **Host release gate (`versionCode 24`, `versionName 0.4.1`, `app-release-unsigned.apk` = `4,418,083 B`)**:
+  - `:app:ktlintCheck`: **0** violations; EN/`in-ID` string parity: **361** entries (`347` + `11` + `3`, diff `0`).
+  - `:app:testDebugUnitTest`: **399** tests across **61** suites (**398** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`).
+  - `:app:lintDebug`: **0** errors / **0** source warnings (`5` `GradleDependency` notices); `:app:compileDebugAndroidTestKotlin` & `:app:assembleRelease` **passed** (`assets/dexopt/baseline.prof = 8,312 B`, `baseline.profm = 998 B`, `RENDER_TORTURE_FIXTURE.md` absent, `ui-test-manifest` absent from `releaseRuntimeClasspath`).
+- **Disposable API 34 (`sdk_gwear_x86_64`, `466×466 @ 320 dpi`, SwiftShader)**:
+  - **English (`en-US`)**: **11/11** passed (`NiroBoardComposeTest` `5/5`, `NiroBoardMainActivityComposeTest` `2/2`, `MathPaletteUiTest` `1/1`, `InputControlsUiTest` `1/1`, `StopButtonCenterTest` `1/1`, `NativeMathTest` `1/1`; `31.241s`).
+  - **Indonesian (`id-ID`)**: **8/8** passed (`NiroBoardComposeTest` `5/5`, `NiroBoardMainActivityComposeTest` `2/2`, `MathPaletteUiTest` `1/1`; `23.648s`).
+- **Xiaomi Watch 2 (`axolotlaxie`, API 34, `466×466 @ 320 dpi`) isolated `com.nirowear.iconpreview` visual check**:
+  - Verified 466px bezel screenshots for `Alphabet` QWERTY home page, `Math 123` keypad, and 2×4 Category Picker.
+
 ## Release `v0.4.0` signed artifact, Watch 2 upgrade & multi-API emulator matrix (2026-12-02)
 
 - **Published signed release (`versionCode 23`, `versionName 0.4.0`, [release run `46915743954`](https://github.com/michaelxdips/NiroWear/actions/runs/46915743954), `2026-12-02T15:53:09Z`)**:

@@ -608,7 +608,7 @@ class ReaderNavigationTest {
                     shell("input tap ${cancel.centerX()} ${cancel.centerY()}")
                     SystemClock.sleep(500)
                     shell("input keyevent KEYCODE_BACK")
-                    await("Prompt") // First Back dismisses IME, not editor/navigation.
+                    await("Ask Niro") // First Back dismisses IME, not editor/navigation.
                     shell("input keyevent KEYCODE_BACK")
                     await("Wear IME response verified.")
                     assertEquals(
