@@ -122,7 +122,7 @@ class IndonesianHeaderAndInputTest {
                 // Exercise keyboard composer in in-ID before seeding
                 clickableOwner(awaitNode("Input keyboard") { it.contentDescription?.toString() == "Input keyboard" })
                     .performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                awaitNode("Tulis pesan") { it.text?.toString() == "Tulis pesan" }
+                awaitNode("Tanya Niro") { it.text?.toString() == "Tanya Niro" }
                 awaitNode("Kolom pesan") { it.contentDescription?.toString() == "Kolom pesan" }
                 awaitNode("Kirim") { it.text?.toString() == "Kirim" }
                 repeat(3) {

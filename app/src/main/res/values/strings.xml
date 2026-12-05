@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Chat reader: composer, transcript rows, menu, history. -->
-    <string name="chat_prompt">Prompt</string>
+    <string name="chat_prompt">Ask Niro</string>
     <string name="chat_prompt_editor">Prompt editor</string>
     <string name="chat_send">Send</string>
     <string name="chat_edit_resend">Edit &amp; resend</string>

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Chat reader: composer, transcript rows, menu, history. -->
-    <string name="chat_prompt">Tulis pesan</string>
+    <string name="chat_prompt">Tanya Niro</string>
     <string name="chat_prompt_editor">Kolom pesan</string>
     <string name="chat_send">Kirim</string>
     <string name="chat_edit_resend">Edit &amp; kirim ulang</string>

@@ -497,7 +497,7 @@ class ProviderSetupUiTest {
                     click("New chat")
                     await("Ask anything")
                     click("Keyboard input")
-                    await("Prompt")
+                    await("Ask Niro")
                     val editable = awaitEditable()
                     check(
                         editable.performAction(
