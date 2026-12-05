@@ -253,6 +253,8 @@ jobs:
           SMOKE="$SMOKE,com.nirowear.settings.ModelSwitcherUiTest"
           SMOKE="$SMOKE,com.nirowear.chat.OpenAiPhaseStorageTest"
           SMOKE="$SMOKE,com.nirowear.chat.MathPaletteUiTest"
+          SMOKE="$SMOKE,com.nirowear.chat.NiroBoardComposeTest"
+          SMOKE="$SMOKE,com.nirowear.chat.NiroBoardMainActivityComposeTest"
           SMOKE="$SMOKE,com.nirowear.renderer.RendererTapAndPanTest"
           SMOKE="$SMOKE,com.nirowear.renderer.LinkActionsTest"
           echo "smoke classes: $SMOKE"

@@ -49,7 +49,16 @@ object ResponseParser {
                             val start = scanner.position()
                             val dollar = scanner.next('$')
                             if (!dollar && !scanner.next("\\(")) return@InlineContentParser ParsedInline.none()
-                            if (dollar && (scanner.peek() == '$' || scanner.peek().isWhitespace())) {
+                            if (dollar && scanner.peek() == '$') {
+                                while (scanner.next('$')) {
+                                    // Consume consecutive `$$` literally so glued `a$$x$$b` never pairs the 2nd `$`.
+                                }
+                                return@InlineContentParser ParsedInline.of(
+                                    Text(scanner.getSource(start, scanner.position()).content),
+                                    scanner.position(),
+                                )
+                            }
+                            if (dollar && scanner.peek().isWhitespace()) {
                                 scanner.setPosition(start)
                                 return@InlineContentParser ParsedInline.none()
                             }
@@ -605,9 +614,15 @@ object ResponseParser {
         return out.toString()
     }
 
-    fun parse(source: String): List<ContentBlock> = parseNormalized(normalizeLineEndings(source))
+    fun parse(
+        source: String,
+        allowIncompleteDisplayMath: Boolean = true,
+    ): List<ContentBlock> = parseNormalized(normalizeLineEndings(source), allowIncompleteDisplayMath)
 
-    private fun parseNormalized(normalized: String): List<ContentBlock> {
+    private fun parseNormalized(
+        normalized: String,
+        allowIncompleteDisplayMath: Boolean = true,
+    ): List<ContentBlock> {
         if (!needsPreScan(normalized)) {
             val fastBlocks = ArrayList<ContentBlock>()
             appendBlocks(parser.parse(normalized), fastBlocks, scanTableOverflow(normalized))
@@ -633,6 +648,10 @@ object ResponseParser {
         var mathDedent = 0
         // List level the open display sits in; 0 at top level. Only used for left padding.
         var mathDepth = 0
+        var pendingMathBefore: String? = null
+        var mathOpenedOnCurrentLine = false
+        var mathReplayDedent = 0
+        val mathRawLines = mutableListOf<String>()
 
         /**
          * Lines of the currently open fence, fed raw so CommonMark sees the exact bytes.
@@ -697,6 +716,7 @@ object ResponseParser {
             // A display may close mid-line; whatever follows is ordinary content again, so the
             // remainder is rescanned instead of being swallowed into the equation.
             var rest: String? = bounded
+            mathOpenedOnCurrentLine = false
             while (rest != null) {
                 val open = math
                 if (open != null) {
@@ -714,10 +734,20 @@ object ResponseParser {
                         // Every consumed line is newline-terminated so an unfinished display keeps
                         // the exact source after its opening delimiter. Later lines arrive raw, so
                         // the opening line's container prefix must not leak into the equation.
+                        if (!allowIncompleteDisplayMath && mathRawLines.isNotEmpty() && !mathOpenedOnCurrentLine) {
+                            mathRawLines += rest
+                        }
+                        mathOpenedOnCurrentLine = false
                         mathPrefix = ""
                         open.append(body).append('\n')
                         rest = null
                     } else {
+                        if (!allowIncompleteDisplayMath) {
+                            pendingMathBefore?.takeIf { it.isNotBlank() }?.let { markdown.appendLine(it) }
+                            pendingMathBefore = null
+                            mathRawLines.clear()
+                            flush()
+                        }
                         open.append(body, 0, index).append('\n')
                         // An EMPTY formula is not content: `$$\n$$` and `\[\]` produced a Math block whose
                         // source was "", which renders as nothing at all — an invisible stop in the
@@ -847,7 +877,6 @@ object ResponseParser {
                         // because flush() only emits what was already buffered and the current line
                         // had not been appended yet.
                         val before = prefix + container.substring(0, mid)
-                        if (before.isNotBlank()) markdown.appendLine(before)
                         // The whole rest of the line is consumed HERE, in one left-to-right pass. It
                         // used to hand the remainder back to the line loop (`rest = …substring(…)`),
                         // which re-sliced the tail and rescanned it for the next opener for every pair:
@@ -863,12 +892,33 @@ object ResponseParser {
                         mathDedent = 0
                         math = null
                         var cursor = mid + delimPair.first.length
+                        var pairMid = mid
+                        var firstMidlinePair = true
+                        var pendingProse = ""
                         while (true) {
                             val close = closingIndex(container, delimPair.second, cursor)
                             if (close < 0) {
-                                // Flush preceding prose before entering multi-line math so block order is preserved,
-                                // and keep the line break when inline tail text starts on the opener line.
-                                flush()
+                                if (allowIncompleteDisplayMath) {
+                                    if (firstMidlinePair) {
+                                        if (before.isNotBlank()) markdown.appendLine(before)
+                                    } else if (pendingProse.isNotBlank()) {
+                                        markdown.appendLine(prefix + pendingProse)
+                                    }
+                                    // Flush preceding prose before entering multi-line math so block order is preserved,
+                                    // and keep the line break when inline tail text starts on the opener line.
+                                    flush()
+                                } else {
+                                    mathReplayDedent = 0
+                                    pendingMathBefore =
+                                        when {
+                                            firstMidlinePair -> before
+                                            pendingProse.isNotBlank() -> prefix + pendingProse
+                                            pendingProse.isNotEmpty() -> pendingProse
+                                            else -> ""
+                                        }
+                                    mathRawLines.clear()
+                                    mathRawLines += container.substring(pairMid)
+                                }
                                 math =
                                     StringBuilder().apply {
                                         append(container, cursor, container.length)
@@ -876,6 +926,13 @@ object ResponseParser {
                                     }
                                 break
                             }
+                            if (firstMidlinePair) {
+                                if (before.isNotBlank()) markdown.appendLine(before)
+                            } else if (pendingProse.isNotBlank()) {
+                                markdown.appendLine(prefix + pendingProse)
+                            }
+                            firstMidlinePair = false
+                            pendingProse = ""
                             // Flush first so the buffered prose keeps its place above the formula.
                             flush()
                             val formula = container.substring(cursor, close).trim()
@@ -885,12 +942,16 @@ object ResponseParser {
                             val nextMatch = findMidlineDisplay(container, closeEnd)
                             val proseEnd = nextMatch?.first ?: container.length
                             val prose = container.substring(closeEnd, proseEnd)
-                            // The line prefix is re-attached so prose after a formula inside a quote
-                            // stays in that quote, exactly as the replayed remainder did before.
-                            if (prose.isNotBlank()) markdown.appendLine(prefix + prose)
-                            if (nextMatch == null) break
+                            if (nextMatch == null) {
+                                // The line prefix is re-attached so prose after a formula inside a quote
+                                // stays in that quote, exactly as the replayed remainder did before.
+                                if (prose.isNotBlank()) markdown.appendLine(prefix + prose)
+                                break
+                            }
+                            pendingProse = prose
                             delimPair = nextMatch.second
                             closing = delimPair.second
+                            pairMid = nextMatch.first
                             cursor = nextMatch.first + delimPair.first.length
                         }
                         rest = null
@@ -917,7 +978,15 @@ object ResponseParser {
                     }
                     rest = null
                 } else {
-                    flush()
+                    if (allowIncompleteDisplayMath) {
+                        flush()
+                    } else {
+                        mathReplayDedent = mathDedent
+                        pendingMathBefore = null
+                        mathOpenedOnCurrentLine = true
+                        mathRawLines.clear()
+                        mathRawLines += rest
+                    }
                     closing = opening.second
                     math = StringBuilder()
                     mathPrefix = rest.substring(0, rest.length - container.length)
@@ -933,10 +1002,24 @@ object ResponseParser {
             }
         }
         if (math != null) {
-            // Same rule as the closed case: a display that never received a character (a stream
-            // stopped right after `$$`) must not leave an invisible block behind.
-            val partial = math.toString().trimEnd()
-            if (partial.isNotBlank()) blocks += ContentBlock.Math(partial, false, mathDepth)
+            if (!allowIncompleteDisplayMath) {
+                mathDedent = mathReplayDedent
+                val head = pendingMathBefore.orEmpty()
+                if (mathRawLines.isNotEmpty()) {
+                    markdown.appendLine(dedentAfterMath(head + mathRawLines.first()))
+                    for (lineIdx in 1 until mathRawLines.size) {
+                        markdown.appendLine(dedentAfterMath(mathRawLines[lineIdx]))
+                    }
+                } else if (head.isNotBlank()) {
+                    markdown.appendLine(dedentAfterMath(head))
+                }
+                flush()
+            } else {
+                // Same rule as the closed case: a display that never received a character (a stream
+                // stopped right after `$$`) must not leave an invisible block behind.
+                val partial = math.toString().trimEnd()
+                if (partial.isNotBlank()) blocks += ContentBlock.Math(partial, false, mathDepth)
+            }
         } else {
             flush()
         }
@@ -1097,7 +1180,6 @@ object ResponseParser {
         return searchEnd
     }
 
-    private const val MAX_INLINE_MATH_SCAN = 512
     private const val MIN_INCREMENTAL_PREFIX_CHARS = 384
     private const val MIN_INCREMENTAL_ADVANCE_CHARS = 384
     private const val MAX_INCREMENTAL_TAIL_CHARS = 16_384
@@ -1362,14 +1444,24 @@ object ResponseParser {
     ): Pair<Int, Pair<String, String>>? {
         if (container.indexOf("$$", from) < 0 && container.indexOf("\\[", from) < 0) return null
         var index = from
-        var code = false
         while (index < container.length) {
             if (container[index] == '`') {
-                code = !code
-                index++
+                if (!MathSpanScanner.isUnescapedAt(container, index)) {
+                    index++
+                    continue
+                }
+                var tickLen = 0
+                while (index + tickLen < container.length && container[index + tickLen] == '`') tickLen++
+                val closeEnd = MathSpanScanner.findClosingBackticks(container, index + tickLen, tickLen)
+                index = if (closeEnd >= 0) closeEnd else index + tickLen
                 continue
             }
-            if (!code && index > 0 && container[index - 1].isWhitespace() && index + 1 < container.length) {
+            val boundaryOk =
+                (index > 0 && container[index - 1].isWhitespace()) || (from > 0 && index == from)
+            if (boundaryOk &&
+                index + 1 < container.length &&
+                MathSpanScanner.isUnescapedAt(container, index)
+            ) {
                 if (container[index] == '$' && container[index + 1] == '$') {
                     return index to ("$$" to "$$")
                 }

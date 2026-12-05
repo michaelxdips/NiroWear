@@ -28,7 +28,7 @@ class MathPaletteUiTest {
         if (Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
     }
 
-    private fun find(value: String): AccessibilityNodeInfo? {
+    private fun findByTag(tag: String): AccessibilityNodeInfo? {
         clearCacheIfNeeded()
         val roots =
             instrumentation.uiAutomation.windows.mapNotNull { it.root } +
@@ -36,7 +36,22 @@ class MathPaletteUiTest {
         fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             node ?: return null
             node.refresh()
-            if (node.text?.toString()?.contains(value) == true || node.contentDescription?.toString() == value) {
+            if (node.viewIdResourceName == tag) return node
+            for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+            return null
+        }
+        return roots.firstNotNullOfOrNull { walk(it) }
+    }
+
+    private fun findByContent(value: String): AccessibilityNodeInfo? {
+        clearCacheIfNeeded()
+        val roots =
+            instrumentation.uiAutomation.windows.mapNotNull { it.root } +
+                listOfNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+        fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            node ?: return null
+            node.refresh()
+            if (node.text?.toString()?.contains(value) == true || node.contentDescription?.toString()?.contains(value) == true) {
                 return node
             }
             for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
@@ -45,37 +60,15 @@ class MathPaletteUiTest {
         return roots.firstNotNullOfOrNull { walk(it) }
     }
 
-    private fun describeVisibleRoots(): String {
-        clearCacheIfNeeded()
-        val roots =
-            (instrumentation.uiAutomation.windows.mapNotNull { it.root } +
-                listOfNotNull(instrumentation.uiAutomation.rootInActiveWindow))
-                .distinct()
-        val packages = roots.mapNotNull { it.packageName?.toString() }.distinct()
-        val samples = mutableListOf<String>()
-        fun walk(node: AccessibilityNodeInfo?) {
-            node ?: return
-            if (samples.size >= 16) return
-            node.refresh()
-            val label =
-                node.text?.toString()?.takeIf { it.isNotBlank() }
-                    ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
-            if (label != null) samples += label
-            for (i in 0 until node.childCount) walk(node.getChild(i))
-        }
-        roots.forEach { walk(it) }
-        return "pkgs=$packages labels=$samples"
-    }
-
-    private fun await(
-        value: String,
+    private fun awaitTag(
+        tag: String,
         timeoutMs: Long = 20_000,
     ): AccessibilityNodeInfo {
         val nudgeAt = SystemClock.uptimeMillis() + 3_000
         val end = SystemClock.uptimeMillis() + timeoutMs
         var nudged = false
         while (SystemClock.uptimeMillis() < end) {
-            find(value)?.let { return it }
+            findByTag(tag)?.let { return it }
             if (!nudged && SystemClock.uptimeMillis() >= nudgeAt) {
                 nudged = true
                 shell("input keyevent KEYCODE_WAKEUP")
@@ -84,21 +77,32 @@ class MathPaletteUiTest {
             }
             SystemClock.sleep(150)
         }
-        error("UI element missing: $value (${describeVisibleRoots()})")
+        error("UI tag missing: $tag")
     }
 
-    private fun click(value: String) {
-        val target = await(value)
-        var node: AccessibilityNodeInfo? = target
+    private fun awaitContent(
+        value: String,
+        timeoutMs: Long = 10_000,
+    ): AccessibilityNodeInfo {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            findByContent(value)?.let { return it }
+            SystemClock.sleep(150)
+        }
+        error("UI content missing: $value")
+    }
+
+    private fun clickTag(tag: String) {
+        var node: AccessibilityNodeInfo? = awaitTag(tag)
         while (node != null) {
             if (node.isClickable) {
-                check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot activate $value" }
-                SystemClock.sleep(300)
+                check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot activate $tag" }
+                SystemClock.sleep(250)
                 return
             }
             node = node.parent
         }
-        error("Cannot click: $value")
+        error("Cannot click tag: $tag")
     }
 
     private fun shell(command: String) {
@@ -109,8 +113,21 @@ class MathPaletteUiTest {
         }
     }
 
+    private fun assertTagsWithinBounds(tags: List<String>) {
+        val dm = app.resources.displayMetrics
+        val rect = Rect()
+        for (tag in tags) {
+            val node = awaitTag(tag)
+            node.getBoundsInScreen(rect)
+            assertTrue("$tag left clipped (${rect.left})", rect.left >= 0)
+            assertTrue("$tag right clipped (${rect.right} > ${dm.widthPixels})", rect.right <= dm.widthPixels)
+            assertTrue("$tag top clipped (${rect.top})", rect.top >= 0)
+            assertTrue("$tag bottom clipped (${rect.bottom} > ${dm.heightPixels})", rect.bottom <= dm.heightPixels)
+        }
+    }
+
     @Test
-    fun hybridMathPaletteCategoryPickerPreviewUndoAndAbcRoundTripWorkWithinBounds() {
+    fun niroBoardAlphabetMathPreviewUndoAndGboardFallbackWorkWithinBounds() {
         runBlocking { app.settings.setMathKeyboardEnabled(true) }
         shell("input keyevent KEYCODE_WAKEUP")
         shell("wm dismiss-keyguard")
@@ -120,82 +137,95 @@ class MathPaletteUiTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             )
         try {
-            click("Keyboard input")
-            SystemClock.sleep(600)
-            clearCacheIfNeeded()
-            if (find("Open math symbols") == null) {
-                shell("input keyevent 4")
-                SystemClock.sleep(400)
+            clickTag("reader_keyboard_input")
+            awaitTag("niroboard_root")
+
+            // Alphabet home page bounds check (locale-independent via testTags).
+            assertTagsWithinBounds(
+                listOf(
+                    "niroboard_draft",
+                    "niroboard_gboard",
+                    "niroboard_left",
+                    "niroboard_right",
+                    "niroboard_undo",
+                    "niroboard_mode",
+                    "niroboard_alpha_q",
+                    "niroboard_alpha_p",
+                    "niroboard_alpha_shift",
+                    "niroboard_backspace",
+                    "niroboard_sigma",
+                    "niroboard_alpha_space",
+                    "niroboard_send",
+                ),
+            )
+
+            // Switch to Math page and check bounds.
+            clickTag("niroboard_sigma")
+            assertTagsWithinBounds(
+                listOf(
+                    "niroboard_mode",
+                    "niroboard_draft",
+                    "niroboard_gboard",
+                    "niroboard_cat_prev",
+                    "niroboard_cat_pick",
+                    "niroboard_cat_next",
+                    "niroboard_left",
+                    "niroboard_right",
+                    "niroboard_next_slot",
+                    "niroboard_backspace",
+                    "niroboard_undo",
+                    "niroboard_abc",
+                    "niroboard_send",
+                ),
+            )
+
+            // Open 2x4 category picker -> verify all 8 category tags -> pick Greek -> insert Unicode α
+            clickTag("niroboard_cat_pick")
+            for (cat in MathCategory.entries) {
+                assertNotNull("Category missing: ${cat.name}", awaitTag("niroboard_cat_${cat.name.lowercase()}"))
             }
-            click("Open math symbols")
+            clickTag("niroboard_cat_greek")
+            clickTag("niroboard_key_alpha")
+            awaitContent("α|")
 
-            val dm = app.resources.displayMetrics
-            val rect = Rect()
-            for (control in listOf(
-                "Sym",
-                "Previous category",
-                "Choose category",
-                "Next category",
-                "Move cursor left",
-                "Move cursor right",
-                "Next slot",
-                "Backspace",
-                "Undo",
-                "Switch to system keyboard",
-                "Send",
-            )) {
-                val node = await(control)
-                node.getBoundsInScreen(rect)
-                assertTrue("$control left clipped (${rect.left})", rect.left >= 0)
-                assertTrue("$control right clipped (${rect.right} > ${dm.widthPixels})", rect.right <= dm.widthPixels)
-                assertTrue("$control top clipped (${rect.top})", rect.top >= 0)
-                assertTrue("$control bottom clipped (${rect.bottom} > ${dm.heightPixels})", rect.bottom <= dm.heightPixels)
-            }
+            // Pick Struct -> insert a/b -> enters TeX mode; fill 1 and 2 -> scaled preview + Undo
+            clickTag("niroboard_cat_pick")
+            clickTag("niroboard_cat_structures")
+            clickTag("niroboard_key_frac")
+            clickTag("niroboard_cat_pick")
+            clickTag("niroboard_cat_keypad")
+            clickTag("niroboard_key_1")
+            clickTag("niroboard_next_slot")
+            clickTag("niroboard_key_2")
+            awaitTag("niroboard_preview")
 
-            // Open 2x4 category picker -> verify all 8 categories -> pick Greek -> insert Unicode α
-            click("Choose category")
-            for (cat in listOf("123", "Greek", "Ops", "Rel", "Sets", "Arrows", "Struct", "Func")) {
-                assertNotNull("Category missing from picker: $cat", await(cat))
-            }
-            click("Greek")
-            click("Alpha")
-            await("α|")
-            assertNotNull("Outside-math Unicode insert must keep Sym mode", find("Sym"))
-
-            // Pick Struct -> insert a/b -> enters TeX mode with live MathCanvas preview once filled
-            click("Choose category")
-            click("Struct")
-            click("Fraction")
-            await("TeX")
-
-            // Fill numerator/denominator via 123 + Next slot, verify live MathCanvas + visible cursor, then Undo
-            click("Choose category")
-            click("123")
-            click("One")
-            click("Next slot")
-            click("Two")
-            await("Math: \\frac{1}{2}")
-            val draftNode = await("|")
-            assertTrue("Draft box must keep caret visible", draftNode.text?.toString()?.contains("|") == true)
-
-            click("Undo")
+            clickTag("niroboard_undo")
             val undoDeadline = SystemClock.uptimeMillis() + 5_000
             while (SystemClock.uptimeMillis() < undoDeadline) {
                 clearCacheIfNeeded()
-                if (find("Math: \\frac{1}{2}") == null) break
+                if (findByContent("\\frac{1}{2}") == null) break
                 SystemClock.sleep(150)
             }
-            assertNull("Undo must revert denominator 2", find("Math: \\frac{1}{2}"))
+            assertNull("Undo must revert denominator 2", findByContent("\\frac{1}{2}"))
 
-            // Return to system keyboard composer and verify draft survives
-            click("Switch to system keyboard")
-            await("Prompt editor")
-            assertNull("Must exit math palette on ABC switch", find("Choose category"))
-            val preserved = await("\\frac{1}{}")
+            // ABC swaps to in-app Alphabet page; Gboard button opens system composer preserving draft.
+            clickTag("niroboard_abc")
+            awaitTag("niroboard_alpha_a")
+            clickTag("niroboard_gboard")
+            val preserved = awaitTag("composer_field")
             assertTrue(
-                "Composer must preserve draft across ABC switch, got=${preserved.text}",
+                "Composer must preserve draft across Gboard switch, got=${preserved.text}",
                 preserved.text?.toString()?.contains("\\frac{1}{}") == true,
             )
+
+            // Tap Send from composer cleanly.
+            clickTag("composer_send")
+            val sendDeadline = SystemClock.uptimeMillis() + 5_000
+            while (SystemClock.uptimeMillis() < sendDeadline) {
+                if (findByTag("composer_field") == null) break
+                SystemClock.sleep(150)
+            }
+            assertNull("Send must close composer", findByTag("composer_field"))
         } finally {
             activity.finish()
         }

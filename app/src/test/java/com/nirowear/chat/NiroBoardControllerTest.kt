@@ -1,0 +1,150 @@
+package com.nirowear.chat
+
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import com.nirowear.data.formatConversationTitle
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NiroBoardControllerTest {
+    @Test
+    fun smartPageSwitchingFollowsAllSixRulesAndManualOverride() {
+        var state = NiroBoardPageState()
+        assertEquals(NiroBoardPage.Alphabet, state.page)
+
+        // Rule 4: opening a forceMathWrap template switches to Math(lastMathCategory).
+        val fracKey = MathPalette.keysByCategory.getValue(MathCategory.STRUCTURES).first { it.id == "frac" }
+        val f0 = TextFieldValue("f(x) = ", TextRange(7))
+        val f1 = MathPaletteEditor.insertKey(f0, fracKey)
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.MathKeyInserted(fracKey, f0.text, 7, f1.text, f1.selection.min),
+            )
+        assertEquals(NiroBoardPage.Math(MathCategory.KEYPAD), state.page)
+
+        // Rule 3: chaining digits/operators keeps Math page open.
+        val oneKey = MathPalette.keysByCategory.getValue(MathCategory.KEYPAD).first { it.id == "1" }
+        val f2 = MathPaletteEditor.insertKey(f1, oneKey)
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.MathKeyInserted(oneKey, f1.text, f1.selection.min, f2.text, f2.selection.min),
+            )
+        assertTrue(state.page is NiroBoardPage.Math)
+
+        // Slot jump to denominator stays inside Math.
+        val f3 = MathPaletteEditor.jumpNextSlot(f2)
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.SlotJumped(f2.text, f2.selection.min, f3.text, f3.selection.min),
+            )
+        assertTrue(state.page is NiroBoardPage.Math)
+
+        // Fill denominator and exit last slot -> Rule 1 switches back to Alphabet.
+        val twoKey = MathPalette.keysByCategory.getValue(MathCategory.KEYPAD).first { it.id == "2" }
+        val f4 = MathPaletteEditor.insertKey(f3, twoKey)
+        val f5 = MathPaletteEditor.jumpNextSlot(f4)
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.SlotJumped(f4.text, f4.selection.min, f5.text, f5.selection.min),
+            )
+        assertEquals(NiroBoardPage.Alphabet, state.page)
+
+        // Rule 2: inner closing bracket stays in Math; outermost closing bracket returns to Alphabet.
+        state = state.copy(page = NiroBoardPage.Math(MathCategory.KEYPAD), manualOverrideInsideMath = null)
+        val rparen = MathPalette.keysByCategory.getValue(MathCategory.KEYPAD).first { it.id == "rparen" }
+        val innerBefore = "\$((a+b\$"
+        val innerAfter = "\$((a+b)\$"
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.MathKeyInserted(rparen, innerBefore, 6, innerAfter, 7),
+            )
+        assertTrue("Inner closing bracket must stay on Math", state.page is NiroBoardPage.Math)
+
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.MathKeyInserted(rparen, innerAfter, 7, "\$((a+b))\$", 8),
+            )
+        assertEquals("Outermost closing bracket must switch to Alphabet", NiroBoardPage.Alphabet, state.page)
+
+        // Rule 5: manual ABC inside math pauses auto-switch until caret exits math.
+        state = state.copy(page = NiroBoardPage.Math(MathCategory.GREEK), lastMathCategory = MathCategory.GREEK)
+        state = NiroBoardController.reducePage(state, NiroBoardEvent.ManualToAlphabet("\$x+y\$", 2))
+        assertEquals(NiroBoardPage.Alphabet, state.page)
+        assertEquals(true, state.manualOverrideInsideMath)
+        state = NiroBoardController.reducePage(state, NiroBoardEvent.CaretMoved("\$x+y\$", 3))
+        assertEquals("Must respect manual override while still inside math", NiroBoardPage.Alphabet, state.page)
+        state = NiroBoardController.reducePage(state, NiroBoardEvent.CaretMoved("\$x+y\$", 5))
+        assertEquals(null, state.manualOverrideInsideMath)
+        // Moving back inside math now auto-switches to lastMathCategory (GREEK).
+        state = NiroBoardController.reducePage(state, NiroBoardEvent.CaretMoved("\$x+y\$", 2))
+        assertEquals(NiroBoardPage.Math(MathCategory.GREEK), state.page)
+    }
+
+    @Test
+    fun shiftAutoCapAndConversationTitleFormattingWork() {
+        assertTrue(NiroBoardController.shouldAutoCapitalize("", 0))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("Hi. ", 4))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("Why? ", 5))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("Go! ", 4))
+        assertFalse(NiroBoardController.shouldAutoCapitalize("Hi.", 3))
+        assertFalse(NiroBoardController.shouldAutoCapitalize("Hello", 5))
+        // #3: Never auto-capitalize inside math (e.g. `$n! |$` factorial).
+        assertFalse(NiroBoardController.shouldAutoCapitalize("\$n! \$", 4))
+
+        // #3: Tapping Shift during auto-cap suppresses capitalization explicitly until typing/navigation.
+        val suppressedAtStart = NiroBoardController.toggleShift(ShiftMode.OFF, ShiftMode.ONCE, lock = false)
+        assertEquals(ShiftMode.SUPPRESSED, suppressedAtStart)
+        assertEquals(ShiftMode.OFF, NiroBoardController.effectiveShiftForDisplay(suppressedAtStart, "", 0))
+        assertEquals('a', NiroBoardController.applyShift('a', ShiftMode.OFF))
+        assertEquals(ShiftMode.OFF, NiroBoardController.nextShiftAfterLetter(suppressedAtStart))
+
+        assertEquals('A', NiroBoardController.applyShift('a', ShiftMode.ONCE))
+        assertEquals(ShiftMode.OFF, NiroBoardController.nextShiftAfterLetter(ShiftMode.ONCE))
+        assertEquals(ShiftMode.LOCKED, NiroBoardController.nextShiftAfterLetter(ShiftMode.LOCKED))
+
+        // #12: Closing `)` inside `\frac{(1+2)|}{}` stays on Math while `{}` remains open, and
+        // Undo re-entering a math span restores the Math page.
+        val mathFracState = NiroBoardPageState(page = NiroBoardPage.Math(MathCategory.KEYPAD))
+        val rparen = MathPalette.keysByCategory.getValue(MathCategory.KEYPAD).first { it.id == "rparen" }
+        val fracClosedParen =
+            NiroBoardController.reducePage(
+                mathFracState,
+                NiroBoardEvent.MathKeyInserted(
+                    rparen,
+                    beforeText = "\$\\frac{(1+2\$",
+                    beforeCaret = 11,
+                    afterText = "\$\\frac{(1+2)\$",
+                    afterCaret = 12,
+                ),
+            )
+        assertTrue("Outer braces still open in \\frac{(1+2)}{}", fracClosedParen.page is NiroBoardPage.Math)
+
+        val undoIntoMath =
+            NiroBoardController.reducePage(
+                NiroBoardPageState(page = NiroBoardPage.Alphabet, lastMathCategory = MathCategory.GREEK),
+                NiroBoardEvent.Deleted(
+                    beforeText = "\$x\$+",
+                    beforeCaret = 4,
+                    afterText = "\$x\$",
+                    afterCaret = 2,
+                ),
+            )
+        assertEquals(NiroBoardPage.Math(MathCategory.GREEK), undoIntoMath.page)
+
+        // F28 + F52: leading spaces/newlines trimmed, whitespace collapsed, emoji not split at 60 chars.
+        assertEquals("New chat", formatConversationTitle("   \n\t  "))
+        assertEquals("Hello world", formatConversationTitle("  \n Hello   world \n "))
+        val withEmojiAt60 = "a".repeat(59) + "😀tail"
+        val title = formatConversationTitle(withEmojiAt60, maxChars = 60)
+        assertEquals(59, title.length)
+        assertFalse(Character.isHighSurrogate(title.last()))
+    }
+}
