@@ -137,6 +137,10 @@ dependencies {
     // androidx.test.ext:junit:1.3.0.
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    // Official Jetpack Compose UI test harness for NiroBoard instrumentation tests; debug-only manifest keeps release APK unaffected.
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.05.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
     testImplementation("com.squareup.okhttp3:mockwebserver:5.5.1")
 }

@@ -15,6 +15,7 @@ import com.nirowear.NiroApplication
 import com.nirowear.data.Conversation
 import com.nirowear.data.StoredMessage
 import com.nirowear.data.StoredOpenAiPhases
+import com.nirowear.data.formatConversationTitle
 import com.nirowear.provider.ChatMessage
 import com.nirowear.provider.ChatRequest
 import com.nirowear.provider.ChatRole
@@ -50,6 +51,8 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -101,6 +104,7 @@ data class ChatState(
     val conversationId: String? = null,
     val loadedConversationId: String? = null,
     val unsaved: Boolean = false,
+    val turnSeq: Long = 0L,
 )
 
 /** Deterministic local stream, not a provider response. */
@@ -327,7 +331,7 @@ class ChatViewModel(
         if (initFailed || mutableState.value.generating || mutableState.value.unsaved || !ready.isCompleted) return
         streamingBaseRows.value = null
         liveAnswer.value = null
-        mutableState.value = ChatState(conversationId = id)
+        mutableState.update { ChatState(conversationId = id, turnSeq = it.turnSeq) }
         observe(id)
     }
 
@@ -393,7 +397,7 @@ class ChatViewModel(
         liveAnswer.value = null
         history?.cancel()
         messages.value = emptyList()
-        mutableState.value = ChatState()
+        mutableState.update { ChatState(turnSeq = it.turnSeq) }
     }
 
     fun deleteConversation(id: String) {
@@ -412,7 +416,7 @@ class ChatViewModel(
             liveAnswer.value = null
             history?.cancel()
             messages.value = emptyList()
-            mutableState.value = ChatState()
+            mutableState.update { ChatState(turnSeq = it.turnSeq) }
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { requireDao().deleteConversation(id) }
@@ -422,6 +426,7 @@ class ChatViewModel(
 
     // Task state can be captured while Send is still writing. Keep its text, but use it only
     // if Room still has the revision this editor opened on. A save or committed Send supersedes it.
+    private val draftMutex = Mutex()
     private var restoredComposer = savedState?.get<Bundle>("composer")?.takeIf { it.containsKey("text") }
     private var composerRevision: String? = null
     private var composerLoaded = false
@@ -429,6 +434,7 @@ class ChatViewModel(
     var composerBusy by mutableStateOf(false)
     var composerLive = false
     var pendingDictation: String? = null
+    internal var niroBoardPageState by mutableStateOf(NiroBoardPageState())
 
     init {
         savedState?.setSavedStateProvider("composer", ::composerTaskSnapshot)
@@ -447,26 +453,38 @@ class ChatViewModel(
     }
 
     suspend fun loadComposerDraft() {
-        if (composerLoaded) return
-        val stored = withContext(Dispatchers.IO) { requireDao().composerDraft() }
-        val restored = restoredComposer
-        composerRevision = stored?.revision
-        composerField =
-            if (restored != null && restored.getString("revision") == composerRevision) {
-                TextFieldValue(
-                    restored.getString("text").orEmpty(),
-                    TextRange(restored.getInt("start"), restored.getInt("end")),
-                )
-            } else {
-                val text = stored?.text.orEmpty()
-                TextFieldValue(text, TextRange(text.length))
-            }
-        composerLive = restored != null && restored.getString("revision") == composerRevision
-        restoredComposer = null
-        composerLoaded = true
+        draftMutex.withLock {
+            if (composerLoaded) return
+            val stored = withContext(Dispatchers.IO) { requireDao().composerDraft() }
+            val restored = restoredComposer
+            composerRevision = stored?.revision
+            composerField =
+                if (restored != null && restored.getString("revision") == composerRevision) {
+                    TextFieldValue(
+                        restored.getString("text").orEmpty(),
+                        TextRange(restored.getInt("start"), restored.getInt("end")),
+                    )
+                } else {
+                    val text = stored?.text.orEmpty()
+                    TextFieldValue(text, TextRange(text.length))
+                }
+            composerLive = restored != null && restored.getString("revision") == composerRevision
+            restoredComposer = null
+            composerLoaded = true
+        }
     }
 
-    suspend fun saveComposerDraft(text: String) {
+    suspend fun saveComposerDraft(
+        text: String,
+        keepLive: Boolean = false,
+    ) {
+        draftMutex.withLock { saveComposerDraftLocked(text, keepLive) }
+    }
+
+    private suspend fun saveComposerDraftLocked(
+        text: String,
+        keepLive: Boolean = false,
+    ) {
         val revision =
             java.util.UUID
                 .randomUUID()
@@ -475,7 +493,18 @@ class ChatViewModel(
         withContext(NonCancellable) {
             withContext(Dispatchers.IO) { requireDao().saveComposerDraft(text, revision) }
             composerRevision = revision
-            composerLive = false
+            if (!keepLive) composerLive = false
+        }
+    }
+
+    fun persistDraftIfLive() {
+        if (!composerLoaded || composerBusy || !composerLive) return
+        viewModelScope.launch {
+            draftMutex.withLock {
+                if (!composerLoaded || composerBusy || !composerLive) return@withLock
+                val snapshot = composerField.text
+                runCatching { saveComposerDraftLocked(snapshot, keepLive = true) }
+            }
         }
     }
 
@@ -516,7 +545,15 @@ class ChatViewModel(
         }
         liveAnswer.value = null
         streamingBaseRows.value = null
-        mutableState.update { it.copy(generating = true, error = null, rawMarkdown = null) }
+        mutableState.update {
+            it.copy(
+                generating = true,
+                interrupted = false,
+                error = null,
+                rawMarkdown = null,
+                turnSeq = it.turnSeq + 1L,
+            )
+        }
         // The conversation is created as the FIRST thing the job does, before the settings and
         // credential reads. It used to be created after them, so a failure earlier than that (no
         // profile, missing key, unreadable settings) left `conversationId` null and the typed prompt
@@ -563,7 +600,7 @@ class ChatViewModel(
                         chats.insertConversation(
                             Conversation(
                                 newConversationId,
-                                prompt.orEmpty().take(60).ifBlank { "New chat" },
+                                formatConversationTitle(prompt),
                                 System.currentTimeMillis(),
                             ),
                         )
@@ -586,7 +623,7 @@ class ChatViewModel(
                         }
                         wrote = true
                         if (firstUserId == editId) {
-                            runCatching { chats.retitle(conversationId, requireNotNull(editedText).trim().take(60)) }
+                            runCatching { chats.retitle(conversationId, formatConversationTitle(editedText)) }
                         }
                     }
                     if (retry) {
@@ -598,10 +635,20 @@ class ChatViewModel(
                     }
                     currentCoroutineContext().ensureActive()
                     val newAssistantId =
-                        withContext(NonCancellable) {
-                            chats.admit(conversationId, prompt?.trim(), profile, onDraftSaved != null).also {
-                                assistantId = it
-                                if (onDraftSaved != null) composerCommitted()
+                        if (onDraftSaved != null) {
+                            draftMutex.withLock {
+                                withContext(NonCancellable) {
+                                    chats.admit(conversationId, prompt?.trim(), profile, true).also {
+                                        assistantId = it
+                                        composerCommitted()
+                                    }
+                                }
+                            }
+                        } else {
+                            withContext(NonCancellable) {
+                                chats.admit(conversationId, prompt?.trim(), profile, false).also {
+                                    assistantId = it
+                                }
                             }
                         }
                     currentCoroutineContext().ensureActive()
@@ -847,22 +894,29 @@ class ChatViewModel(
                             ((editId == null && !retry) || wrote)
                         ) {
                             runCatching {
-                                chats.ensureConversation(
-                                    Conversation(
+                                suspend fun recordFailureWrite() {
+                                    chats.ensureConversation(
+                                        Conversation(
+                                            recordingId,
+                                            formatConversationTitle(prompt),
+                                            System.currentTimeMillis(),
+                                        ),
+                                    )
+                                    chats.recordFailure(
                                         recordingId,
-                                        prompt.orEmpty().take(60).ifBlank { "New chat" },
-                                        System.currentTimeMillis(),
-                                    ),
-                                )
-                                chats.recordFailure(
-                                    recordingId,
-                                    if (editId == null && !retry) prompt?.trim() else null,
-                                    usedProfile,
-                                    failure,
-                                    status = if (failure == null) "STOPPED" else "ERROR",
-                                    consumeComposerDraft = onDraftSaved != null,
-                                )
-                                if (onDraftSaved != null) composerCommitted()
+                                        if (editId == null && !retry) prompt?.trim() else null,
+                                        usedProfile,
+                                        failure,
+                                        status = if (failure == null) "STOPPED" else "ERROR",
+                                        consumeComposerDraft = onDraftSaved != null,
+                                    )
+                                    if (onDraftSaved != null) composerCommitted()
+                                }
+                                if (onDraftSaved != null) {
+                                    draftMutex.withLock { recordFailureWrite() }
+                                } else {
+                                    recordFailureWrite()
+                                }
                             }
                         }
                         // Publish the finalized row BEFORE unfreezing streamingBaseRows so the UI
@@ -891,8 +945,9 @@ class ChatViewModel(
         id: Long,
         text: String,
     ): Boolean {
-        if (text.isBlank() || mutableState.value.conversationId == null) return false
-        return generate(null, id, text)
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || mutableState.value.conversationId == null) return false
+        return generate(null, id, trimmed)
     }
 
     fun retry() {

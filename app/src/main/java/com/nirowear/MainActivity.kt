@@ -75,6 +75,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -91,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -101,6 +103,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -126,9 +129,13 @@ import androidx.wear.compose.material3.Text
 import com.nirowear.chat.ChatViewModel
 import com.nirowear.chat.MathPaletteScreen
 import com.nirowear.chat.MathUndoStack
+import com.nirowear.chat.NiroBoardController
+import com.nirowear.chat.NiroBoardEvent
+import com.nirowear.chat.NiroBoardPage
 import com.nirowear.chat.ReaderAction
 import com.nirowear.chat.ReaderAnchor
 import com.nirowear.chat.coalesceDelayMs
+import com.nirowear.chat.computeMathPaletteMetrics
 import com.nirowear.chat.errorText
 import com.nirowear.chat.evictStaleConversations
 import com.nirowear.chat.mergeParsed
@@ -274,9 +281,9 @@ private fun ChatReader(
     // when the JOB LAUNCHES, not when the turn succeeds, so an edit refused before it wrote (no
     // profile, a credential that will not decrypt, a target that left the chat) closed the editor and
     // left the typed text nowhere — the row still holds its old content. See the effect below.
-    var lastEditAttempt by remember { mutableStateOf<Pair<Long, String>?>(null) }
-    var editAttemptSawGenerating by remember { mutableStateOf(false) }
+    var lastEditAttempt by remember { mutableStateOf<Triple<Long, String, Long>?>(null) }
     var notice by rememberSaveable { mutableStateOf("") }
+    var composerNotice by rememberSaveable { mutableStateOf("") }
     var renderLab by rememberSaveable { mutableStateOf(initialSection != null) }
     var sectionMenu by rememberSaveable { mutableStateOf(false) }
     var section by rememberSaveable { mutableStateOf(initialSection ?: "Full fixture") }
@@ -289,26 +296,27 @@ private fun ChatReader(
     // Confirm or recover the edit: once the turn stops, compare the row on disk with what was typed.
     // Equal means the edit landed. Different with an error on screen means it never wrote, so give the
     // user their text back instead of only telling them it failed.
-    LaunchedEffect(chatState.error, chatState.generating, storedMessages, lastEditAttempt) {
-        val attempt = lastEditAttempt ?: return@LaunchedEffect
-        val liveGenerating = chatState.generating || chat.state.value.generating
-        if (liveGenerating) {
-            editAttemptSawGenerating = true
-            return@LaunchedEffect
-        }
-        val stored = storedMessages.firstOrNull { it.id == attempt.first }?.rawContent
-        if (stored == attempt.second) {
+    LaunchedEffect(
+        chatState.turnSeq,
+        chatState.error,
+        chatState.generating,
+        chatState.interrupted,
+        storedMessages,
+        lastEditAttempt,
+    ) {
+        val (targetId, attemptedText, turnSeq) = lastEditAttempt ?: return@LaunchedEffect
+        val live = chat.state.value
+        if (live.turnSeq < turnSeq || live.generating) return@LaunchedEffect
+        val stored = storedMessages.firstOrNull { it.id == targetId }?.rawContent
+        if (stored == attemptedText) {
             lastEditAttempt = null
-            editAttemptSawGenerating = false
-        } else if (editAttemptSawGenerating && chatState.error != null && stored != null) {
-            editField = fieldOf(attempt.second)
-            editedId = attempt.first
+        } else if (live.turnSeq == turnSeq && live.error != null && stored != null) {
+            editField = fieldOf(attemptedText)
+            editedId = targetId
             editing = true
             lastEditAttempt = null
-            editAttemptSawGenerating = false
-        } else if (chatState.error != null) {
+        } else if (live.interrupted || live.error != null || live.turnSeq > turnSeq) {
             lastEditAttempt = null
-            editAttemptSawGenerating = false
         }
     }
     val menuState = rememberLazyListState()
@@ -518,7 +526,10 @@ private fun ChatReader(
                                     blocks
                                 } else {
                                     streamPrefixCache.remove(message.id)
-                                    ResponseParser.parse(message.rawContent)
+                                    ResponseParser.parse(
+                                        message.rawContent,
+                                        allowIncompleteDisplayMath = message.role != "USER",
+                                    )
                                 }
                             val hasFooter = message.status == "STOPPED" || message.error != null
                             ArrayList<Pair<Long, ContentBlock>>(parsedBlocks.size + if (hasFooter) 2 else 1).apply {
@@ -642,9 +653,9 @@ private fun ChatReader(
         }
     }
     val savePosition by rememberUpdatedState({
-        if (!sectionMenu && !historyScreen && !providerScreen &&
-            !editing
-        ) {
+        if (editing && editedId == null) {
+            chat.persistDraftIfLive()
+        } else if (!sectionMenu && !historyScreen && !providerScreen && !editing) {
             saveReaderPosition()
         }
     })
@@ -706,6 +717,7 @@ private fun ChatReader(
                     chat.pendingDictation = null
                 }
                 if (notice == draftNotice) notice = ""
+                composerNotice = ""
                 editField = TextFieldValue()
                 editedId = null
                 chat.composerLive = true
@@ -740,6 +752,7 @@ private fun ChatReader(
         if (editedId != null) {
             // Backing out abandons the edit body and NOTHING else: the user's unsent draft lives in
             // its own slot, and an abandoned edit body must never be persisted as that draft.
+            composerNotice = ""
             editing = false
             editField = TextFieldValue()
             editedId = null
@@ -750,12 +763,13 @@ private fun ChatReader(
                 try {
                     currentCoroutineContext().ensureActive()
                     chat.saveComposerDraft(closing)
+                    composerNotice = ""
                     if (notice == draftNotice) notice = ""
                     editing = false
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
-                    notice = draftNotice
+                    composerNotice = draftNotice
                 } finally {
                     chat.composerBusy = false
                 }
@@ -775,7 +789,16 @@ private fun ChatReader(
         // assignment could never change anything.
         renderLab = false
     }
-    Box(Modifier.fillMaxSize().background(Color.Black).semantics { isTraversalGroup = true }) {
+    @OptIn(ExperimentalComposeUiApi::class)
+    val rootModifier =
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .semantics {
+                isTraversalGroup = true
+                testTagsAsResourceId = true
+            }
+    Box(rootModifier) {
         val activeScreen =
             when {
                 providerScreen -> ActiveScreen.PROVIDERS
@@ -861,6 +884,7 @@ private fun ChatReader(
                         following = true
                         followNewConversation = chatState.conversationId == null
                         notice = ""
+                        composerNotice = ""
                         editedId = null
                     }
 
@@ -874,10 +898,10 @@ private fun ChatReader(
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         val editTarget = editedId
                         if (editTarget != null) {
-                            if (chat.edit(editTarget, editorText)) {
+                            val trimmedEdit = editorText.trim()
+                            if (chat.edit(editTarget, trimmedEdit)) {
                                 anchors.remove(chatState.conversationId)
-                                editAttemptSawGenerating = false
-                                lastEditAttempt = editTarget to editorText
+                                lastEditAttempt = Triple(editTarget, trimmedEdit, chat.state.value.turnSeq)
                                 editField = TextFieldValue()
                                 showReader()
                             }
@@ -885,7 +909,7 @@ private fun ChatReader(
                             chat.composerBusy = true
                             if (!chat.sendComposer(editorText) { saved ->
                                     chat.composerBusy = false
-                                    if (saved) showReader() else notice = draftNotice
+                                    if (saved) showReader() else composerNotice = draftNotice
                                 }
                             ) {
                                 chat.composerBusy = false
@@ -895,18 +919,35 @@ private fun ChatReader(
                     val focusRequester = remember { FocusRequester() }
                     val keyboardController =
                         androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-                    var showMathPalette by rememberSaveable { mutableStateOf(false) }
+                    var showMathPalette by remember { mutableStateOf(providerState.mathKeyboardEnabled) }
+                    var userChoseSystemKeyboard by remember(editedId) { mutableStateOf(false) }
                     var returningFromMathPalette by remember { mutableStateOf(false) }
                     val mathUndo = remember(editedId) { MathUndoStack() }
-                    LaunchedEffect(providerState.mathKeyboardEnabled) {
-                        if (!providerState.mathKeyboardEnabled) showMathPalette = false
+                    LaunchedEffect(editedId, composing) {
+                        if (providerState.mathKeyboardEnabled) {
+                            chat.niroBoardPageState =
+                                chat.niroBoardPageState.copy(
+                                    page = NiroBoardPage.Alphabet,
+                                    manualOverrideInsideMath = null,
+                                )
+                        }
+                    }
+                    LaunchedEffect(providerState.mathKeyboardEnabled, providerState.error) {
+                        if (providerState.error == null) {
+                            if (!providerState.mathKeyboardEnabled) {
+                                showMathPalette = false
+                                userChoseSystemKeyboard = false
+                            } else if (!userChoseSystemKeyboard) {
+                                showMathPalette = true
+                            }
+                        }
                     }
                     LaunchedEffect(showMathPalette) {
                         if (showMathPalette) {
                             keyboardController?.hide()
                         } else {
                             // Focus once after BasicTextField is composed; only force-show the full-screen
-                            // Wear IME when returning from the in-app math palette, not on initial entry.
+                            // Wear IME when returning from NiroBoard, not on initial entry.
                             focusRequester.requestFocus()
                             if (returningFromMathPalette) {
                                 returningFromMathPalette = false
@@ -914,9 +955,16 @@ private fun ChatReader(
                             }
                         }
                     }
-                    BackHandler(showMathPalette) {
-                        returningFromMathPalette = true
-                        showMathPalette = false
+                    BackHandler(showMathPalette && chat.niroBoardPageState.page is NiroBoardPage.Math) {
+                        val curText = if (composing) editField.text else chat.composerField.text
+                        val curCaret =
+                            (if (composing) editField.selection.min else chat.composerField.selection.min)
+                                .coerceIn(0, curText.length)
+                        chat.niroBoardPageState =
+                            NiroBoardController.reducePage(
+                                chat.niroBoardPageState,
+                                NiroBoardEvent.ManualToAlphabet(curText, curCaret),
+                            )
                     }
                     if (showMathPalette) {
                         val sendReady =
@@ -928,18 +976,34 @@ private fun ChatReader(
                             value = editorField,
                             canSend = sendReady,
                             isEditing = composing,
+                            isBusy = !composing && chat.composerBusy,
+                            notice = composerNotice,
                             undoStack = mathUndo,
-                            onValueChange = { nextField ->
-                                if (composing) {
-                                    editField = nextField
-                                } else if (!chat.composerBusy) {
-                                    chat.composerField = nextField
+                            pageState = chat.niroBoardPageState,
+                            onPageStateChange = { chat.niroBoardPageState = it },
+                            onTransformField = { recordUndo, transform ->
+                                if (!composing && chat.composerBusy) {
+                                    null
+                                } else {
+                                    val current = if (composing) editField else chat.composerField
+                                    val next = transform(current)
+                                    if (next != current) {
+                                        if (recordUndo) mathUndo.push(current)
+                                        if (composing) {
+                                            editField = next
+                                        } else {
+                                            chat.composerField = next
+                                        }
+                                    }
+                                    current to next
                                 }
                             },
-                            onBackToKeyboard = {
+                            onSwitchToSystemKeyboard = {
+                                userChoseSystemKeyboard = true
                                 returningFromMathPalette = true
                                 showMathPalette = false
                             },
+                            onDismissNotice = { composerNotice = "" },
                             onSend = { submitEditor() },
                         )
                         return@AnimatedContent
@@ -961,8 +1025,14 @@ private fun ChatReader(
                         )
                         // A save failure leaves this editor open on purpose, so its error has to be visible
                         // HERE — the reader's notice row is behind the editor and would never be seen.
-                        if (notice.isNotEmpty()) {
-                            Text(notice, modifier = Modifier.align(Alignment.CenterHorizontally))
+                        if (composerNotice.isNotEmpty()) {
+                            Text(
+                                composerNotice,
+                                modifier =
+                                    Modifier
+                                        .testTag("composer_notice")
+                                        .align(Alignment.CenterHorizontally),
+                            )
                         }
                         // The `semantics` lambda is not a composable scope.
                         val promptEditorLabel = stringResource(R.string.chat_prompt_editor)
@@ -972,13 +1042,22 @@ private fun ChatReader(
                                 // While a save is settling the snapshot must not move under it; the editor
                                 // closes only after that write lands, so a keystroke here would be lost.
                                 if (composing) {
+                                    if (it.text != editField.text) {
+                                        composerNotice = ""
+                                        mathUndo.push(editField.copy(composition = null))
+                                    }
                                     editField = it
                                 } else if (!chat.composerBusy) {
+                                    if (it.text != chat.composerField.text) {
+                                        composerNotice = ""
+                                        mathUndo.push(chat.composerField.copy(composition = null))
+                                    }
                                     chat.composerField = it
                                 }
                             },
                             modifier =
                                 Modifier
+                                    .testTag("composer_field")
                                     .weight(1f)
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
@@ -1016,20 +1095,42 @@ private fun ChatReader(
                             stringResource(if (editedId == null) R.string.chat_send else R.string.chat_edit_resend)
                         if (providerState.mathKeyboardEnabled) {
                             val mathDesc = stringResource(R.string.chat_math_palette_open)
+                            val chordMaxDp = remember(metrics) { computeMathPaletteMetrics(metrics).actionMaxWidthDp }
                             Row(
-                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .widthIn(max = chordMaxDp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(
                                     modifier =
                                         Modifier
+                                            .testTag("composer_sigma")
                                             .size(44.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xFF141A21))
                                             .border(1.5.dp, Color(0xFF2D7F6F), CircleShape)
-                                            .clickable(role = Role.Button) { showMathPalette = true }
-                                            .semantics { contentDescription = mathDesc },
+                                            .clickable(role = Role.Button) {
+                                                val curText =
+                                                    if (composing) editField.text else chat.composerField.text
+                                                val curCaret =
+                                                    (
+                                                        if (composing) {
+                                                            editField.selection.min
+                                                        } else {
+                                                            chat.composerField.selection.min
+                                                        }
+                                                    ).coerceIn(0, curText.length)
+                                                chat.niroBoardPageState =
+                                                    NiroBoardController.reducePage(
+                                                        chat.niroBoardPageState,
+                                                        NiroBoardEvent.ManualToMath(curText, curCaret),
+                                                    )
+                                                userChoseSystemKeyboard = false
+                                                showMathPalette = true
+                                            }.semantics { contentDescription = mathDesc },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
@@ -1044,6 +1145,8 @@ private fun ChatReader(
                                 Box(
                                     modifier =
                                         Modifier
+                                            .testTag("composer_send")
+                                            .weight(1f, fill = false)
                                             .heightIn(min = 44.dp)
                                             .widthIn(min = 76.dp)
                                             .clip(RoundedCornerShape(999.dp))
@@ -1055,7 +1158,7 @@ private fun ChatReader(
                                 ) {
                                     Text(
                                         text = sendLabel,
-                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (sendEnabled) Color(0xFF081412) else Color(0xFF7D8794),
@@ -1069,7 +1172,10 @@ private fun ChatReader(
                             Button(
                                 onClick = { submitEditor() },
                                 enabled = sendEnabled,
-                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                                modifier =
+                                    Modifier
+                                        .testTag("composer_send")
+                                        .align(Alignment.CenterHorizontally),
                             ) {
                                 Text(sendLabel)
                             }
@@ -1322,7 +1428,7 @@ private fun ChatReader(
                         }
                     }
                 }
-                LaunchedEffect(notice) {
+                LaunchedEffect(notice, sectionMenu) {
                     if (notice.isNotEmpty() && !sectionMenu && !renderLab && !editing) {
                         following = false
                         listState.scrollToItem(0)
@@ -1506,6 +1612,16 @@ private fun ChatReader(
                     verticalArrangement = Arrangement.spacedBy(if (sectionMenu) 4.dp else 12.dp),
                 ) {
                     if (sectionMenu) {
+                        if (notice.isNotEmpty()) {
+                            item {
+                                Text(
+                                    notice,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("menu_notice").fillMaxWidth(),
+                                )
+                            }
+                        }
                         item {
                             Button(enabled = !chatState.generating, onClick = {
                                 providerOpenModelPicker = false
@@ -1592,6 +1708,7 @@ private fun ChatReader(
                                         R.string.chat_math_off
                                     },
                                 )
+                            val mathToggleFailed = stringResource(R.string.chat_math_toggle_failed)
                             OutlinedButton(
                                 onClick = {
                                     val next = !providerState.mathKeyboardEnabled
@@ -1601,6 +1718,11 @@ private fun ChatReader(
                                             (screenContext.applicationContext as NiroApplication)
                                                 .settings
                                                 .setMathKeyboardEnabled(next)
+                                        }.onSuccess {
+                                            if (notice == mathToggleFailed) notice = ""
+                                        }.onFailure { error ->
+                                            if (error is CancellationException) throw error
+                                            notice = mathToggleFailed
                                         }
                                     }
                                 },
@@ -1674,6 +1796,7 @@ private fun ChatReader(
                                     message?.let { target ->
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                         saveReaderPosition()
+                                        composerNotice = ""
                                         // Use a dedicated edit slot so abandoning an edit never alters the unsent draft.
                                         editField = fieldOf(target.rawContent)
                                         editedId = target.id
@@ -1959,6 +2082,7 @@ private fun ChatReader(
                                 val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 Box(
                                     Modifier
+                                        .testTag("reader_keyboard_input")
                                         .size(48.dp)
                                         .semantics { contentDescription = keyboardInputLabel }
                                         // Keeps unsent draft intact on Back while dropping any stale edit target.
@@ -1984,6 +2108,7 @@ private fun ChatReader(
                                 }
                                 Box(
                                     Modifier
+                                        .testTag("reader_voice_input")
                                         .size(48.dp)
                                         .semantics { contentDescription = voiceInputLabel }
                                         .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {

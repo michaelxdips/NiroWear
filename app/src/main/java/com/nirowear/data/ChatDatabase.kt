@@ -382,7 +382,7 @@ interface ChatDao {
     ): Long {
         if (prompt != null) {
             insertMessage(StoredMessage(conversationId = conversationId, role = "USER", rawContent = prompt))
-            if (prompt.isNotBlank()) retitleIfUnnamed(conversationId, prompt.take(60))
+            if (prompt.isNotBlank()) retitleIfUnnamed(conversationId, formatConversationTitle(prompt))
             if (consumeComposerDraft) clearComposerDraft()
         }
         touch(conversationId, System.currentTimeMillis())
@@ -398,6 +398,24 @@ interface ChatDao {
             ),
         )
     }
+}
+
+internal fun formatConversationTitle(
+    raw: String?,
+    fallback: String = "New chat",
+    maxChars: Int = 60,
+): String {
+    val normalized = raw.orEmpty().trim().replace(Regex("\\s+"), " ")
+    if (normalized.isEmpty()) return fallback
+    if (normalized.length <= maxChars) return normalized
+    var end = 0
+    while (end < normalized.length) {
+        val cp = Character.codePointAt(normalized, end)
+        val count = Character.charCount(cp)
+        if (end + count > maxChars) break
+        end += count
+    }
+    return normalized.substring(0, end).ifEmpty { fallback }
 }
 
 @Database(
