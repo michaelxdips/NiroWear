@@ -1,5 +1,6 @@
 package com.nirowear.chat
 
+import com.nirowear.R
 import com.nirowear.renderer.MathSpanScanner
 
 internal sealed interface NiroBoardPage {
@@ -14,6 +15,7 @@ internal data class NiroBoardPageState(
     val page: NiroBoardPage = NiroBoardPage.Alphabet,
     val lastMathCategory: MathCategory = MathCategory.KEYPAD,
     val manualOverrideInsideMath: Boolean? = null,
+    val punctuationLayer: Boolean = false,
 )
 
 internal enum class ShiftMode {
@@ -30,6 +32,13 @@ internal data class AlphabetKey(
     val id: String get() = char.toString()
 }
 
+internal data class PunctKey(
+    val id: String,
+    val label: String,
+    val insert: String = label,
+    val secondary: String? = null,
+)
+
 internal sealed interface NiroBoardEvent {
     data class ManualToMath(
         val text: String,
@@ -40,6 +49,8 @@ internal sealed interface NiroBoardEvent {
         val text: String,
         val caret: Int,
     ) : NiroBoardEvent
+
+    data object TogglePunctuation : NiroBoardEvent
 
     data class SelectCategory(
         val category: MathCategory,
@@ -116,8 +127,8 @@ internal object NiroBoardController {
 
     val qwertyRow3: List<AlphabetKey> =
         listOf(
-            AlphabetKey('z', "="),
-            AlphabetKey('x', "/"),
+            AlphabetKey('z', "!"),
+            AlphabetKey('x', "'"),
             AlphabetKey('c', ":"),
             AlphabetKey('v', ";"),
             AlphabetKey('b', ","),
@@ -125,142 +136,222 @@ internal object NiroBoardController {
             AlphabetKey('m', "?"),
         )
 
+    val punctRow1: List<PunctKey> =
+        listOf(
+            PunctKey("p_1", "1"),
+            PunctKey("p_2", "2"),
+            PunctKey("p_3", "3"),
+            PunctKey("p_4", "4"),
+            PunctKey("p_5", "5"),
+            PunctKey("p_6", "6"),
+            PunctKey("p_7", "7"),
+            PunctKey("p_8", "8"),
+            PunctKey("p_9", "9"),
+            PunctKey("p_0", "0"),
+        )
+
+    val punctRow2: List<PunctKey> =
+        listOf(
+            PunctKey("p_dot", ".", secondary = "…"),
+            PunctKey("p_comma", ",", secondary = ";"),
+            PunctKey("p_qmark", "?"),
+            PunctKey("p_bang", "!", secondary = "~"),
+            PunctKey("p_apos", "'", secondary = "\""),
+            PunctKey("p_minus", "-", secondary = "_"),
+            PunctKey("p_plus", "+", secondary = "±"),
+            PunctKey("p_star", "*", secondary = "^"),
+            PunctKey("p_slash", "/", secondary = "\\"),
+        )
+
+    val punctRow3: List<PunctKey> =
+        listOf(
+            PunctKey("p_lparen", "(", secondary = "["),
+            PunctKey("p_rparen", ")", secondary = "]"),
+            PunctKey("p_colon", ":", secondary = "{"),
+            PunctKey("p_semi", ";", secondary = "}"),
+            PunctKey("p_pipe", "|", secondary = "~"),
+            PunctKey("p_at", "@", secondary = "#"),
+            PunctKey("p_eq", "=", secondary = "≠"),
+        )
+
+    val mathSecondaryByChar: Map<Char, MathKey> =
+        linkedMapOf(
+            'a' to MathKey("^", "^{}", R.string.chat_math_key_sup, id = "alpha_math_sup"),
+            's' to MathKey("_", "_{}", R.string.chat_math_key_sub, id = "alpha_math_sub"),
+            'd' to MathKey("*", "*", R.string.chat_math_key_star, isRaw = true, id = "alpha_math_star"),
+            'f' to MathKey("/", "/", R.string.chat_math_key_slash, isRaw = true, id = "alpha_math_slash"),
+            'g' to MathKey("|", "|", R.string.chat_math_key_pipe, isRaw = true, id = "alpha_math_pipe"),
+            'z' to MathKey("=", "=", R.string.chat_math_key_equals, isRaw = true, id = "alpha_math_eq"),
+            'x' to MathKey("→", "\\to", R.string.chat_math_key_to, id = "alpha_math_to"),
+            'c' to MathKey("{", "\\{", R.string.chat_math_key_lbrace, unicodeInsert = "{", id = "alpha_math_lbrace"),
+            'v' to MathKey("}", "\\}", R.string.chat_math_key_rbrace, unicodeInsert = "}", id = "alpha_math_rbrace"),
+            'n' to MathKey("∈", "\\in", R.string.chat_math_key_in, id = "alpha_math_in"),
+            'm' to
+                MathKey(
+                    "ε",
+                    "\\varepsilon",
+                    R.string.chat_math_key_varepsilon,
+                    unicodeInsert = "ε",
+                    id = "alpha_math_varepsilon",
+                ),
+        )
+
+    fun mathSecondaryFor(ch: Char): MathKey? = mathSecondaryByChar[ch]
+
     fun reducePage(
         state: NiroBoardPageState,
         event: NiroBoardEvent,
-    ): NiroBoardPageState =
-        when (event) {
-            is NiroBoardEvent.ManualToMath -> {
-                val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
-                state.copy(
-                    page = NiroBoardPage.Math(state.lastMathCategory),
-                    manualOverrideInsideMath = if (!inside) false else null,
-                )
-            }
-
-            is NiroBoardEvent.ManualToAlphabet -> {
-                val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
-                state.copy(
-                    page = NiroBoardPage.Alphabet,
-                    manualOverrideInsideMath = if (inside) true else null,
-                )
-            }
-
-            is NiroBoardEvent.SelectCategory -> {
-                state.copy(
-                    page = NiroBoardPage.Math(event.category),
-                    lastMathCategory = event.category,
-                )
-            }
-
-            is NiroBoardEvent.MathKeyInserted -> {
-                val afterInside = MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
-                // Starting a forceMathWrap template always enters Math mode cleanly.
-                if (event.key.forceMathWrap && afterInside) {
+    ): NiroBoardPageState {
+        val next =
+            when (event) {
+                is NiroBoardEvent.ManualToMath -> {
+                    val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
                     state.copy(
                         page = NiroBoardPage.Math(state.lastMathCategory),
-                        manualOverrideInsideMath = null,
+                        manualOverrideInsideMath = if (!inside) false else null,
+                        punctuationLayer = false,
                     )
-                } else {
-                    val effective = clearStaleOverride(state, afterInside)
-                    val bracketClosed =
-                        isOutermostClosingBracket(
-                            event.key.insert,
-                            event.beforeText,
-                            event.beforeCaret,
+                }
+
+                is NiroBoardEvent.ManualToAlphabet -> {
+                    val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
+                    state.copy(
+                        page = NiroBoardPage.Alphabet,
+                        manualOverrideInsideMath = if (inside) true else null,
+                        punctuationLayer = false,
+                    )
+                }
+
+                NiroBoardEvent.TogglePunctuation -> {
+                    if (state.page is NiroBoardPage.Alphabet) {
+                        state.copy(punctuationLayer = !state.punctuationLayer)
+                    } else {
+                        state.copy(page = NiroBoardPage.Alphabet, punctuationLayer = true)
+                    }
+                }
+
+                is NiroBoardEvent.SelectCategory -> {
+                    state.copy(
+                        page = NiroBoardPage.Math(event.category),
+                        lastMathCategory = event.category,
+                    )
+                }
+
+                is NiroBoardEvent.MathKeyInserted -> {
+                    val afterInside =
+                        MathSpanScanner.isInsideMath(
                             event.afterText,
                             event.afterCaret,
+                            editingMode = true,
                         )
+                    // Opening a template from Structures flows directly to Keypad so slots fill without extra hops.
+                    if (event.key.forceMathWrap && afterInside) {
+                        val targetCategory =
+                            if (state.page == NiroBoardPage.Math(MathCategory.STRUCTURES)) {
+                                MathCategory.KEYPAD
+                            } else {
+                                state.lastMathCategory
+                            }
+                        state.copy(
+                            page = NiroBoardPage.Math(targetCategory),
+                            lastMathCategory = targetCategory,
+                            manualOverrideInsideMath = null,
+                        )
+                    } else {
+                        val effective = clearStaleOverride(state, afterInside)
+                        if (effective.manualOverrideInsideMath != null) {
+                            effective
+                        } else if (afterInside) {
+                            effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                        } else {
+                            // Rule 3: chaining keys inside Math stays on Math, or follows context.
+                            effective
+                        }
+                    }
+                }
+
+                is NiroBoardEvent.AlphabetTextInserted -> {
+                    val afterInside =
+                        MathSpanScanner.isInsideMath(
+                            event.afterText,
+                            event.afterCaret,
+                            editingMode = true,
+                        )
+                    val effective = clearStaleOverride(state, afterInside)
                     if (effective.manualOverrideInsideMath != null) {
                         effective
-                    } else if (bracketClosed) {
+                    } else if (!afterInside) {
                         effective.copy(page = NiroBoardPage.Alphabet)
-                    } else if (afterInside) {
+                    } else {
+                        effective
+                    }
+                }
+
+                is NiroBoardEvent.SlotJumped -> {
+                    val beforeInside =
+                        MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
+                    val afterInside =
+                        MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
+                    val effective = clearStaleOverride(state, afterInside)
+                    when {
+                        effective.manualOverrideInsideMath != null -> effective
+                        beforeInside && !afterInside -> effective.copy(page = NiroBoardPage.Alphabet)
+                        afterInside -> effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                        else -> effective
+                    }
+                }
+
+                is NiroBoardEvent.CaretMoved -> {
+                    val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
+                    val effective = clearStaleOverride(state, inside)
+                    if (effective.manualOverrideInsideMath != null) {
+                        effective
+                    } else if (inside) {
                         effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
                     } else {
-                        // Rule 3: chaining keys inside Math stays on Math when manually opened, or follows context.
-                        effective
-                    }
-                }
-            }
-
-            is NiroBoardEvent.AlphabetTextInserted -> {
-                val afterInside = MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
-                val effective = clearStaleOverride(state, afterInside)
-                val bracketClosed =
-                    isOutermostClosingBracket(
-                        event.inserted,
-                        event.beforeText,
-                        event.beforeCaret,
-                        event.afterText,
-                        event.afterCaret,
-                    )
-                if (effective.manualOverrideInsideMath != null) {
-                    effective
-                } else if (!afterInside) {
-                    effective.copy(page = NiroBoardPage.Alphabet)
-                } else if (bracketClosed) {
-                    effective.copy(page = NiroBoardPage.Alphabet)
-                } else {
-                    effective
-                }
-            }
-
-            is NiroBoardEvent.SlotJumped -> {
-                val beforeInside = MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
-                val afterInside = MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
-                val effective = clearStaleOverride(state, afterInside)
-                when {
-                    effective.manualOverrideInsideMath != null -> effective
-                    beforeInside && !afterInside -> effective.copy(page = NiroBoardPage.Alphabet)
-                    afterInside -> effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
-                    else -> effective
-                }
-            }
-
-            is NiroBoardEvent.CaretMoved -> {
-                val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
-                val effective = clearStaleOverride(state, inside)
-                if (effective.manualOverrideInsideMath != null) {
-                    effective
-                } else if (inside) {
-                    effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
-                } else {
-                    effective.copy(page = NiroBoardPage.Alphabet)
-                }
-            }
-
-            is NiroBoardEvent.DelimToggled -> {
-                val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
-                state.copy(
-                    page = if (inside) NiroBoardPage.Math(state.lastMathCategory) else NiroBoardPage.Alphabet,
-                    manualOverrideInsideMath = null,
-                )
-            }
-
-            is NiroBoardEvent.Deleted -> {
-                val beforeInside = MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
-                val afterInside = MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
-                val effective = clearStaleOverride(state, afterInside)
-                when {
-                    effective.manualOverrideInsideMath != null -> {
-                        effective
-                    }
-
-                    beforeInside && !afterInside -> {
                         effective.copy(page = NiroBoardPage.Alphabet)
                     }
+                }
 
-                    !beforeInside && afterInside -> {
-                        effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
-                    }
+                is NiroBoardEvent.DelimToggled -> {
+                    val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
+                    state.copy(
+                        page = if (inside) NiroBoardPage.Math(state.lastMathCategory) else NiroBoardPage.Alphabet,
+                        manualOverrideInsideMath = null,
+                    )
+                }
 
-                    else -> {
-                        effective
+                is NiroBoardEvent.Deleted -> {
+                    val beforeInside =
+                        MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
+                    val afterInside =
+                        MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
+                    val effective = clearStaleOverride(state, afterInside)
+                    when {
+                        effective.manualOverrideInsideMath != null -> {
+                            effective
+                        }
+
+                        beforeInside && !afterInside -> {
+                            effective.copy(page = NiroBoardPage.Alphabet)
+                        }
+
+                        !beforeInside && afterInside -> {
+                            effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                        }
+
+                        else -> {
+                            effective
+                        }
                     }
                 }
             }
+        return if (next.page is NiroBoardPage.Math && next.punctuationLayer) {
+            next.copy(punctuationLayer = false)
+        } else {
+            next
         }
+    }
 
     private fun clearStaleOverride(
         state: NiroBoardPageState,
@@ -272,69 +363,6 @@ internal object NiroBoardController {
         } else {
             state
         }
-    }
-
-    /**
-     * Rule 2: Returns true when inserting a closing `)`, `]`, or `}` inside a math span brings
-     * the unclosed open-bracket depth (`(`, `[`, `\{`) from `>= 1` down to `0` (or exits math),
-     * while returning false if an outer bracket remains open.
-     */
-    private fun isOutermostClosingBracket(
-        inserted: String,
-        beforeText: String,
-        beforeCaret: Int,
-        afterText: String,
-        afterCaret: Int,
-    ): Boolean {
-        if (inserted != ")" && inserted != "]" && inserted != "}" && inserted != "\\}") return false
-        val spanBefore = MathSpanScanner.findActiveSpan(beforeText, beforeCaret, editingMode = true) ?: return false
-        val spanAfter = MathSpanScanner.findActiveSpan(afterText, afterCaret, editingMode = true) ?: return true
-        val depthBefore =
-            openBracketDepth(
-                beforeText,
-                spanBefore.innerStart,
-                beforeCaret.coerceIn(spanBefore.innerStart, spanBefore.innerEnd),
-            )
-        val depthAfter =
-            openBracketDepth(
-                afterText,
-                spanAfter.innerStart,
-                afterCaret.coerceIn(spanAfter.innerStart, spanAfter.innerEnd),
-            )
-        return depthBefore > 0 && depthAfter == 0
-    }
-
-    private fun openBracketDepth(
-        text: String,
-        from: Int,
-        to: Int,
-    ): Int {
-        var depth = 0
-        var i = from
-        while (i < to && i < text.length) {
-            val ch = text[i]
-            if (ch == '\\' && i + 1 < to) {
-                val next = text[i + 1]
-                if (next == '{' || next == '(' || next == '[') {
-                    depth++
-                    i += 2
-                    continue
-                }
-                if (next == '}' || next == ')' || next == ']') {
-                    if (depth > 0) depth--
-                    i += 2
-                    continue
-                }
-                i += 2
-                continue
-            }
-            when (ch) {
-                '(', '[', '{' -> depth++
-                ')', ']', '}' -> if (depth > 0) depth--
-            }
-            i++
-        }
-        return depth
     }
 
     fun shouldAutoCapitalize(

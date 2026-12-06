@@ -4,6 +4,8 @@ import com.nirowear.chat.computeAlphabetBoardMetrics
 import com.nirowear.chat.computeMathPaletteMetrics
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,12 +94,19 @@ class WatchMetricsTest {
             val band2Chord = chordWidthDp(dFloat, band2Y)
             assertTrue("Band 2 width ($band2Width) > chord ($band2Chord) on ${d}dp", band2Width <= band2Chord)
 
-            val band3Y = band2Y + p.band2HeightDp.value + p.bandGapDp.value
+            val band3TopY = band2Y + p.band2HeightDp.value + p.bandGapDp.value
             val band3Width = dFloat - p.gridHorizontalDp.value * 2f
-            val band3Chord = chordWidthDp(dFloat, band3Y)
-            assertTrue("Band 3 grid width ($band3Width) > chord ($band3Chord) on ${d}dp", band3Width <= band3Chord)
+            val band3TopChord = chordWidthDp(dFloat, band3TopY)
+            assertTrue("Band 3 top width ($band3Width) > chord ($band3TopChord) on ${d}dp", band3Width <= band3TopChord)
 
             val band5YFromBottom = p.bottomInsetDp.value + p.actionHeightDp.value + p.bandGapDp.value
+            val band3BottomYFromBottom = band5YFromBottom + p.utilityHeightDp.value + p.bandGapDp.value
+            val band3BottomChord = chordWidthDp(dFloat, band3BottomYFromBottom)
+            assertTrue(
+                "Band 3 bottom width ($band3Width) > chord ($band3BottomChord) on ${d}dp",
+                band3Width <= band3BottomChord,
+            )
+
             val band5Width = dFloat - p.utilityHorizontalDp.value * 2f
             val band5Chord = chordWidthDp(dFloat, band5YFromBottom)
             assertTrue("Band 5 width ($band5Width) > chord ($band5Chord) on ${d}dp", band5Width <= band5Chord)
@@ -113,8 +122,13 @@ class WatchMetricsTest {
                 p.actionMaxWidthDp.value <= band6Chord,
             )
 
-            // Band 2 hosts both category controls and scaled preview at fixed height, so >= 2 grid rows
-            // always fit even with preview active (F5, F25).
+            assertTrue(
+                "catPillMaxWidthDp (${p.catPillMaxWidthDp.value}) out of 58..82 dp on ${d}dp",
+                p.catPillMaxWidthDp.value in 58f..82f,
+            )
+
+            // Band 2 hosts both category controls and scaled preview at fixed height, while Band 3
+            // fits only complete grid rows (3 on >=225 dp, 2 on compact <225 dp) with zero peek.
             val fixedHeight =
                 p.topInsetDp.value +
                     p.bottomInsetDp.value +
@@ -124,14 +138,23 @@ class WatchMetricsTest {
                     p.actionHeightDp.value +
                     p.bandGapDp.value * 4f
             val remainingForGrid = dFloat - fixedHeight
-            val twoRowsNeeded = p.keyHeightDp.value * 2f
+            val expectedRows = if (d >= 225) 3 else 2
+            assertEquals("visibleGridRows mismatch on ${d}dp", expectedRows, p.visibleGridRows)
+            assertEquals("gridHeightDp mismatch on ${d}dp", p.keyHeightDp.value * p.visibleGridRows, p.gridHeightDp.value, 0.01f)
             assertTrue(
-                "F25: 2 grid rows ($twoRowsNeeded) do not fit remaining $remainingForGrid dp with preview on ${d}dp",
-                remainingForGrid >= twoRowsNeeded,
+                "F25: ${p.visibleGridRows} grid rows (${p.gridHeightDp.value}) exceed remaining $remainingForGrid dp on ${d}dp",
+                remainingForGrid >= p.gridHeightDp.value,
             )
 
-            // #160: Alphabet QWERTY page fits all bands, 3 letter rows, and chord-safe action row.
+            // #160: Alphabet QWERTY page fits all bands, 3 adaptive letter rows, and chord-safe action row.
             val a = computeAlphabetBoardMetrics(metrics)
+            assertTrue(
+                "Alpha keyHeightDp (${a.keyHeightDp.value}) out of 26..35 dp on ${d}dp",
+                a.keyHeightDp.value in 26f..35f,
+            )
+            if (d == 192) assertEquals(26f, a.keyHeightDp.value, 0.01f)
+            if (d == 233) assertTrue("233 dp Watch 2 alpha key < 32 dp", a.keyHeightDp.value >= 32f)
+            if (d == 256) assertEquals(35f, a.keyHeightDp.value, 0.01f)
             val alphaTopWidth = dFloat - a.topHorizontalDp.value * 2f
             val alphaTopChord = chordWidthDp(dFloat, a.topInsetDp.value)
             assertTrue("Alpha band 1 ($alphaTopWidth) > chord ($alphaTopChord) on ${d}dp", alphaTopWidth <= alphaTopChord)
@@ -140,6 +163,14 @@ class WatchMetricsTest {
             val utilityWidth = dFloat - a.utilityHorizontalDp.value * 2f
             val utilityChord = chordWidthDp(dFloat, utilityY)
             assertTrue("Alpha utility ($utilityWidth) > chord ($utilityChord) on ${d}dp", utilityWidth <= utilityChord)
+            val utilityPillWidth = (utilityWidth - 8f) / 5f
+            assertTrue(
+                "5-pill Alpha utility pill ($utilityPillWidth dp) < 28 dp on ${d}dp",
+                utilityPillWidth >= 28f,
+            )
+            if (d == 233) {
+                assertTrue("Watch 2 Alpha utility pill ($utilityPillWidth dp) < 34 dp", utilityPillWidth >= 34f)
+            }
 
             val row1Y = utilityY + a.utilityHeightDp.value + a.rowGapDp.value
             val row1Width = dFloat - a.row1HorizontalDp.value * 2f
@@ -182,8 +213,57 @@ class WatchMetricsTest {
         val square = computeMathPaletteMetrics(squareMetrics)
         assertEquals(8f, square.topHorizontalDp.value, 0.01f)
         assertEquals(8f, square.gridHorizontalDp.value, 0.01f)
-        assertEquals(25f, square.keyHeightDp.value, 0.01f)
+        assertEquals(3, square.visibleGridRows)
+        assertEquals(29f, square.keyHeightDp.value, 0.01f)
+        assertEquals(87f, square.gridHeightDp.value, 0.01f)
+        assertEquals(59f, square.catPillMaxWidthDp.value, 0.01f)
         val squareAlpha = computeAlphabetBoardMetrics(squareMetrics)
-        assertEquals(26f, squareAlpha.keyHeightDp.value, 0.01f)
+        assertEquals(35f, squareAlpha.keyHeightDp.value, 0.01f)
+    }
+
+    @Test
+    fun scrollThumbSupportsSingleTallItemAndReportsNullWhenNonScrollable() {
+        assertNull(
+            computeScrollThumb(
+                firstIndex = 0,
+                visibleCount = 1,
+                totalCount = 1,
+                firstOffsetPx = 0,
+                firstSizePx = 300,
+                viewportPx = 400,
+                canScrollForward = false,
+                canScrollBackward = false,
+            ),
+        )
+
+        val topThumb =
+            computeScrollThumb(
+                firstIndex = 0,
+                visibleCount = 1,
+                totalCount = 1,
+                firstOffsetPx = 0,
+                firstSizePx = 1000,
+                viewportPx = 400,
+                canScrollForward = true,
+                canScrollBackward = false,
+            )
+        assertNotNull(topThumb)
+        assertEquals(0f, topThumb!!.first, 0.001f)
+        assertEquals(0.4f, topThumb.second, 0.001f)
+
+        val midThumb =
+            computeScrollThumb(
+                firstIndex = 0,
+                visibleCount = 1,
+                totalCount = 1,
+                firstOffsetPx = 300,
+                firstSizePx = 1000,
+                viewportPx = 400,
+                canScrollForward = true,
+                canScrollBackward = true,
+            )
+        assertNotNull(midThumb)
+        assertEquals(0.3f, midThumb!!.first, 0.001f)
+        assertEquals(0.4f, midThumb.second, 0.001f)
     }
 }

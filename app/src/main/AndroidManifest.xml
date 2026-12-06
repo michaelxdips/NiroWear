@@ -16,7 +16,7 @@
         android:label="NiroWear"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-        <uses-library android:name="com.google.android.wearable" android:required="true" />
+        <uses-library android:name="com.google.android.wearable" android:required="false" />
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
         <!-- adjustResize is load-bearing, not cosmetic: the composer and the provider form are the
              two screens where typing is the primary input, and both are Compose columns that rely on

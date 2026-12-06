@@ -7,6 +7,7 @@ data class ReaderAnchor(
     val offset: Int,
     val contentHash: Int,
     val following: Boolean,
+    val unitInBlock: Int = 0,
 ) {
     fun resolve(
         blocks: List<Pair<Long, Any>>,

@@ -11,6 +11,7 @@ internal enum class MathDelimKind {
     DISPLAY_DOLLAR,
     PAREN,
     BRACKET,
+    FENCED_MATH,
 }
 
 internal data class MathSpan(
@@ -46,6 +47,9 @@ internal object MathSpanScanner {
         var i = 0
         var fenceChar: Char? = null
         var fenceLen = 0
+        var fenceOpenStart = 0
+        var fenceOpenInfo = ""
+        var fenceContentStart = 0
         var lastDisplayEnd = -1
         var lineStartIdx = 0
         var inTableRow = false
@@ -64,8 +68,27 @@ internal object MathSpanScanner {
                             run.length >= fenceLen &&
                             closeMatch.groupValues[2].isBlank()
                         ) {
+                            val innerBounds =
+                                extractPromotableFenceOffsets(
+                                    info = fenceOpenInfo,
+                                    text = text,
+                                    bodyStart = fenceContentStart,
+                                    bodyEnd = i,
+                                )
+                            if (innerBounds != null) {
+                                spans +=
+                                    MathSpan(
+                                        outerStart = fenceOpenStart,
+                                        innerStart = innerBounds.first,
+                                        innerEnd = innerBounds.second,
+                                        outerEnd = nextLineStart,
+                                        kind = MathDelimKind.FENCED_MATH,
+                                        closed = true,
+                                    )
+                            }
                             fenceChar = null
                             fenceLen = 0
+                            fenceOpenInfo = ""
                         }
                     }
                     i = nextLineStart
@@ -82,6 +105,9 @@ internal object MathSpanScanner {
                     val run = openFence.groupValues[1]
                     fenceChar = run[0]
                     fenceLen = run.length
+                    fenceOpenStart = i
+                    fenceOpenInfo = openFence.groupValues[2]
+                    fenceContentStart = nextLineStart
                     i = nextLineStart
                     lineStartIdx = nextLineStart
                     continue
@@ -176,8 +202,9 @@ internal object MathSpanScanner {
                     }
 
                     next == '[' -> {
+                        val prev = if (i > 0) text[i - 1] else ' '
                         val validDisplayOpener =
-                            !inTableRow && (i == 0 || text[i - 1].isWhitespace() || i == lastDisplayEnd)
+                            !inTableRow && (i == 0 || !prev.isAsciiLetterOrDigit() || i == lastDisplayEnd)
                         if (validDisplayOpener) {
                             val contentStart = i + 2
                             val closeIdx = findClosingDisplay(text, "\\]", contentStart)
@@ -204,8 +231,71 @@ internal object MathSpanScanner {
                                 }
                                 continue
                             }
+                        } else if (inTableRow) {
+                            val contentStart = i + 2
+                            val lineEnd = findLineEnd(text, i)
+                            val closeIdx = findInlineClosingSameLine(text, "\\]", contentStart, lineEnd)
+                            if (closeIdx >= 0 && text.substring(contentStart, closeIdx).isNotBlank()) {
+                                spans +=
+                                    MathSpan(
+                                        outerStart = i,
+                                        innerStart = contentStart,
+                                        innerEnd = closeIdx,
+                                        outerEnd = closeIdx + 2,
+                                        kind = MathDelimKind.PAREN,
+                                        closed = true,
+                                    )
+                                i = closeIdx + 2
+                                continue
+                            }
                         }
                         i += 2
+                        continue
+                    }
+
+                    next == 'b' && text.startsWith("\\begin{", i) -> {
+                        val prev = if (i > 0) text[i - 1] else ' '
+                        val bareOpener = matchBareEnvOpener(text, i)
+                        val validBareOpener =
+                            bareOpener != null &&
+                                !inTableRow &&
+                                (i == 0 || !prev.isAsciiLetterOrDigit() || i == lastDisplayEnd)
+                        if (validBareOpener) {
+                            val (env, afterOpener) = bareOpener
+                            val closeEnd = findClosingBareEnv(text, env, afterOpener)
+                            if (closeEnd >= 0) {
+                                spans +=
+                                    MathSpan(
+                                        outerStart = i,
+                                        innerStart = i,
+                                        innerEnd = closeEnd,
+                                        outerEnd = closeEnd,
+                                        kind = MathDelimKind.BRACKET,
+                                        closed = true,
+                                    )
+                                lastDisplayEnd = closeEnd
+                                i = closeEnd
+                                lineStartIdx = startOfCurrentLine(text, i)
+                                if (i > lineStartIdx) {
+                                    inTableRow =
+                                        isTableRow(text.substring(lineStartIdx, findLineEnd(text, lineStartIdx)))
+                                }
+                                continue
+                            } else if (editingCaret != null && editingCaret in i..text.length) {
+                                spans +=
+                                    MathSpan(
+                                        outerStart = i,
+                                        innerStart = i,
+                                        innerEnd = text.length,
+                                        outerEnd = text.length,
+                                        kind = MathDelimKind.BRACKET,
+                                        closed = false,
+                                    )
+                                i = text.length
+                                continue
+                            }
+                        }
+                        i += 1
                         continue
                     }
 
@@ -239,8 +329,9 @@ internal object MathSpanScanner {
                         i += 2
                         continue
                     }
+                    val prev = if (i > 0) text[i - 1] else ' '
                     val validDisplayOpener =
-                        !inTableRow && (i == 0 || text[i - 1].isWhitespace() || i == lastDisplayEnd)
+                        !inTableRow && (i == 0 || !prev.isAsciiLetterOrDigit() || i == lastDisplayEnd)
                     if (validDisplayOpener) {
                         val contentStart = i + 2
                         val closeIdx = findClosingDisplay(text, "$$", contentStart)
@@ -264,6 +355,23 @@ internal object MathSpanScanner {
                             if (i > lineStartIdx) {
                                 inTableRow = isTableRow(text.substring(lineStartIdx, findLineEnd(text, lineStartIdx)))
                             }
+                            continue
+                        }
+                    } else if (inTableRow && !hasThirdDollar && !prevIsDollar) {
+                        val contentStart = i + 2
+                        val lineEnd = findLineEnd(text, i)
+                        val closeIdx = findInlineClosingSameLine(text, "$$", contentStart, lineEnd)
+                        if (closeIdx >= 0 && text.substring(contentStart, closeIdx).isNotBlank()) {
+                            spans +=
+                                MathSpan(
+                                    outerStart = i,
+                                    innerStart = contentStart,
+                                    innerEnd = closeIdx,
+                                    outerEnd = closeIdx + 2,
+                                    kind = MathDelimKind.PAREN,
+                                    closed = true,
+                                )
+                            i = closeIdx + 2
                             continue
                         }
                     }
@@ -303,7 +411,8 @@ internal object MathSpanScanner {
                     if (text[j] == '$') {
                         val raw = text.substring(contentStart, j)
                         val nextAfterClose = text.getOrNull(j + 1)
-                        val notDigitAfter = nextAfterClose == null || !nextAfterClose.isDigit()
+                        val validCloseFollower = nextAfterClose == null || !nextAfterClose.isDigit()
+                        val currencyOpenSep = isCurrencyOpenSpan(raw)
                         val trailingSpaceOk =
                             raw.isNotEmpty() &&
                                 (
@@ -313,7 +422,7 @@ internal object MathSpanScanner {
                                                 (nextAfterClose == null || nextAfterClose.isWhitespace())
                                         )
                                 )
-                        if (raw.isNotBlank() && notDigitAfter && trailingSpaceOk) {
+                        if (raw.isNotBlank() && validCloseFollower && !currencyOpenSep && trailingSpaceOk) {
                             spans +=
                                 MathSpan(
                                     outerStart = i,
@@ -485,11 +594,404 @@ internal object MathSpanScanner {
         return count
     }
 
-    private fun isTableRow(line: String): Boolean {
+    internal val BARE_MATH_ENVS =
+        setOf(
+            "align",
+            "align*",
+            "aligned",
+            "aligned*",
+            "alignat",
+            "alignat*",
+            "alignedat",
+            "alignedat*",
+            "gather",
+            "gather*",
+            "gathered",
+            "gathered*",
+            "equation",
+            "equation*",
+            "subequations",
+            "multline",
+            "multline*",
+            "eqnarray",
+            "eqnarray*",
+            "flalign",
+            "flalign*",
+            "split",
+            "cases",
+            "cases*",
+            "dcases",
+            "dcases*",
+            "rcases",
+            "rcases*",
+            "drcases",
+            "drcases*",
+            "matrix",
+            "matrix*",
+            "pmatrix",
+            "pmatrix*",
+            "bmatrix",
+            "bmatrix*",
+            "Bmatrix",
+            "Bmatrix*",
+            "vmatrix",
+            "vmatrix*",
+            "Vmatrix",
+            "Vmatrix*",
+            "smallmatrix",
+            "psmallmatrix",
+            "bsmallmatrix",
+            "Bsmallmatrix",
+            "vsmallmatrix",
+            "Vsmallmatrix",
+            "array",
+        )
+
+    private val BARE_BEGIN_PATTERN = Regex("\\\\begin\\{\\s*([a-zA-Z]+\\*?)\\s*\\}")
+
+    internal fun matchBareEnvOpener(
+        text: String,
+        at: Int,
+    ): Pair<String, Int>? {
+        if (at < 0 || at + 7 >= text.length || !text.startsWith("\\begin{", at)) return null
+        if (!isUnescapedAt(text, at)) return null
+        val match = BARE_BEGIN_PATTERN.matchAt(text, at) ?: return null
+        val env = match.groupValues[1]
+        if (env !in BARE_MATH_ENVS) return null
+        return env to (match.range.last + 1)
+    }
+
+    internal fun scanBareEnvLine(
+        line: String,
+        env: String,
+        initialDepth: Int,
+        from: Int = 0,
+    ): Pair<Int, Int> {
+        var depth = initialDepth
+        var idx = from
+        while (idx < line.length) {
+            if (line[idx] == '\\' && isUnescapedAt(line, idx)) {
+                if (line.startsWith("\\begin{", idx)) {
+                    val m = BARE_BEGIN_PATTERN.matchAt(line, idx)
+                    if (m != null && m.groupValues[1] == env) {
+                        depth++
+                        idx = m.range.last + 1
+                        continue
+                    }
+                } else if (line.startsWith("\\end{", idx)) {
+                    val closeBrace = line.indexOf('}', idx + 5)
+                    if (closeBrace >= 0 && line.substring(idx + 5, closeBrace).trim() == env) {
+                        depth--
+                        val endTokenEnd = closeBrace + 1
+                        if (depth == 0) return endTokenEnd to 0
+                        idx = endTokenEnd
+                        continue
+                    }
+                }
+            }
+            idx++
+        }
+        return -1 to depth
+    }
+
+    private fun findClosingBareEnv(
+        text: String,
+        env: String,
+        from: Int,
+    ): Int {
+        val (endIdx, depth) = scanBareEnvLine(text, env, initialDepth = 1, from = from)
+        return if (depth == 0) endIdx else -1
+    }
+
+    internal fun isTableRow(line: String): Boolean {
         if (line.indexOf('|') < 0) return false
         val start = leadingSpaces(line)
         if (start < line.length && line[start] == '|') return true
-        return line.count { it == '|' } >= 2
+        var pipesOutside = 0
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            if (c == '`' && isUnescapedAt(line, i)) {
+                var tickLen = 0
+                while (i + tickLen < line.length && line[i + tickLen] == '`') tickLen++
+                val closeEnd = findClosingBackticks(line, i + tickLen, tickLen)
+                i = if (closeEnd in 0..line.length) closeEnd else i + tickLen
+                continue
+            }
+            if (c == '\\' && i + 1 < line.length) {
+                val n = line[i + 1]
+                if ((n == '(' || n == '[') && isUnescapedAt(line, i)) {
+                    val closeTok = if (n == '(') "\\)" else "\\]"
+                    val closeIdx = findInlineClosingSameLine(line, closeTok, i + 2, line.length)
+                    if (closeIdx >= 0) {
+                        i = closeIdx + 2
+                        continue
+                    }
+                }
+                if (isUnescapedAt(line, i) && (n == '|' || n == '$')) {
+                    i += 2
+                    continue
+                }
+            }
+            if (c == '$' && isUnescapedAt(line, i)) {
+                if (i + 1 < line.length && line[i + 1] == '$') {
+                    val closeIdx = findInlineClosingSameLine(line, "$$", i + 2, line.length)
+                    if (closeIdx >= 0) {
+                        i = closeIdx + 2
+                        continue
+                    }
+                } else {
+                    val closeIdx = findInlineClosingSameLine(line, "$", i + 1, line.length)
+                    if (closeIdx >= 0) {
+                        i = closeIdx + 1
+                        continue
+                    }
+                }
+            }
+            if (c == '|') {
+                pipesOutside++
+                if (pipesOutside >= 2) return true
+            }
+            i++
+        }
+        return false
+    }
+
+    internal fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
+
+    private val CURRENCY_OPEN_SPAN = Regex("^\\d[\\d,.]*(?:\\s*[kKmMbBtT])?\\s*[(\\[{/\\-–—,;:]$")
+
+    internal fun isCurrencyOpenSpan(raw: String): Boolean =
+        raw.isNotEmpty() && raw.first().isDigit() && CURRENCY_OPEN_SPAN.matches(raw)
+
+    private val DOC_LATEX_CMD_PATTERN =
+        Regex(
+            "\\\\(?:" +
+                listOf(
+                    "documentclass",
+                    "usepackage",
+                    "RequirePackage",
+                    "title",
+                    "author",
+                    "date",
+                    "maketitle",
+                    "tableofcontents",
+                    "section",
+                    "subsection",
+                    "subsubsection",
+                    "chapter",
+                    "part",
+                    "paragraph",
+                    "subparagraph",
+                    "bibliography",
+                    "bibliographystyle",
+                    "cite",
+                    "citep",
+                    "citet",
+                    "pageref",
+                    "footnote",
+                    "caption",
+                    "centering",
+                    "item",
+                    "noindent",
+                    "newpage",
+                    "clearpage",
+                    "href",
+                    "url",
+                    "setlength",
+                    "setcounter",
+                    "pagestyle",
+                    "hypersetup",
+                    "usetikzlibrary",
+                    "tikz",
+                    "draw",
+                    "node",
+                    "path",
+                    "fill",
+                    "coordinate",
+                ).joinToString("|") + ")(?![a-zA-Z])",
+        )
+
+    private val DOC_LATEX_ENV_PATTERN =
+        Regex(
+            "\\\\begin\\{\\s*(?:" +
+                listOf(
+                    "document",
+                    "itemize",
+                    "enumerate",
+                    "description",
+                    "figure\\*?",
+                    "table\\*?",
+                    "tabularx?",
+                    "longtable",
+                    "verbatim",
+                    "lstlisting",
+                    "minted",
+                    "tikzpicture",
+                    "pgfpicture",
+                    "axis",
+                    "abstract",
+                    "center",
+                    "flushleft",
+                    "flushright",
+                    "quote",
+                    "quotation",
+                    "verse",
+                    "minipage",
+                    "frame",
+                    "columns",
+                    "column",
+                    "block",
+                    "proof",
+                    "theorem",
+                    "lemma",
+                    "proposition",
+                    "corollary",
+                    "definition",
+                    "remark",
+                    "example",
+                    "algorithm",
+                    "algorithmic",
+                ).joinToString("|") + ")\\s*\\}",
+        )
+
+    private fun containsUnescapedPercentLine(body: String): Boolean {
+        for (line in body.split('\n')) {
+            var idx = 0
+            while (idx < line.length && line[idx].isWhitespace()) idx++
+            if (idx < line.length && line[idx] == '%' && isUnescapedAt(line, idx)) return true
+        }
+        return false
+    }
+
+    private fun containsUnescapedMathDelimiters(body: String): Boolean {
+        var i = 0
+        while (i < body.length) {
+            val c = body[i]
+            if (c == '\\' && i + 1 < body.length) {
+                val n = body[i + 1]
+                if ((n == '(' || n == ')' || n == '[' || n == ']') && isUnescapedAt(body, i)) {
+                    return true
+                }
+                i += if (n == '\\' || n == '$') 2 else 1
+                continue
+            }
+            if (c == '$' && isUnescapedAt(body, i)) return true
+            i++
+        }
+        return false
+    }
+
+    private fun looksLikeMathContent(body: String): Boolean {
+        if (body.indexOf('\\') >= 0) return true
+        for (ch in body) {
+            if (ch in "=^_<>±×÷∑∫∏√∞≤≥≠≈∈∉⊂⊆∪∩→←⇒⇔⊢∀∃∧∨¬") return true
+        }
+        return false
+    }
+
+    private fun unwrapSingleOuterMathDelims(body: String): Pair<Int, Int> {
+        var start = 0
+        var end = body.length
+        while (start < end && body[start].isWhitespace()) start++
+        while (end > start && body[end - 1].isWhitespace()) end--
+        val trimmedLen = end - start
+        if (trimmedLen >= 4) {
+            val startsDollar = body.startsWith("$$", start) && body.startsWith("$$", end - 2)
+            val startsBracket = body.startsWith("\\[", start) && body.startsWith("\\]", end - 2)
+            if (startsDollar || startsBracket) {
+                val innerStart = start + 2
+                val innerEnd = end - 2
+                val closeToken = if (startsDollar) "$$" else "\\]"
+                val interiorClose = findClosingDisplay(body.substring(innerStart, innerEnd), closeToken, 0)
+                if (interiorClose < 0) {
+                    return innerStart to innerEnd
+                }
+            }
+        }
+        return start to end
+    }
+
+    private fun qualifiesPromotedFence(
+        lang: String,
+        unwrapped: String,
+        closed: Boolean,
+        allowIncomplete: Boolean,
+    ): Boolean {
+        if (unwrapped.isBlank() || unwrapped.length > 4096) return false
+        if (containsUnescapedMathDelimiters(unwrapped)) return false
+        return when (lang) {
+            "math", "katex" -> {
+                closed || allowIncomplete
+            }
+
+            "latex", "tex" -> {
+                closed &&
+                    !DOC_LATEX_CMD_PATTERN.containsMatchIn(unwrapped) &&
+                    !DOC_LATEX_ENV_PATTERN.containsMatchIn(unwrapped) &&
+                    !containsUnescapedPercentLine(unwrapped) &&
+                    NativeMathGuard.isSafe(unwrapped) &&
+                    looksLikeMathContent(unwrapped)
+            }
+
+            else -> {
+                false
+            }
+        }
+    }
+
+    internal fun extractPromotableFenceMath(
+        info: String,
+        body: String,
+        closed: Boolean,
+        allowIncomplete: Boolean,
+    ): String? {
+        val lang = info.trim().takeWhile { !it.isWhitespace() }.lowercase()
+        if (lang != "math" && lang != "katex" && lang != "latex" && lang != "tex") return null
+        val (s, e) = unwrapSingleOuterMathDelims(body)
+        if (s >= e) return null
+        val unwrapped = body.substring(s, e).trim()
+        return if (qualifiesPromotedFence(lang, unwrapped, closed, allowIncomplete)) unwrapped else null
+    }
+
+    private fun extractPromotableFenceOffsets(
+        info: String,
+        text: String,
+        bodyStart: Int,
+        bodyEnd: Int,
+    ): Pair<Int, Int>? {
+        val lang = info.trim().takeWhile { !it.isWhitespace() }.lowercase()
+        if (lang != "math" && lang != "katex" && lang != "latex" && lang != "tex") return null
+        if (bodyStart >= bodyEnd) return null
+        val body = text.substring(bodyStart, bodyEnd)
+        val (s, e) = unwrapSingleOuterMathDelims(body)
+        if (s >= e) return null
+        val unwrapped = body.substring(s, e).trim()
+        if (!qualifiesPromotedFence(lang, unwrapped, closed = true, allowIncomplete = false)) return null
+        return (bodyStart + s) to (bodyStart + e)
+    }
+
+    internal fun findInlineClosingSameLine(
+        text: String,
+        closing: String,
+        from: Int,
+        lineEnd: Int,
+    ): Int {
+        var cursor = from
+        while (cursor < lineEnd) {
+            if (text[cursor] == '`' && isUnescapedAt(text, cursor)) {
+                var tickLen = 0
+                while (cursor + tickLen < lineEnd && text[cursor + tickLen] == '`') tickLen++
+                val closeEnd = findClosingBackticks(text, cursor + tickLen, tickLen)
+                cursor = if (closeEnd in 0..lineEnd) closeEnd else cursor + tickLen
+                continue
+            }
+            if (text.startsWith(closing, cursor) && isUnescapedAt(text, cursor)) {
+                return cursor
+            }
+            cursor++
+        }
+        return -1
     }
 
     private val FENCE_REGEX = Regex("^ {0,3}(`{3,}|~{3,})(.*)$")

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -144,7 +145,7 @@ internal fun computeWatchMetrics(
     val listHorizontal = (safeW * 0.085f).roundToInt().coerceIn(14, 24).dp
     val menuHorizontal = (safeW * 0.12f).roundToInt().coerceIn(20, 32).dp
     val listVertical = if (safeH < 200) 18.dp else 22.dp
-    val composerHorizontal = if (compactChrome) 14.dp else 20.dp
+    val composerHorizontal = if (compactChrome) 18.dp else 20.dp
     val composerVertical = if (compactChrome) 10.dp else 20.dp
 
     // Two 48 dp buttons + 6 dp gap = 102 dp; three buttons + 12 dp gaps = 156 dp.
@@ -228,11 +229,38 @@ internal fun computeScrollThumb(
     firstIndex: Int,
     visibleCount: Int,
     totalCount: Int,
+    firstOffsetPx: Int = 0,
+    firstSizePx: Int = 0,
+    viewportPx: Int = 0,
+    canScrollForward: Boolean = firstIndex + visibleCount < totalCount,
+    canScrollBackward: Boolean = firstIndex > 0 || firstOffsetPx > 0,
 ): Pair<Float, Float>? {
-    if (totalCount <= 0 || visibleCount <= 0 || visibleCount >= totalCount) return null
+    if (totalCount <= 0 || visibleCount <= 0) return null
+    if (!canScrollForward && !canScrollBackward) return null
+    if (viewportPx > 0 && visibleCount >= totalCount && firstSizePx > viewportPx) {
+        val span = (viewportPx.toFloat() / firstSizePx.toFloat()).coerceIn(0.14f, 0.9f)
+        val maxScroll = (firstSizePx - viewportPx).coerceAtLeast(1)
+        val progress = (firstOffsetPx.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+        return (progress * (1f - span)) to span
+    }
+    if (visibleCount >= totalCount && firstSizePx <= viewportPx) {
+        val estTotalUnits = (totalCount + 1).toFloat()
+        val span = (1f / estTotalUnits).coerceIn(0.14f, 0.9f)
+        val progress =
+            if (!canScrollForward) {
+                1f
+            } else if (!canScrollBackward) {
+                0f
+            } else {
+                0.5f
+            }
+        return (progress * (1f - span)) to span
+    }
     val span = (visibleCount.toFloat() / totalCount.toFloat()).coerceIn(0.14f, 0.9f)
+    val subIndexProgress =
+        if (firstSizePx > 0) (firstOffsetPx.toFloat() / firstSizePx.toFloat()).coerceIn(0f, 0.99f) else 0f
     val maxFirst = (totalCount - visibleCount).coerceAtLeast(1)
-    val progress = (firstIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+    val progress = ((firstIndex.toFloat() + subIndexProgress) / maxFirst.toFloat()).coerceIn(0f, 1f)
     val start = progress * (1f - span)
     return start to span
 }
@@ -258,6 +286,18 @@ internal fun WatchScrollIndicator(
             shown = false
         }
     }
+    LaunchedEffect(state) {
+        var first = true
+        snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collect {
+            if (first) {
+                first = false
+            } else {
+                shown = true
+                delay(750L)
+                if (!state.isScrollInProgress) shown = false
+            }
+        }
+    }
     val indicatorAlpha by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
         animationSpec = tween(durationMillis = 200),
@@ -268,11 +308,19 @@ internal fun WatchScrollIndicator(
     val thumbColor = Color(0xFF7EE6CC)
     Canvas(modifier.fillMaxSize()) {
         val info = state.layoutInfo
+        val viewport =
+            (info.viewportEndOffset - info.viewportStartOffset - info.afterContentPadding).coerceAtLeast(0)
+        val firstVisible = info.visibleItemsInfo.firstOrNull()
         val thumb =
             computeScrollThumb(
                 firstIndex = state.firstVisibleItemIndex,
                 visibleCount = info.visibleItemsInfo.size,
                 totalCount = info.totalItemsCount,
+                firstOffsetPx = state.firstVisibleItemScrollOffset,
+                firstSizePx = firstVisible?.size ?: 0,
+                viewportPx = viewport,
+                canScrollForward = state.canScrollForward,
+                canScrollBackward = state.canScrollBackward,
             ) ?: return@Canvas
         val (startFrac, spanFrac) = thumb
         val strokePx = 3.dp.toPx()

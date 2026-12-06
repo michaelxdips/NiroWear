@@ -3,6 +3,20 @@
 Notable changes to NiroWear. Versions follow the published APK releases at
 [NiroWear releases](https://github.com/michaelxdips/NiroWear/releases).
 
+## 0.4.2 — 2026-12-06
+
+- **Math rendering pipeline overhaul (`NativeMathRenderer`, `NativeMathGuard`, `MathSpanScanner`, `ResponseParser`, `DocumentBlock`, `MathContent`):**
+  - Promoted ```` ```math ```` / ```` ```katex ```` and qualified pure-math ```` ```latex ```` / ```` ```tex ```` fences (`extractPromotableFenceMath`) and added bare `\begin{env}...\end{env}` display math support synced between `ResponseParser` and `MathSpanScanner`.
+  - Fixed `$...$` vs currency disambiguation (`isCurrencyOpenSpan`), `isTableRow` delimiter awareness, `stripQuoteContinuation`, list/quote math carry, and `$$$` parity.
+  - Hardened `NativeMathRenderer`: `withContext(NonCancellable)` mutex lock, `Outcome.TransientError` + 1 timeout retry, raised cache/bitmap/timeout budgets, inset-aware 2-step shrink retry, `\DeclareMathOperator` guard, and expanded JLaTeXMath Unicode/environment/`\text{...}` normalization.
+  - Batched paragraph inline math via `rememberMathList` in `DocumentBlock` and added `end = 6.dp` horizontal `MathCanvas` padding + RTL pan stability.
+- **Composer, History, & Watch UX reliability (`MainActivity`, `ChatViewModel`, `ChatDatabase`):**
+  - Restored standard Wear OS swipe-to-dismiss (`Theme.DeviceDefault.NoActionBar`), extended `FLAG_KEEP_SCREEN_ON` across active composing, guarded `ON_PAUSE` dirty-draft saves against unmodified drafts and `isFinishing`, added `Voice` failure notices, bounded SQLite `searchMessages` queries with `CancellationSignal`, added `deletingIds` + transactional `editAndAdmit`/`retryAndAdmit`, preserved `@Insert` `ABORT` rollback on `insertOpenAiPhases`, and polished NiroBoard key centering (`←`/`→`/`⇥`), uniform `12.sp` `FUNCTIONS` sizing, badge insets, and `?123` label across EN/ID.
+- **Notices, baseline profile & verification (`versionCode 25` / `versionName 0.4.2`):**
+  - Updated `THIRD_PARTY_NOTICES.md` (`autolink-java 0.12.0`, `Kotlin 2.4.10`) and `ANDROIDX-NATIVE-NOTICES.txt` (`AndroidX DataStore 1.3.0`); expanded `baseline-prof.txt` preloads for NiroBoard, Room DAO, and JLaTeXMath math classes.
+  - Host: `:app:ktlintCheck` `0`, `:app:testDebugUnitTest --rerun-tasks` `411` tests / `61` suites (`410` passed, `1` skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`, `0` failures), `:app:lintDebug` `0` errors / `0` source warnings (`5` `GradleDependency`), `app-release-unsigned.apk` `4,484,137 B` (`baseline.prof = 8,514 B`, `baseline.profm = 1,037 B`, `mapping.txt = 46,843,687 B`, `RENDER_TORTURE_FIXTURE.md` absent).
+  - Disposable API 34 `466×466` Wear OS emulator: Batch 3 fixes re-verify `25/25` (`49.288s`), Math/RTL re-verify `4/4` (`5.367s`), Indonesian host-driven `2/2` (`34.564s`), and R8 release smoke test `COLD 1390 ms` with `0` `AndroidRuntime:E` crashes; isolated physical Xiaomi Watch 2 (`axolotlaxie`) `com.nirowear.iconpreview` torture pass (`Full fixture` 25+10 swipes, `Math`, `Unicode`, NiroBoard burst + `400`-event `monkey` exit `0`, `2,137` frames, `7.77%` jank, `P50 13 ms`, `P90 28 ms`, `0` slow bitmap uploads, `TOTAL PSS 94,276 KB`, `0 FATAL`) + NiroBoard polish check (`Math 123` & `Func`).
+
 ## 0.4.1 — 2026-12-05
 
 - **NiroBoard dual-page QWERTY + Math composer (`NiroBoardController`, `MathPalette`, `MathPaletteScreen`, `MainActivity`, `ChatViewModel`):**

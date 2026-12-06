@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.up
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.width
@@ -324,6 +326,153 @@ class NiroBoardComposeTest {
         composeRule.waitForIdle()
         assertTrue(composeRule.onAllNodesWithTag("niroboard_cat_greek").fetchSemanticsNodes().isEmpty())
         assertTrue(pageState.page is NiroBoardPage.Math)
+    }
+
+    @Test
+    fun keyPopupPunctuationLayerDoubleSpaceKeypadDigitsAndDraftReviewWork() {
+        var field by mutableStateOf(TextFieldValue(""))
+        var pageState by mutableStateOf(NiroBoardPageState())
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = field.text.isNotBlank(),
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { recordUndo, transform ->
+                    val cur = field
+                    val next = transform(cur)
+                    if (recordUndo && next != cur) undoStack.push(cur)
+                    field = next
+                    cur to next
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+            )
+        }
+
+        // Key-press magnification popup appears on pointer down and clears on release.
+        awaitTag("niroboard_alpha_h")
+        composeRule.onNodeWithTag("niroboard_alpha_h").performTouchInput { down(center) }
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("niroboard_key_popup").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("niroboard_key_popup").assertIsDisplayed()
+        composeRule.onNodeWithTag("niroboard_alpha_h").performTouchInput { up() }
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("niroboard_key_popup").fetchSemanticsNodes().isEmpty()
+        }
+
+        composeRule.onNodeWithTag("niroboard_alpha_i").performClick()
+        // Double-space converts "Hi " -> "Hi. " and auto-capitalizes the next letter.
+        composeRule.onNodeWithTag("niroboard_alpha_space").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_space").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_x").performClick()
+
+        // 1-tap ?12 layer inserts punctuation and digits, then returns cleanly via ABC.
+        composeRule.onNodeWithTag("niroboard_punct").performClick()
+        awaitTag("niroboard_alpha_p_apos")
+        composeRule.onNodeWithTag("niroboard_alpha_p_apos").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_p_1").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_p_bang").performClick()
+        composeRule.onNodeWithTag("niroboard_punct_abc").performClick()
+        awaitTag("niroboard_alpha_q")
+        assertEquals("Hi. X'1!", field.text)
+
+        // Switching to Math 123 exposes 9 and 0 without scrolling.
+        composeRule.onNodeWithTag("niroboard_sigma").performClick()
+        awaitTag("niroboard_key_9")
+        composeRule.onNodeWithTag("niroboard_key_9").assertIsDisplayed()
+        composeRule.onNodeWithTag("niroboard_key_0").assertIsDisplayed()
+
+        // Tapping draft box opens Full Prompt Review overlay; Edit closes it, Clear is undoable.
+        composeRule.onNodeWithTag("niroboard_draft").performClick()
+        awaitTag("niroboard_review")
+        composeRule.onNodeWithTag("niroboard_review_edit").performClick()
+        composeRule.waitUntil(3_000) {
+            composeRule.onAllNodesWithTag("niroboard_review").fetchSemanticsNodes().isEmpty()
+        }
+
+        composeRule.onNodeWithTag("niroboard_draft").performClick()
+        awaitTag("niroboard_review")
+        composeRule.onNodeWithTag("niroboard_review_clear").performClick()
+        assertEquals("", field.text)
+        composeRule.onNodeWithTag("niroboard_undo").performClick()
+        assertEquals("Hi. X'1!", field.text)
+    }
+
+    @Test
+    fun mathSmartQwertyPunctSecondariesAndKeypadHoldWorkWithoutPingPong() {
+        var field by mutableStateOf(TextFieldValue(""))
+        var pageState by mutableStateOf(NiroBoardPageState())
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = field.text.isNotBlank(),
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { recordUndo, transform ->
+                    val cur = field
+                    val next = transform(cur)
+                    if (recordUndo && next != cur) undoStack.push(cur)
+                    field = next
+                    cur to next
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+            )
+        }
+
+        // Enter $...$ on Alphabet, tap ABC to stay on Alphabet inside math, and type $a^{n}b^{n}$ without mode hops.
+        awaitTag("niroboard_mode")
+        composeRule.onNodeWithTag("niroboard_mode").performClick()
+        awaitTag("niroboard_abc")
+        composeRule.onNodeWithTag("niroboard_abc").performClick()
+        awaitTag("niroboard_next_slot")
+        composeRule.onNodeWithTag("niroboard_alpha_a").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_a").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("niroboard_alpha_n").performClick()
+        composeRule.onNodeWithTag("niroboard_right").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_b").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_a").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("niroboard_alpha_n").performClick()
+        composeRule.onNodeWithTag("niroboard_next_slot").performClick()
+        awaitTag("niroboard_punct")
+        assertEquals("\$a^{n}b^{n}\$", field.text)
+
+        // Clear and test ?12 1-tap * / | plus hold ' -> ".
+        field = TextFieldValue("")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("niroboard_punct").performClick()
+        awaitTag("niroboard_alpha_p_star")
+        composeRule.onNodeWithTag("niroboard_alpha_p_star").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_p_pipe").performClick()
+        composeRule.onNodeWithTag("niroboard_alpha_p_apos").performTouchInput { longClick() }
+        assertEquals("*|\"", field.text)
+
+        // Long-press Σ on Alphabet opens the 2x4 category picker directly.
+        composeRule.onNodeWithTag("niroboard_punct_abc").performClick()
+        awaitTag("niroboard_sigma")
+        composeRule.onNodeWithTag("niroboard_sigma").performTouchInput { longClick() }
+        awaitTag("niroboard_cat_greek")
+        composeRule.onNodeWithTag("niroboard_cat_keypad").performClick()
+
+        // Math 123 long-press secondaries: 8 -> *, 6 -> ^{}.
+        awaitTag("niroboard_key_8")
+        composeRule.onNodeWithTag("niroboard_key_8").performTouchInput { longClick() }
+        composeRule.onNodeWithTag("niroboard_key_6").performTouchInput { longClick() }
+        assertEquals("*|\"*\$^{}\$", field.text)
     }
 }
 

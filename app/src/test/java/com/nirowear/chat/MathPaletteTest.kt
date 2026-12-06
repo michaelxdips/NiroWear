@@ -29,16 +29,40 @@ class MathPaletteTest {
                     NativeMathGuard.isSafe(key.insert),
                 )
             }
+            key.secondary?.let { sec ->
+                assertTrue("missing secondary description resource for ${sec.id}", sec.descriptionRes != 0)
+                assertFalse("avoid \\lvert in secondary ${sec.insert}", sec.insert.contains("\\lvert"))
+                assertFalse("avoid \\rvert in secondary ${sec.insert}", sec.insert.contains("\\rvert"))
+                assertFalse("singleLine composer forbids newline in secondary ${sec.insert}", sec.insert.contains('\n'))
+                if (!sec.isRaw) {
+                    assertTrue(
+                        "secondary entry ${sec.insert} must pass NativeMathGuard",
+                        NativeMathGuard.isSafe(sec.insert),
+                    )
+                }
+            }
         }
-        // F6 key coverage verification
+        for ((ch, sec) in NiroBoardController.mathSecondaryByChar) {
+            assertTrue("missing math secondary description resource for '$ch'", sec.descriptionRes != 0)
+            assertFalse("singleLine composer forbids newline for '$ch'", sec.insert.contains('\n'))
+            if (!sec.isRaw) {
+                assertTrue(
+                    "math secondary entry ${sec.insert} must pass NativeMathGuard",
+                    NativeMathGuard.isSafe(sec.insert),
+                )
+            }
+        }
+        // F6 + CS/STEM key coverage verification
         val ids = MathPalette.allKeys.map { it.id }.toSet()
         for (required in listOf(
             "lt", "gt", "lbracket", "rbracket", "lbrace", "rbrace", "percent", "bang", "colon", "semicolon", "pipe",
+            "star", "varepsilon", "ast", "star_op", "vdash", "models", "setminus",
+            "var_x", "var_y", "var_n", "var_a", "var_b",
             "zeta", "eta", "iota", "kappa", "nu", "xi", "chi",
             "cap_gamma", "cap_theta", "cap_lambda", "cap_pi", "cap_phi", "cap_psi",
             "prod", "binom", "bar", "hat", "overline", "cdots", "ldots", "angle", "therefore", "oint",
         )) {
-            assertTrue("missing F6 key id=$required", required in ids)
+            assertTrue("missing key id=$required", required in ids)
         }
     }
 
@@ -299,9 +323,11 @@ class MathPaletteTest {
 
     @Test
     fun mathGuardBoundary128GroupsDoesNotCrash() {
-        val limit = "\$" + "{".repeat(128) + "}".repeat(128) + "\$"
-        assertTrue(NativeMathGuard.isSafe(limit.removeSurrounding("\$")))
-        assertFalse(NativeMathGuard.isSafe("{".repeat(129) + "}".repeat(129)))
+        val depthLimit = "\$" + "{".repeat(32) + "}".repeat(32) + "\$"
+        assertTrue(NativeMathGuard.isSafe(depthLimit.removeSurrounding("\$")))
+        assertFalse(NativeMathGuard.isSafe("{".repeat(33) + "}".repeat(33)))
+        assertTrue(NativeMathGuard.isSafe("{a}".repeat(512)))
+        assertFalse(NativeMathGuard.isSafe("{a}".repeat(513)))
     }
 
     @Test
@@ -364,5 +390,88 @@ class MathPaletteTest {
         assertEquals("", delEmptyParen.text)
         val delEmptyBracket = MathPaletteEditor.backspace(TextFieldValue("\\[\\]", TextRange(2)))
         assertEquals("", delEmptyBracket.text)
+    }
+
+    @Test
+    fun keypadStartsWithTenDigitsOperatorsAndExposesSecondariesAcrossAll38Ids() {
+        val keypad = MathPalette.keysByCategory.getValue(MathCategory.KEYPAD)
+        assertEquals(38, keypad.size)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), keypad.take(10).map { it.id })
+        assertEquals(listOf("plus", "minus", "equals", "lparen", "rparen"), keypad.subList(10, 15).map { it.id })
+        assertEquals("*", keypad.first { it.id == "8" }.secondary?.insert)
+        assertEquals("^{}", keypad.first { it.id == "6" }.secondary?.insert)
+        assertEquals("|", keypad.first { it.id == "7" }.secondary?.insert)
+        assertEquals("_{}", keypad.first { it.id == "minus" }.secondary?.insert)
+        assertEquals("\\to", keypad.first { it.id == "equals" }.secondary?.insert)
+        assertEquals(38, keypad.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun rawLetterInsertionInsideMathAutoSpacesAfterCompleteLatexCommands() {
+        fun rawKey(s: String) = MathKey(s, s, 1, isRaw = true, id = "raw_$s")
+
+        val inQ = MathPaletteEditor.insertKey(TextFieldValue("\$\\in\$", TextRange(4)), rawKey("Q"))
+        assertEquals("\$\\in Q\$", inQ.text)
+        assertEquals(TextRange(6), inQ.selection)
+
+        val toQ = MathPaletteEditor.insertKey(TextFieldValue("\$\\to\$", TextRange(4)), rawKey("q"))
+        assertEquals("\$\\to q\$", toQ.text)
+        assertEquals(TextRange(6), toQ.selection)
+
+        val muX = MathPaletteEditor.insertKey(TextFieldValue("\$\\mu\$", TextRange(4)), rawKey("x"))
+        assertEquals("\$\\mu x\$", muX.text)
+        assertEquals(TextRange(6), muX.selection)
+
+        val muSub = MathPaletteEditor.insertKey(TextFieldValue("\$\\mu\$", TextRange(4)), rawKey("_"))
+        assertEquals("\$\\mu_\$", muSub.text)
+        assertEquals(TextRange(5), muSub.selection)
+
+        val manualInt = MathPaletteEditor.insertKey(TextFieldValue("\$\\in\$", TextRange(4)), rawKey("t"))
+        assertEquals("\$\\int\$", manualInt.text)
+        assertEquals(TextRange(5), manualInt.selection)
+
+        val manualAlpha = MathPaletteEditor.insertKey(TextFieldValue("\$\\a\$", TextRange(3)), rawKey("l"))
+        assertEquals("\$\\al\$", manualAlpha.text)
+        assertEquals(TextRange(4), manualAlpha.selection)
+    }
+
+    @Test
+    fun insertSpaceOrPeriodAndDeleteWordBackwardHandleBoundariesCleanly() {
+        val outsideWindow = MathPaletteEditor.insertSpaceOrPeriod(TextFieldValue("hi ", TextRange(3)), withinDoubleTapWindow = false)
+        assertEquals("hi  " to false, outsideWindow.first.text to outsideWindow.second)
+
+        val converted = MathPaletteEditor.insertSpaceOrPeriod(TextFieldValue("hi ", TextRange(3)), withinDoubleTapWindow = true)
+        assertEquals("hi. " to true, converted.first.text to converted.second)
+        assertEquals(TextRange(4), converted.first.selection)
+
+        val convertedAfterMath =
+            MathPaletteEditor.insertSpaceOrPeriod(TextFieldValue("\$x\$ ", TextRange(4)), withinDoubleTapWindow = true)
+        assertEquals("\$x\$. " to true, convertedAfterMath.first.text to convertedAfterMath.second)
+
+        val notInsideMath =
+            MathPaletteEditor.insertSpaceOrPeriod(TextFieldValue("\$a \$", TextRange(3)), withinDoubleTapWindow = true)
+        assertEquals("\$a  \$" to false, notInsideMath.first.text to notInsideMath.second)
+
+        val notAfterPunct =
+            MathPaletteEditor.insertSpaceOrPeriod(TextFieldValue("hi, ", TextRange(4)), withinDoubleTapWindow = true)
+        assertEquals("hi,  " to false, notAfterPunct.first.text to notAfterPunct.second)
+
+        val wordDel1 = MathPaletteEditor.deleteWordBackward(TextFieldValue("hello world", TextRange(11)))
+        assertEquals("hello ", wordDel1.text)
+        assertEquals(TextRange(6), wordDel1.selection)
+
+        val wordDelTrailingSpace = MathPaletteEditor.deleteWordBackward(wordDel1)
+        assertEquals("", wordDelTrailingSpace.text)
+
+        val stopAtMath = MathPaletteEditor.deleteWordBackward(TextFieldValue("\$x\$ tail", TextRange(8)))
+        assertEquals("\$x\$ ", stopAtMath.text)
+        val stopAtMathEdge = MathPaletteEditor.deleteWordBackward(stopAtMath)
+        assertEquals("\$x\$", stopAtMathEdge.text)
+        val stepIntoMath = MathPaletteEditor.deleteWordBackward(stopAtMathEdge)
+        assertEquals("\$x", stepIntoMath.text)
+        assertEquals(TextRange(2), stepIntoMath.selection)
+
+        val insideMathWord = MathPaletteEditor.deleteWordBackward(TextFieldValue("\$\\alpha + beta\$", TextRange(7)))
+        assertEquals("\$ + beta\$", insideMathWord.text)
     }
 }

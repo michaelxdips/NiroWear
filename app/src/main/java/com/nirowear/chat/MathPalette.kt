@@ -32,6 +32,7 @@ internal data class MathKey(
     val unicodeInsert: String = label,
     val forceMathWrap: Boolean = false,
     val id: String = label,
+    val secondary: MathKey? = null,
 )
 
 internal data class PreviewWindow(
@@ -55,38 +56,258 @@ internal object MathPalette {
         linkedMapOf(
             MathCategory.KEYPAD to
                 listOf(
-                    MathKey("1", "1", R.string.chat_math_key_1, isRaw = true, id = "1"),
-                    MathKey("2", "2", R.string.chat_math_key_2, isRaw = true, id = "2"),
-                    MathKey("3", "3", R.string.chat_math_key_3, isRaw = true, id = "3"),
-                    MathKey("4", "4", R.string.chat_math_key_4, isRaw = true, id = "4"),
-                    MathKey("5", "5", R.string.chat_math_key_5, isRaw = true, id = "5"),
-                    MathKey("6", "6", R.string.chat_math_key_6, isRaw = true, id = "6"),
-                    MathKey("7", "7", R.string.chat_math_key_7, isRaw = true, id = "7"),
-                    MathKey("8", "8", R.string.chat_math_key_8, isRaw = true, id = "8"),
-                    MathKey("9", "9", R.string.chat_math_key_9, isRaw = true, id = "9"),
-                    MathKey("0", "0", R.string.chat_math_key_0, isRaw = true, id = "0"),
+                    // Page 1 (15 zero-scroll keys: 1..0 + +-=()) with hold secondaries for 1-gesture CS/math symbols
+                    MathKey(
+                        "1",
+                        "1",
+                        R.string.chat_math_key_1,
+                        isRaw = true,
+                        id = "1",
+                        secondary = MathKey("!", "!", R.string.chat_math_key_bang, isRaw = true, id = "sec_bang"),
+                    ),
+                    MathKey(
+                        "2",
+                        "2",
+                        R.string.chat_math_key_2,
+                        isRaw = true,
+                        id = "2",
+                        secondary = MathKey(".", ".", R.string.chat_math_key_dot, isRaw = true, id = "sec_dot"),
+                    ),
+                    MathKey(
+                        "3",
+                        "3",
+                        R.string.chat_math_key_3,
+                        isRaw = true,
+                        id = "3",
+                        secondary = MathKey(",", ",", R.string.chat_math_key_comma, isRaw = true, id = "sec_comma"),
+                    ),
+                    MathKey(
+                        "4",
+                        "4",
+                        R.string.chat_math_key_4,
+                        isRaw = true,
+                        id = "4",
+                        secondary = MathKey("<", "<", R.string.chat_math_key_lt, isRaw = true, id = "sec_lt"),
+                    ),
+                    MathKey(
+                        "5",
+                        "5",
+                        R.string.chat_math_key_5,
+                        isRaw = true,
+                        id = "5",
+                        secondary = MathKey(">", ">", R.string.chat_math_key_gt, isRaw = true, id = "sec_gt"),
+                    ),
+                    MathKey(
+                        "6",
+                        "6",
+                        R.string.chat_math_key_6,
+                        isRaw = true,
+                        id = "6",
+                        secondary =
+                            MathKey(
+                                "^",
+                                "^{}",
+                                R.string.chat_math_key_sup,
+                                forceMathWrap = true,
+                                id = "sec_sup",
+                            ),
+                    ),
+                    MathKey(
+                        "7",
+                        "7",
+                        R.string.chat_math_key_7,
+                        isRaw = true,
+                        id = "7",
+                        secondary = MathKey("|", "|", R.string.chat_math_key_pipe, isRaw = true, id = "sec_pipe"),
+                    ),
+                    MathKey(
+                        "8",
+                        "8",
+                        R.string.chat_math_key_8,
+                        isRaw = true,
+                        id = "8",
+                        secondary = MathKey("*", "*", R.string.chat_math_key_star, isRaw = true, id = "sec_star"),
+                    ),
+                    MathKey(
+                        "9",
+                        "9",
+                        R.string.chat_math_key_9,
+                        isRaw = true,
+                        id = "9",
+                        secondary =
+                            MathKey(
+                                "{",
+                                "\\{",
+                                R.string.chat_math_key_lbrace,
+                                unicodeInsert = "{",
+                                id = "sec_lbrace",
+                            ),
+                    ),
+                    MathKey(
+                        "0",
+                        "0",
+                        R.string.chat_math_key_0,
+                        isRaw = true,
+                        id = "0",
+                        secondary =
+                            MathKey(
+                                "}",
+                                "\\}",
+                                R.string.chat_math_key_rbrace,
+                                unicodeInsert = "}",
+                                id = "sec_rbrace",
+                            ),
+                    ),
+                    MathKey(
+                        "+",
+                        "+",
+                        R.string.chat_math_key_plus,
+                        isRaw = true,
+                        id = "plus",
+                        secondary = MathKey("±", "\\pm", R.string.chat_math_key_pm, id = "sec_pm"),
+                    ),
+                    MathKey(
+                        "-",
+                        "-",
+                        R.string.chat_math_key_minus,
+                        isRaw = true,
+                        id = "minus",
+                        secondary =
+                            MathKey(
+                                "_",
+                                "_{}",
+                                R.string.chat_math_key_sub,
+                                forceMathWrap = true,
+                                id = "sec_sub",
+                            ),
+                    ),
+                    MathKey(
+                        "=",
+                        "=",
+                        R.string.chat_math_key_equals,
+                        isRaw = true,
+                        id = "equals",
+                        secondary = MathKey("→", "\\to", R.string.chat_math_key_to, id = "sec_to"),
+                    ),
+                    MathKey(
+                        "(",
+                        "(",
+                        R.string.chat_math_key_lparen,
+                        isRaw = true,
+                        id = "lparen",
+                        secondary =
+                            MathKey(
+                                "[",
+                                "[",
+                                R.string.chat_math_key_lbracket,
+                                isRaw = true,
+                                id = "sec_lbracket",
+                            ),
+                    ),
+                    MathKey(
+                        ")",
+                        ")",
+                        R.string.chat_math_key_rparen,
+                        isRaw = true,
+                        id = "rparen",
+                        secondary =
+                            MathKey(
+                                "]",
+                                "]",
+                                R.string.chat_math_key_rbracket,
+                                isRaw = true,
+                                id = "sec_rbracket",
+                            ),
+                    ),
+                    // Row 4 (1st scrolled row): 1-tap CS/math essentials
+                    MathKey("*", "*", R.string.chat_math_key_star, isRaw = true, id = "star"),
+                    MathKey("/", "/", R.string.chat_math_key_slash, isRaw = true, id = "slash"),
+                    MathKey(
+                        "^",
+                        "^",
+                        R.string.chat_math_key_caret,
+                        isRaw = true,
+                        id = "caret",
+                        secondary =
+                            MathKey(
+                                "^",
+                                "^{}",
+                                R.string.chat_math_key_sup,
+                                forceMathWrap = true,
+                                id = "sec_caret_wrap",
+                            ),
+                    ),
+                    MathKey(
+                        "_",
+                        "_",
+                        R.string.chat_math_key_underscore,
+                        isRaw = true,
+                        id = "underscore",
+                        secondary =
+                            MathKey(
+                                "_",
+                                "_{}",
+                                R.string.chat_math_key_sub,
+                                forceMathWrap = true,
+                                id = "sec_sub_wrap",
+                            ),
+                    ),
+                    MathKey("|", "|", R.string.chat_math_key_pipe, isRaw = true, id = "pipe"),
+                    // Row 5 (2nd scrolled row): Quick math variables (with i/j/k/q/z hold secondaries)
+                    MathKey(
+                        "x",
+                        "x",
+                        R.string.chat_math_key_var_x,
+                        isRaw = true,
+                        id = "var_x",
+                        secondary = MathKey("i", "i", R.string.chat_math_key_var_x, isRaw = true, id = "sec_var_i"),
+                    ),
+                    MathKey(
+                        "y",
+                        "y",
+                        R.string.chat_math_key_var_y,
+                        isRaw = true,
+                        id = "var_y",
+                        secondary = MathKey("j", "j", R.string.chat_math_key_var_y, isRaw = true, id = "sec_var_j"),
+                    ),
+                    MathKey(
+                        "n",
+                        "n",
+                        R.string.chat_math_key_var_n,
+                        isRaw = true,
+                        id = "var_n",
+                        secondary = MathKey("k", "k", R.string.chat_math_key_var_n, isRaw = true, id = "sec_var_k"),
+                    ),
+                    MathKey(
+                        "a",
+                        "a",
+                        R.string.chat_math_key_var_a,
+                        isRaw = true,
+                        id = "var_a",
+                        secondary = MathKey("q", "q", R.string.chat_math_key_var_a, isRaw = true, id = "sec_var_q"),
+                    ),
+                    MathKey(
+                        "b",
+                        "b",
+                        R.string.chat_math_key_var_b,
+                        isRaw = true,
+                        id = "var_b",
+                        secondary = MathKey("z", "z", R.string.chat_math_key_var_b, isRaw = true, id = "sec_var_z"),
+                    ),
+                    // Rows 6-8: remaining F6 punctuation/delimiters
                     MathKey(".", ".", R.string.chat_math_key_dot, isRaw = true, id = "dot"),
                     MathKey(",", ",", R.string.chat_math_key_comma, isRaw = true, id = "comma"),
-                    MathKey("+", "+", R.string.chat_math_key_plus, isRaw = true, id = "plus"),
-                    MathKey("-", "-", R.string.chat_math_key_minus, isRaw = true, id = "minus"),
-                    MathKey("=", "=", R.string.chat_math_key_equals, isRaw = true, id = "equals"),
                     MathKey("<", "<", R.string.chat_math_key_lt, isRaw = true, id = "lt"),
                     MathKey(">", ">", R.string.chat_math_key_gt, isRaw = true, id = "gt"),
-                    MathKey("(", "(", R.string.chat_math_key_lparen, isRaw = true, id = "lparen"),
-                    MathKey(")", ")", R.string.chat_math_key_rparen, isRaw = true, id = "rparen"),
+                    MathKey(":", ":", R.string.chat_math_key_colon, isRaw = true, id = "colon"),
                     MathKey("[", "[", R.string.chat_math_key_lbracket, isRaw = true, id = "lbracket"),
                     MathKey("]", "]", R.string.chat_math_key_rbracket, isRaw = true, id = "rbracket"),
                     MathKey("{", "\\{", R.string.chat_math_key_lbrace, unicodeInsert = "{", id = "lbrace"),
                     MathKey("}", "\\}", R.string.chat_math_key_rbrace, unicodeInsert = "}", id = "rbrace"),
-                    MathKey("/", "/", R.string.chat_math_key_slash, isRaw = true, id = "slash"),
-                    MathKey("^", "^", R.string.chat_math_key_caret, isRaw = true, id = "caret"),
-                    MathKey("_", "_", R.string.chat_math_key_underscore, isRaw = true, id = "underscore"),
+                    MathKey(";", ";", R.string.chat_math_key_semicolon, isRaw = true, id = "semicolon"),
                     MathKey("$", "$", R.string.chat_math_key_dollar, isRaw = true, id = "dollar"),
                     MathKey("%", "\\%", R.string.chat_math_key_percent, unicodeInsert = "%", id = "percent"),
                     MathKey("!", "!", R.string.chat_math_key_bang, isRaw = true, id = "bang"),
-                    MathKey(":", ":", R.string.chat_math_key_colon, isRaw = true, id = "colon"),
-                    MathKey(";", ";", R.string.chat_math_key_semicolon, isRaw = true, id = "semicolon"),
-                    MathKey("|", "|", R.string.chat_math_key_pipe, isRaw = true, id = "pipe"),
                 ),
             MathCategory.GREEK to
                 listOf(
@@ -94,7 +315,14 @@ internal object MathPalette {
                     MathKey("β", "\\beta", R.string.chat_math_key_beta, id = "beta"),
                     MathKey("γ", "\\gamma", R.string.chat_math_key_gamma, id = "gamma"),
                     MathKey("δ", "\\delta", R.string.chat_math_key_delta, id = "delta"),
-                    MathKey("ε", "\\epsilon", R.string.chat_math_key_epsilon, id = "epsilon"),
+                    MathKey(
+                        "ε",
+                        "\\varepsilon",
+                        R.string.chat_math_key_varepsilon,
+                        unicodeInsert = "ε",
+                        id = "varepsilon",
+                    ),
+                    MathKey("ϵ", "\\epsilon", R.string.chat_math_key_epsilon, unicodeInsert = "ϵ", id = "epsilon"),
                     MathKey("ζ", "\\zeta", R.string.chat_math_key_zeta, id = "zeta"),
                     MathKey("η", "\\eta", R.string.chat_math_key_eta, id = "eta"),
                     MathKey("θ", "\\theta", R.string.chat_math_key_theta, id = "theta"),
@@ -133,6 +361,8 @@ internal object MathPalette {
                     MathKey("∞", "\\infty", R.string.chat_math_key_infty, id = "infty"),
                     MathKey("∂", "\\partial", R.string.chat_math_key_partial, id = "partial"),
                     MathKey("∇", "\\nabla", R.string.chat_math_key_nabla, id = "nabla"),
+                    MathKey("∗", "\\ast", R.string.chat_math_key_ast, unicodeInsert = "*", id = "ast"),
+                    MathKey("⋆", "\\star", R.string.chat_math_key_star_op, unicodeInsert = "⋆", id = "star_op"),
                 ),
             MathCategory.RELATIONS to
                 listOf(
@@ -161,6 +391,9 @@ internal object MathPalette {
                     MathKey("∧", "\\land", R.string.chat_math_key_land, id = "land"),
                     MathKey("∨", "\\lor", R.string.chat_math_key_lor, id = "lor"),
                     MathKey("∴", "\\therefore", R.string.chat_math_key_therefore, id = "therefore"),
+                    MathKey("⊢", "\\vdash", R.string.chat_math_key_vdash, id = "vdash"),
+                    MathKey("⊨", "\\models", R.string.chat_math_key_models, id = "models"),
+                    MathKey("∖", "\\setminus", R.string.chat_math_key_setminus, id = "setminus"),
                 ),
             MathCategory.ARROWS to
                 listOf(
@@ -241,6 +474,12 @@ internal object MathPalette {
 
 internal object MathPaletteEditor {
     private val envStartRegex = Regex("""\\begin\{[^}]+\}\s*""")
+    private val commandNameRegex = Regex("""^\\[a-zA-Z]+""")
+    private val knownLatexCommands: Set<String> by lazy {
+        (MathPalette.allKeys + MathPalette.allKeys.mapNotNull { it.secondary })
+            .mapNotNull { commandNameRegex.find(it.insert)?.value }
+            .toSet()
+    }
 
     fun isInsideMath(
         text: String,
@@ -358,7 +597,22 @@ internal object MathPaletteEditor {
                     MathSpanScanner.scanSpans(value.text, editingCaret = null).any {
                         it.kind == MathDelimKind.INLINE_DOLLAR && it.outerEnd == start
                     }
-            val insertion = if (needsSpaceAfterClosedDollar) " ${key.insert}" else key.insert
+            val needsSpaceAfterCommand =
+                if (insideMath && key.insert.length == 1 && key.insert[0].isLetter()) {
+                    val prefixText = value.text.take(start)
+                    val cmdStart = latexCommandStart(prefixText)
+                    if (cmdStart != null) {
+                        val cmd = prefixText.substring(cmdStart, start)
+                        val extended = cmd + key.insert
+                        cmd in knownLatexCommands && knownLatexCommands.none { it.startsWith(extended) }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            val insertion =
+                if (needsSpaceAfterClosedDollar || needsSpaceAfterCommand) " ${key.insert}" else key.insert
             val updated = value.text.take(start) + insertion + value.text.substring(end)
             return TextFieldValue(updated, TextRange(start + insertion.length))
         }
@@ -727,6 +981,75 @@ internal object MathPaletteEditor {
         }
         val prevCp = Character.codePointBefore(text, start)
         val deleteFrom = (start - Character.charCount(prevCp)).coerceAtLeast(0)
+        return TextFieldValue(text.take(deleteFrom) + text.substring(start), TextRange(deleteFrom))
+    }
+
+    fun insertSpaceOrPeriod(
+        value: TextFieldValue,
+        withinDoubleTapWindow: Boolean,
+    ): Pair<TextFieldValue, Boolean> {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(start, text.length)
+        if (withinDoubleTapWindow &&
+            start == end &&
+            !isInsideMath(text, start) &&
+            start >= 2 &&
+            text[start - 1] == ' '
+        ) {
+            val prev = text[start - 2]
+            val prevIsSentenceChar =
+                prev.isLetterOrDigit() || prev in charArrayOf(')', ']', '}', '"', '\'')
+            val prevClosedMath =
+                prev == '$' &&
+                    MathSpanScanner.scanSpans(text, editingCaret = start).any { it.outerEnd == start - 1 }
+            if (prevIsSentenceChar || prevClosedMath) {
+                val updated = text.take(start - 1) + ". " + text.substring(start)
+                return TextFieldValue(updated, TextRange(start + 1)) to true
+            }
+        }
+        val updated = text.take(start) + " " + text.substring(end)
+        return TextFieldValue(updated, TextRange(start + 1)) to false
+    }
+
+    fun deleteWordBackward(value: TextFieldValue): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(start, text.length)
+        if (start != end) {
+            return TextFieldValue(text.take(start) + text.substring(end), TextRange(start))
+        }
+        if (start == 0 || isInsideMath(text, start)) {
+            return backspace(value)
+        }
+        val stopBoundary =
+            MathSpanScanner
+                .scanSpans(text, editingCaret = start)
+                .filter { it.outerEnd <= start }
+                .maxOfOrNull { it.outerEnd }
+                ?: 0
+        if (start <= stopBoundary) {
+            return backspace(value)
+        }
+        var pos = start
+        while (pos > stopBoundary && text[pos - 1] == ' ') {
+            pos--
+        }
+        if (pos == stopBoundary) {
+            return TextFieldValue(text.take(pos) + text.substring(start), TextRange(pos))
+        }
+        val deleteFrom =
+            if (text[pos - 1].isLetterOrDigit() || text[pos - 1] == '\'' || text[pos - 1] == '_') {
+                while (pos > stopBoundary &&
+                    (text[pos - 1].isLetterOrDigit() || text[pos - 1] == '\'' || text[pos - 1] == '_')
+                ) {
+                    pos--
+                }
+                pos
+            } else {
+                val prevCp = Character.codePointBefore(text, pos)
+                (pos - Character.charCount(prevCp)).coerceAtLeast(stopBoundary)
+            }
         return TextFieldValue(text.take(deleteFrom) + text.substring(start), TextRange(deleteFrom))
     }
 

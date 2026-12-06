@@ -36,6 +36,7 @@ internal object NativeMathGuard {
                     "providecommand",
                     "renewcommand",
                     "newcommand",
+                    "DeclareMathOperator",
                     "DeclareMathSizes",
                     "jlmExternalFont",
                     "jlmDynamic",
@@ -69,7 +70,8 @@ internal object NativeMathGuard {
         )
 
     private const val MAX_SOURCE = 4096
-    private const val MAX_GROUPS = 128
+    private const val MAX_NESTING_DEPTH = 32
+    private const val MAX_GROUPS = 512
 
     /**
      * Longest side a `\rule` may request, in its own units.
@@ -170,8 +172,8 @@ internal object NativeMathGuard {
             }
             if (char == '{') {
                 groups++
-                if (groups > MAX_GROUPS) return false
                 depth++
+                if (groups > MAX_GROUPS || depth > MAX_NESTING_DEPTH) return false
             }
             if (char == '}') {
                 depth--

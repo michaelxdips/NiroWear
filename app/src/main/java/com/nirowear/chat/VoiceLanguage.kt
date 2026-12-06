@@ -16,6 +16,6 @@ import java.util.Locale
  */
 internal fun voiceLanguageTag(locale: Locale): String =
     when (locale.language.lowercase(Locale.ROOT)) {
-        "in", "id" -> "in-ID"
+        "in", "id" -> "id-ID"
         else -> "en-US"
     }

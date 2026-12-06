@@ -14,7 +14,7 @@ class NiroBoardControllerTest {
         var state = NiroBoardPageState()
         assertEquals(NiroBoardPage.Alphabet, state.page)
 
-        // Rule 4: opening a forceMathWrap template switches to Math(lastMathCategory).
+        // Rule 4: opening a forceMathWrap template switches to Math(lastMathCategory) or KEYPAD from STRUCTURES.
         val fracKey = MathPalette.keysByCategory.getValue(MathCategory.STRUCTURES).first { it.id == "frac" }
         val f0 = TextFieldValue("f(x) = ", TextRange(7))
         val f1 = MathPaletteEditor.insertKey(f0, fracKey)
@@ -55,7 +55,7 @@ class NiroBoardControllerTest {
             )
         assertEquals(NiroBoardPage.Alphabet, state.page)
 
-        // Rule 2: inner closing bracket stays in Math; outermost closing bracket returns to Alphabet.
+        // Rule 2 (fixed): closing brackets inside `$...$` remain in Math so equations like `(a|b)*` can chain cleanly.
         state = state.copy(page = NiroBoardPage.Math(MathCategory.KEYPAD), manualOverrideInsideMath = null)
         val rparen = MathPalette.keysByCategory.getValue(MathCategory.KEYPAD).first { it.id == "rparen" }
         val innerBefore = "\$((a+b\$"
@@ -72,7 +72,16 @@ class NiroBoardControllerTest {
                 state,
                 NiroBoardEvent.MathKeyInserted(rparen, innerAfter, 7, "\$((a+b))\$", 8),
             )
-        assertEquals("Outermost closing bracket must switch to Alphabet", NiroBoardPage.Alphabet, state.page)
+        assertTrue(
+            "Closing bracket inside active math span must remain on Math for chaining operators",
+            state.page is NiroBoardPage.Math,
+        )
+        state =
+            NiroBoardController.reducePage(
+                state,
+                NiroBoardEvent.SlotJumped("\$((a+b))\$", 8, "\$((a+b))\$", 9),
+            )
+        assertEquals("Jumping past closing delimiter must return to Alphabet", NiroBoardPage.Alphabet, state.page)
 
         // Rule 5: manual ABC inside math pauses auto-switch until caret exits math.
         state = state.copy(page = NiroBoardPage.Math(MathCategory.GREEK), lastMathCategory = MathCategory.GREEK)
@@ -146,5 +155,77 @@ class NiroBoardControllerTest {
         val title = formatConversationTitle(withEmojiAt60, maxChars = 60)
         assertEquals(59, title.length)
         assertFalse(Character.isHighSurrogate(title.last()))
+    }
+
+    @Test
+    fun punctuationLayerTogglesResetsAndExposesApostropheAndBangHints() {
+        val row3Hints = NiroBoardController.qwertyRow3.associate { it.char to it.secondary }
+        assertEquals("!", row3Hints['z'])
+        assertEquals("'", row3Hints['x'])
+        assertEquals("?", row3Hints['m'])
+
+        val start = NiroBoardPageState()
+        val punctOn = NiroBoardController.reducePage(start, NiroBoardEvent.TogglePunctuation)
+        assertEquals(NiroBoardPage.Alphabet, punctOn.page)
+        assertTrue(punctOn.punctuationLayer)
+
+        val punctRow2 = NiroBoardController.punctRow2.associateBy { it.id }
+        val punctRow3 = NiroBoardController.punctRow3.associateBy { it.id }
+        assertEquals("*", punctRow2.getValue("p_star").insert)
+        assertEquals("^", punctRow2.getValue("p_star").secondary)
+        assertEquals("\"", punctRow2.getValue("p_apos").secondary)
+        assertEquals("|", punctRow3.getValue("p_pipe").insert)
+        assertEquals("≠", punctRow3.getValue("p_eq").secondary)
+
+        val punctOff = NiroBoardController.reducePage(punctOn, NiroBoardEvent.TogglePunctuation)
+        assertFalse(punctOff.punctuationLayer)
+
+        val mathAuto = NiroBoardController.reducePage(punctOn, NiroBoardEvent.ManualToMath("hi", 2))
+        assertEquals(NiroBoardPage.Math(MathCategory.KEYPAD), mathAuto.page)
+        assertFalse(mathAuto.punctuationLayer)
+
+        val fromMathToPunct = NiroBoardController.reducePage(mathAuto, NiroBoardEvent.TogglePunctuation)
+        assertEquals(NiroBoardPage.Alphabet, fromMathToPunct.page)
+        assertTrue(fromMathToPunct.punctuationLayer)
+
+        val manualBackToLetters = NiroBoardController.reducePage(fromMathToPunct, NiroBoardEvent.ManualToAlphabet("hi", 2))
+        assertEquals(NiroBoardPage.Alphabet, manualBackToLetters.page)
+        assertFalse(manualBackToLetters.punctuationLayer)
+    }
+
+    @Test
+    fun structuresFlowToKeypadOnTemplatesAndMathSmartQwertyMappingsAreComplete() {
+        val supKey = MathPalette.keysByCategory.getValue(MathCategory.STRUCTURES).first { it.id == "sup" }
+        val structState = NiroBoardPageState(page = NiroBoardPage.Math(MathCategory.STRUCTURES))
+        val afterTemplate =
+            NiroBoardController.reducePage(
+                structState,
+                NiroBoardEvent.MathKeyInserted(supKey, "\$a\$", 2, "\$a^{}\$", 4),
+            )
+        assertEquals(NiroBoardPage.Math(MathCategory.KEYPAD), afterTemplate.page)
+        assertEquals(MathCategory.KEYPAD, afterTemplate.lastMathCategory)
+
+        val cdotsKey = MathPalette.keysByCategory.getValue(MathCategory.STRUCTURES).first { it.id == "cdots" }
+        val afterNonTemplate =
+            NiroBoardController.reducePage(
+                structState,
+                NiroBoardEvent.MathKeyInserted(cdotsKey, "\$a\$", 2, "\$a\\cdots\$", 9),
+            )
+        assertEquals(NiroBoardPage.Math(MathCategory.STRUCTURES), afterNonTemplate.page)
+
+        for (digitKey in NiroBoardController.qwertyRow1) {
+            assertEquals(null, NiroBoardController.mathSecondaryFor(digitKey.char))
+        }
+        assertEquals("^{}", NiroBoardController.mathSecondaryFor('a')?.insert)
+        assertEquals("_{}", NiroBoardController.mathSecondaryFor('s')?.insert)
+        assertEquals("*", NiroBoardController.mathSecondaryFor('d')?.insert)
+        assertEquals("/", NiroBoardController.mathSecondaryFor('f')?.insert)
+        assertEquals("|", NiroBoardController.mathSecondaryFor('g')?.insert)
+        assertEquals("=", NiroBoardController.mathSecondaryFor('z')?.insert)
+        assertEquals("\\to", NiroBoardController.mathSecondaryFor('x')?.insert)
+        assertEquals("\\{", NiroBoardController.mathSecondaryFor('c')?.insert)
+        assertEquals("\\}", NiroBoardController.mathSecondaryFor('v')?.insert)
+        assertEquals("\\in", NiroBoardController.mathSecondaryFor('n')?.insert)
+        assertEquals("\\varepsilon", NiroBoardController.mathSecondaryFor('m')?.insert)
     }
 }

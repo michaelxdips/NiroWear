@@ -36,6 +36,8 @@ internal sealed interface RenderUnit {
         val language: String?,
         val lines: List<String>,
         val text: String = lines.joinToString("\n"),
+        val isFirstChunk: Boolean = true,
+        val isLastChunk: Boolean = true,
     ) : RenderUnit
 
     data class TableRowUnit(
@@ -80,39 +82,38 @@ internal fun renderUnitsFor(
                 if (!hasMoreLinesThan(block.source, CODE_LINES_PER_ITEM)) {
                     units += RenderUnit.Whole(key, index, block)
                 } else {
-                    block.source.lines().chunked(CODE_LINES_PER_ITEM).forEachIndexed { chunk, part ->
+                    val chunks = block.source.lines().chunked(CODE_LINES_PER_ITEM)
+                    chunks.forEachIndexed { chunk, part ->
                         units +=
                             RenderUnit.CodeChunk(
-                                key = "$key/c$chunk",
+                                key = if (chunk == 0) key else "$key/c$chunk",
                                 blockIndex = index,
                                 language = block.language.takeIf { it.isNotEmpty() && chunk == 0 },
                                 lines = part,
+                                isFirstChunk = chunk == 0,
+                                isLastChunk = chunk == chunks.lastIndex,
                             )
                     }
                 }
             }
 
             is ContentBlock.Table -> {
-                if (block.rows.size <= TABLE_ROWS_PER_ITEM && block.droppedCells == 0) {
+                if (block.rows.isEmpty()) {
+                    // A header-only table still needs its headers drawn.
                     units += RenderUnit.Whole(key, index, block)
                 } else {
-                    if (block.rows.isEmpty()) {
-                        // A header-only table still needs its headers drawn.
-                        units += RenderUnit.Whole(key, index, block)
-                    } else {
-                        block.rows.forEachIndexed { row, cells ->
-                            units +=
-                                RenderUnit.TableRowUnit(
-                                    key = "$key/r$row",
-                                    blockIndex = index,
-                                    headers = block.headers,
-                                    cells = cells,
-                                    rowIndex = row,
-                                    last = row == block.rows.lastIndex,
-                                    // Carried on the last row so the notice is drawn once, after it.
-                                    droppedCells = if (row == block.rows.lastIndex) block.droppedCells else 0,
-                                )
-                        }
+                    block.rows.forEachIndexed { row, cells ->
+                        units +=
+                            RenderUnit.TableRowUnit(
+                                key = if (row == 0) key else "$key/r$row",
+                                blockIndex = index,
+                                headers = block.headers,
+                                cells = cells,
+                                rowIndex = row,
+                                last = row == block.rows.lastIndex,
+                                // Carried on the last row so the notice is drawn once, after it.
+                                droppedCells = if (row == block.rows.lastIndex) block.droppedCells else 0,
+                            )
                     }
                 }
             }

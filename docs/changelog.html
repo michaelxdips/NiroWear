@@ -51,7 +51,7 @@
         <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
           Dark dial
         </button>
-        <a class="btn btn-primary header-install" href="index.html#install">Install v0.4.0</a>
+        <a class="btn btn-primary header-install" href="index.html#install">Install v0.4.2</a>
         <button
           id="menu-toggle"
           class="menu-toggle"
@@ -71,7 +71,7 @@
           <li><a href="index.html#reader">Document Reader</a></li>
           <li><a href="index.html#security">BYOK and Security</a></li>
           <li><a href="index.html#evidence">Verification Evidence</a></li>
-          <li><a href="index.html#install">Install v0.4.0 APK</a></li>
+          <li><a href="index.html#install">Install latest APK</a></li>
         </ul>
       </nav>
     </div>
@@ -84,14 +84,14 @@
           <span class="section-kicker">Release Ledger</span>
           <h1 id="changelog-heading">Every NiroWear release, checksum, and measured change.</h1>
           <p>
-            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.4.0</code> plus <code>main</code> (<code>28aa92b</code>).
+            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.4.2</code>.
           </p>
         </div>
 
         <div class="filter-toolbar">
           <div class="search-field">
             <label for="release-search">Filter releases by version, feature, SHA-256, or test metric</label>
-            <input id="release-search" type="search" placeholder="Search releases (e.g. Math, Keystore, v0.4.0, pairing)" />
+            <input id="release-search" type="search" placeholder="Search releases (e.g. Math, NiroBoard, v0.4.2, pairing)" />
           </div>
 
           <div class="dial-controls" style="justify-content: flex-start;" role="group" aria-label="Filter by release series">
@@ -103,7 +103,7 @@
             <button class="chip-btn" type="button" data-series="0.1" aria-pressed="false">0.1.x</button>
           </div>
 
-          <p id="release-count" class="tnum" aria-live="polite">Showing 15 of 15 recorded releases.</p>
+          <p id="release-count" class="tnum" aria-live="polite">Showing 16 of 16 recorded releases.</p>
         </div>
 
         <div id="release-empty" class="empty-state" hidden>
@@ -113,16 +113,35 @@
         </div>
 
         <div class="release-list">
-          <article class="release-card" data-release-item data-series-group="unreleased">
+          <article class="release-card" data-release-item data-series-group="0.4">
             <div class="release-meta">
-              <h2 class="release-version">Unreleased (on main, 28aa92b)</h2>
-              <span class="release-date tnum">2026-12-03</span>
+              <h2 class="release-version">0.4.2</h2>
+              <span class="release-date tnum">2026-12-06</span>
             </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>25</dd></div>
+              <div><dt>Pre-tag APK</dt><dd>4,484,137 B (unsigned)</dd></div>
+              <div><dt>JVM Tests</dt><dd>411 tests / 61 suites (410 passed, 1 skipped)</dd></div>
+            </dl>
             <ul class="release-bullets">
-              <li>Centered the streaming Stop pill label via a centered Box pill (<code>min 72 x 48 dp</code>), guarded <code>StopButtonCenterTest</code> <code>UiAutomation.clearCache()</code> behind <code>SDK_INT &gt;= 34</code>, and added it to CI <code>SMOKE</code> (PR #158, CI <code>5m7s</code> / <code>5m59s</code>).</li>
-              <li>Added <code>computeMathPaletteMetrics</code> so <code>MathPaletteScreen</code> computes circular chord insets and compact heights dynamically across <code>384 to 480 px</code> round and square Wear OS dials (<code>WatchMetricsTest</code> + <code>384x384</code> <code>wear34_small_qa</code> <code>2/2</code> pass).</li>
-              <li>Added 1-column fallback on <code>Add provider</code> presets for compact dials at <code>&gt;= 1.3x</code> fontScale and screen-size-independent scrolling in <code>ModelSwitcherUiTest</code>.</li>
-              <li>Added <code>MathPaletteUiTest</code> and <code>ModelSwitcherUiTest</code> to CI <code>SMOKE</code>, guarded <code>clearCache()</code> in <code>PairingUiTest</code> / <code>MathPaletteUiTest</code> / <code>ModelSwitcherUiTest</code> for API 33, and verified API 30 (<code>12/12</code>), API 33 (<code>12/12</code>), API 34 (<code>20/20</code>), and API 37 (<code>14/14</code> + <code>ACCESS_LOCAL_NETWORK</code> check) in PR #157.</li>
+              <li>Math pipeline overhaul: promoted <code>```math</code>/<code>```katex</code> and qualified pure-math <code>```latex</code>/<code>```tex</code> fences, added bare <code>\begin{env}</code> display math support, fixed inline currency vs <code>$...$</code> disambiguation, protected <code>NativeMathRenderer</code> with <code>NonCancellable</code> + timeout retry, and batched paragraph inline math with <code>rememberMathList</code>.</li>
+              <li>Expanded JLaTeXMath normalization (<code>′</code>, <code>⪯</code>/<code>≦</code>/<code>≧</code>, <code>rcases</code>, <code>alignat</code>, <code>smallmatrix</code>, <code>\cancel</code>, <code>\tag</code>, sanitized <code>\text{...}</code>) and added <code>\DeclareMathOperator</code> guard.</li>
+              <li>Reliability &amp; Watch UX: standard Wear OS swipe-to-dismiss preserved without <code>WearBackNavigation</code> lint warning, <code>FLAG_KEEP_SCREEN_ON</code> during active composing, guarded <code>ON_PAUSE</code> draft persistence, <code>Voice</code> failure notices, bounded SQLite search snippets, and transactional <code>editAndAdmit</code>/<code>retryAndAdmit</code>.</li>
+            </ul>
+          </article>
+
+          <article class="release-card" data-release-item data-series-group="0.4">
+            <div class="release-meta">
+              <h2 class="release-version">0.4.1</h2>
+              <span class="release-date tnum">2026-12-05</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>24</dd></div>
+              <div><dt>Pre-tag APK</dt><dd>4,418,083 B (unsigned)</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>NiroBoard dual-page QWERTY + Math composer (<code>NiroBoardController</code>, <code>MathPaletteScreen</code>), serialized <code>draftMutex</code> + monotonic <code>turnSeq</code> recovery, and <code>Ask Niro</code> / <code>Tanya Niro</code> heading.</li>
+              <li>Shared <code>MathSpanScanner</code> alignment, reader <code>Stop</code> pill centering, multi-watch <code>WatchMetrics</code> adaptivity (<code>384–480 px</code>), and compact 1-column <code>Add provider</code> fallback at <code>fontScale &gt;= 1.3f</code>.</li>
             </ul>
           </article>
 

@@ -56,6 +56,12 @@ class MathSpanAgreementTest {
                 "    \$\$x\$\$",
                 "~~~\n\$\$x\$\$\n~~~",
                 "hi\r\$\$x\$\$",
+                // Automata pipes, inline letter followers, currency vs negative limits, bare env, math/latex fences:
+                "Because \$|Q| < \\infty\$, \$\$x^2\$\$",
+                "Count \$n\$th, \$0\$s, \$q_0\$nya, \$0^-\$, and Price \$100 (\$x\$).",
+                "f(x) = \\begin{cases}\n1 & x>0 \\\\\n0 & x\\le 0\n\\end{cases}",
+                "```math\nE = mc^2\n```",
+                "```latex\nM = (Q, \\Sigma, \\delta)\n```",
             )
 
         for (input in cases) {
