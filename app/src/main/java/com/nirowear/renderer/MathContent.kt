@@ -56,12 +56,42 @@ fun rememberMath(
 }
 
 @Composable
+fun rememberMathList(content: List<InlineContent>): List<Drawable?> {
+    val px = with(LocalDensity.current) { 18.sp.toPx() }
+    var resolved by remember(content, px) {
+        mutableStateOf(content.map { if (it.math) mathRenderer.cached(it.text, px) else null })
+    }
+    LaunchedEffect(content, px) {
+        if (content.indices.none { content[it].math && resolved[it] == null }) {
+            return@LaunchedEffect
+        }
+        val next = resolved.toMutableList()
+        var changed = false
+        for (i in content.indices) {
+            if (content[i].math && next[i] == null) {
+                val rendered = mathRenderer.render(content[i].text, px)
+                if (rendered != null) {
+                    next[i] = rendered
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            resolved = next.toList()
+        }
+    }
+    return resolved
+}
+
+@Composable
 fun MathContent(
     source: String,
     complete: Boolean,
     depth: Int = 0,
+    preResolvedDrawable: Drawable? = null,
 ) {
-    val drawable = rememberMath(source, complete)
+    val computed = rememberMath(source, complete = complete && preResolvedDrawable == null)
+    val drawable = preResolvedDrawable ?: computed
     // A display inside a list item keeps the item's indentation. The bullet itself is gone — the
     // formula is extracted before the list is parsed — but a flush-left formula under an indented
     // paragraph reads as a different document.
@@ -76,7 +106,9 @@ fun MathContent(
             if (drawable == null) {
                 Text(source, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
             } else {
-                MathCanvas(drawable, source)
+                Box(Modifier.padding(end = 6.dp)) {
+                    MathCanvas(drawable, source)
+                }
             }
         }
     }

@@ -13,7 +13,7 @@ Copyright 2013 The Android Open Source Project
 math/compiler.h:
 Copyright (C) 2017 The Android Open Source Project
 
-AndroidX DataStore 1.2.1 shared-counter native code, Apache License 2.0:
+AndroidX DataStore 1.3.0 shared-counter native code, Apache License 2.0:
 androidx_datastore_core_SharedCounter.cc, shared_counter.cc, shared_counter.h:
 Copyright (C) 2022 The Android Open Source Project
 

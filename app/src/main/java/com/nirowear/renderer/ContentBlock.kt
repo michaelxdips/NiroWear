@@ -27,6 +27,7 @@ sealed interface ContentBlock {
         val marker: String,
         val depth: Int,
         val content: List<InlineContent>,
+        val quoted: Boolean = false,
     ) : ContentBlock
 
     data class Quote(

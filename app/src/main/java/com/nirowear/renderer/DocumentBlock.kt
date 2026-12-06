@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,24 +88,55 @@ private const val MAX_LIST_LEVELS = 4
 // A paragraph direction marker keeps the paragraph's own direction even when
 // every visible character is hidden inside FSI/PDI isolates.
 private fun paragraphDirectionMarker(content: List<InlineContent>): String {
-    for (span in content) {
-        val text = span.text
-        var index = 0
-        while (index < text.length) {
-            val point = text.codePointAt(index)
-            val direction = Character.getDirectionality(point)
-            if (direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
-                direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
-            ) {
-                return "\u200F"
+    fun scan(spans: List<InlineContent>): String? {
+        for (span in spans) {
+            val text = span.text
+            var index = 0
+            while (index < text.length) {
+                val point = text.codePointAt(index)
+                val direction = Character.getDirectionality(point)
+                if (direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT ||
+                    direction == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
+                ) {
+                    return "\u200F"
+                }
+                if (direction == Character.DIRECTIONALITY_LEFT_TO_RIGHT) {
+                    return "\u200E"
+                }
+                index += Character.charCount(point)
             }
-            if (direction == Character.DIRECTIONALITY_LEFT_TO_RIGHT) {
-                return "\u200E"
-            }
-            index += Character.charCount(point)
+        }
+        return null
+    }
+    return scan(content.filter { !it.math && !it.code }) ?: scan(content) ?: ""
+}
+
+private fun encodeLinkDelims(target: String): String {
+    val schemeEnd = target.indexOf("://")
+    if (schemeEnd < 0) return target
+    val afterScheme = schemeEnd + 3
+    val suffixStart =
+        listOf(
+            target.indexOf('/', afterScheme),
+            target.indexOf('?', afterScheme),
+            target.indexOf('#', afterScheme),
+        ).filter { it >= 0 }.minOrNull() ?: return target
+    val prefix = target.take(suffixStart)
+    val suffix = target.substring(suffixStart)
+    val sb = StringBuilder(target.length)
+    sb.append(prefix)
+    for (c in suffix) {
+        when (c) {
+            '[' -> sb.append("%5B")
+            ']' -> sb.append("%5D")
+            '|' -> sb.append("%7C")
+            '^' -> sb.append("%5E")
+            '{' -> sb.append("%7B")
+            '}' -> sb.append("%7D")
+            else -> sb.append(c)
         }
     }
-    return ""
+    return sb.toString()
 }
 
 /**
@@ -115,7 +148,7 @@ private fun paragraphDirectionMarker(content: List<InlineContent>): String {
  */
 internal fun linkHostLabel(target: String): String? =
     try {
-        val uri = java.net.URI(target)
+        val uri = java.net.URI(encodeLinkDelims(target))
         val host = uri.host?.takeIf { it.isNotBlank() }?.lowercase() ?: return null
         if (uri.port != -1) "$host:${uri.port}" else host
     } catch (_: java.net.URISyntaxException) {
@@ -124,7 +157,7 @@ internal fun linkHostLabel(target: String): String? =
 
 internal fun isOpenableLink(target: String): Boolean =
     try {
-        val uri = java.net.URI(target)
+        val uri = java.net.URI(encodeLinkDelims(target))
         val scheme = uri.scheme
         (scheme.equals("https", ignoreCase = true) || scheme.equals("http", ignoreCase = true)) &&
             !uri.host.isNullOrBlank() &&
@@ -154,6 +187,17 @@ internal fun openHttpLink(
 /** Maximum link buttons extracted per paragraph; extra links stay inline in text. */
 private const val MAX_LINK_ACTIONS = 6
 
+private fun Modifier.quoteAccentBar(): Modifier =
+    drawBehind {
+        val barWidth = 2.dp.toPx()
+        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
+        drawRect(
+            color = Color(0xFF99AABB),
+            topLeft = Offset(left, 0f),
+            size = Size(barWidth, size.height),
+        )
+    }.padding(start = 10.dp)
+
 @Composable
 fun DocumentBlock(
     block: ContentBlock,
@@ -172,15 +216,16 @@ fun DocumentBlock(
         }
 
         is ContentBlock.ListEntry -> {
-            // 16dp per level, and a FIXED marker column. 8dp per level with an intrinsic-width marker
-            // put a depth-1 child bullet to the LEFT of its parent's text column (parent text starts at
-            // marker + 6dp ≈ 12dp for "•", the child bullet at 8dp), so nesting read backwards. The
-            // fixed column also lines up an item's continuation paragraph, which carries no marker.
-            // The parser caps the depth at MAX_LIST_LEVELS; the coerce here keeps a block built
-            // elsewhere (tests, restored history) inside the same budget.
             val depthPadding = (block.depth.coerceIn(0, MAX_LIST_LEVELS) * LIST_INDENT_DP).dp
+            val quoteDesc = if (block.quoted) LocalResources.current.getString(R.string.renderer_quote) else null
             Row(
-                modifier = Modifier.padding(start = depthPadding).semantics(mergeDescendants = true) {},
+                modifier =
+                    Modifier
+                        .then(if (block.quoted) Modifier.quoteAccentBar() else Modifier)
+                        .padding(start = depthPadding)
+                        .semantics(mergeDescendants = true) {
+                            if (quoteDesc != null) contentDescription = quoteDesc
+                        },
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
@@ -203,15 +248,7 @@ fun DocumentBlock(
                 Modifier
                     .fillMaxWidth()
                     .semantics(mergeDescendants = true) { contentDescription = quoteLabel }
-                    .drawBehind {
-                        val barWidth = 2.dp.toPx()
-                        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
-                        drawRect(
-                            color = Color(0xFF99AABB),
-                            topLeft = Offset(left, 0f),
-                            size = Size(barWidth, size.height),
-                        )
-                    }.padding(start = 10.dp),
+                    .quoteAccentBar(),
             ) {
                 RichText(block.content, measurer = measurer)
             }
@@ -240,24 +277,20 @@ fun DocumentBlock(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         cells.forEachIndexed { index, cell ->
                             val label = block.headers.getOrNull(index).orEmpty()
-                            // Heading semantics only on the FIRST row's labels. The label is repeated
-                            // per row so a watch reader keeps the column association, but marking
-                            // every repetition as a heading gave TalkBack one heading stop per row.
                             if (label.isNotEmpty()) {
                                 RichText(
                                     label,
-                                    heading =
-                                        if (rowIndex ==
-                                            0
-                                        ) {
-                                            4
-                                        } else {
-                                            null
-                                        },
+                                    heading = 4,
+                                    semanticsHeading = rowIndex == 0,
+                                    textColor = Color(0xFFB8C4D4),
                                     measurer = measurer,
                                 )
                             }
-                            RichText(cell, measurer = measurer)
+                            if (cell.isEmpty()) {
+                                Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
+                            } else {
+                                RichText(cell, measurer = measurer)
+                            }
                         }
                     }
                     // No rule after the LAST row: a trailing rule read as a table that continued below.
@@ -285,60 +318,62 @@ fun DocumentBlock(
     }
 }
 
-/** Draws edge fades and slate cue bars only along directions where [scroll] can pan. */
+/** Draws edge fades, slate cue bars, and gesture exclusion only along directions where [scroll] can pan. */
 internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
-    drawWithCache {
-        val cueColor = Color(0xFF99AABB)
-        val barWidth = 2.dp.toPx()
-        val fadeWidth = 18.dp.toPx().coerceAtMost(size.width / 3f)
-        val insetY = 6.dp.toPx().coerceAtMost(size.height / 4f)
-        val barHeight = (size.height - insetY * 2f).coerceAtLeast(0f)
-        if (fadeWidth <= 0f || barHeight <= 0f) {
-            return@drawWithCache onDrawWithContent { drawContent() }
-        }
-        val rightBrush =
-            Brush.horizontalGradient(
-                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
-                startX = size.width - fadeWidth,
-                endX = size.width,
-            )
-        val leftBrush =
-            Brush.horizontalGradient(
-                colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
-                startX = 0f,
-                endX = fadeWidth,
-            )
-        onDrawWithContent {
-            drawContent()
-            val isRtl = layoutDirection == LayoutDirection.Rtl
-            val hasRightCue = if (isRtl) scroll.canScrollBackward else scroll.canScrollForward
-            val hasLeftCue = if (isRtl) scroll.canScrollForward else scroll.canScrollBackward
-            if (hasRightCue) {
-                drawRect(
-                    brush = rightBrush,
-                    topLeft = Offset(size.width - fadeWidth, 0f),
-                    size = Size(fadeWidth, size.height),
-                )
-                drawRect(
-                    color = cueColor,
-                    topLeft = Offset(size.width - barWidth, insetY),
-                    size = Size(barWidth, barHeight),
-                )
+    this
+        .then(if (scroll.canScrollForward || scroll.canScrollBackward) Modifier.systemGestureExclusion() else Modifier)
+        .drawWithCache {
+            val cueColor = Color(0xFF99AABB)
+            val barWidth = 2.dp.toPx()
+            val fadeWidth = 18.dp.toPx().coerceAtMost(size.width / 3f)
+            val insetY = 6.dp.toPx().coerceAtMost(size.height / 4f)
+            val barHeight = (size.height - insetY * 2f).coerceAtLeast(0f)
+            if (fadeWidth <= 0f || barHeight <= 0f) {
+                return@drawWithCache onDrawWithContent { drawContent() }
             }
-            if (hasLeftCue) {
-                drawRect(
-                    brush = leftBrush,
-                    topLeft = Offset.Zero,
-                    size = Size(fadeWidth, size.height),
+            val rightBrush =
+                Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+                    startX = size.width - fadeWidth,
+                    endX = size.width,
                 )
-                drawRect(
-                    color = cueColor,
-                    topLeft = Offset(0f, insetY),
-                    size = Size(barWidth, barHeight),
+            val leftBrush =
+                Brush.horizontalGradient(
+                    colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                    startX = 0f,
+                    endX = fadeWidth,
                 )
+            onDrawWithContent {
+                drawContent()
+                val isRtl = layoutDirection == LayoutDirection.Rtl
+                val hasRightCue = if (isRtl) scroll.canScrollBackward else scroll.canScrollForward
+                val hasLeftCue = if (isRtl) scroll.canScrollForward else scroll.canScrollBackward
+                if (hasRightCue) {
+                    drawRect(
+                        brush = rightBrush,
+                        topLeft = Offset(size.width - fadeWidth, 0f),
+                        size = Size(fadeWidth, size.height),
+                    )
+                    drawRect(
+                        color = cueColor,
+                        topLeft = Offset(size.width - barWidth, insetY),
+                        size = Size(barWidth, barHeight),
+                    )
+                }
+                if (hasLeftCue) {
+                    drawRect(
+                        brush = leftBrush,
+                        topLeft = Offset.Zero,
+                        size = Size(fadeWidth, size.height),
+                    )
+                    drawRect(
+                        color = cueColor,
+                        topLeft = Offset(0f, insetY),
+                        size = Size(barWidth, barHeight),
+                    )
+                }
             }
         }
-    }
 
 @Composable
 private fun CodeHeaderBar(language: String?) {
@@ -353,9 +388,19 @@ private fun CodeHeaderBar(language: String?) {
 
 /** Renders horizontally scrollable code with edge fades and slate cue bars only along directions that can pan. */
 @Composable
-private fun CodeBlockScrollable(code: String) {
+private fun CodeBlockScrollable(
+    code: String,
+    topPaddingDp: Dp = 6.dp,
+    bottomPaddingDp: Dp = 6.dp,
+) {
     val scroll = rememberScrollState()
-    Box(Modifier.fillMaxWidth().horizontalPanCues(scroll)) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF10141A))
+            .horizontalPanCues(scroll),
+    ) {
         Text(
             code,
             fontFamily = FontFamily.Monospace,
@@ -363,7 +408,12 @@ private fun CodeBlockScrollable(code: String) {
             lineHeight = 20.sp,
             // Horizontal scroll per chunk, not per fence: a 5000-line fence would otherwise
             // put one scroll state and one huge measured node back into a single item.
-            modifier = Modifier.fillMaxWidth().horizontalScroll(scroll).padding(vertical = 6.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scroll)
+                    .padding(horizontal = 8.dp)
+                    .padding(top = topPaddingDp, bottom = bottomPaddingDp),
         )
     }
 }
@@ -386,10 +436,14 @@ internal fun RenderUnitView(
 
         is RenderUnit.CodeChunk -> {
             Column {
-                if (unit.key.endsWith("/c0") && unit.language != null) {
+                if (unit.isFirstChunk && unit.language != null) {
                     CodeHeaderBar(language = unit.language)
                 }
-                CodeBlockScrollable(unit.text)
+                CodeBlockScrollable(
+                    code = unit.text,
+                    topPaddingDp = if (unit.isFirstChunk) 6.dp else 0.dp,
+                    bottomPaddingDp = if (unit.isLastChunk) 6.dp else 0.dp,
+                )
             }
         }
 
@@ -403,18 +457,17 @@ internal fun RenderUnitView(
                         if (label.isNotEmpty()) {
                             RichText(
                                 label,
-                                heading =
-                                    if (unit.rowIndex ==
-                                        0
-                                    ) {
-                                        4
-                                    } else {
-                                        null
-                                    },
+                                heading = 4,
+                                semanticsHeading = unit.rowIndex == 0,
+                                textColor = Color(0xFFB8C4D4),
                                 measurer = measurer,
                             )
                         }
-                        RichText(cell, measurer = measurer)
+                        if (cell.isEmpty()) {
+                            Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
+                        } else {
+                            RichText(cell, measurer = measurer)
+                        }
                     }
                 }
                 // A rule between rows, never after the last: a trailing rule read as a table that
@@ -443,15 +496,9 @@ internal fun RenderUnitView(
 private fun headingFontSize(heading: Int?) =
     when (heading) {
         1 -> 20.sp
-
         2 -> 18.sp
-
-        // 3 and 4 used to share the `else` branch, so an H3 was visually identical to body text
-        // and an H4 differed from it only by weight.
         3 -> 17.sp
-
-        4 -> 15.sp
-
+        4, 5, 6 -> 15.sp
         else -> 16.sp
     }
 
@@ -460,6 +507,8 @@ private fun RichText(
     content: List<InlineContent>,
     modifier: Modifier = Modifier,
     heading: Int? = null,
+    semanticsHeading: Boolean = heading != null,
+    textColor: Color = Color.White,
     measurer: TextMeasurer = rememberTextMeasurer(),
 ) {
     val links = remember(content) { content.mapNotNull { it.link }.filter { isOpenableLink(it) }.distinct() }
@@ -467,16 +516,29 @@ private fun RichText(
     if (content.none { it.math }) {
         if (linkActions) {
             Column(modifier) {
-                InlineRichText(content, emptyList(), heading)
+                InlineRichText(
+                    content,
+                    emptyList(),
+                    heading,
+                    semanticsHeading = semanticsHeading,
+                    textColor = textColor,
+                )
                 LinkActions(links)
             }
             return
         }
-        InlineRichText(content, emptyList(), heading, modifier)
+        InlineRichText(
+            content,
+            emptyList(),
+            heading,
+            modifier,
+            semanticsHeading = semanticsHeading,
+            textColor = textColor,
+        )
         return
     }
     val density = LocalDensity.current
-    val math = content.map { if (it.math) rememberMath(it.text) else null }
+    val math = rememberMathList(content)
     val fallbackSize = headingFontSize(heading)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = with(density) { maxWidth.toPx() }
@@ -490,7 +552,7 @@ private fun RichText(
         // was hoisted onto its own row for nothing. Keying on the drawables recomputes once the real
         // widths exist.
         val wide =
-            remember(content, width, heading, math) {
+            remember(content, width, heading, math, density) {
                 content.indices.filter { index ->
                     content[index].math && (
                         math[index]?.intrinsicWidth?.toFloat()
@@ -510,6 +572,7 @@ private fun RichText(
                                             },
                                     ),
                                     softWrap = false,
+                                    density = density,
                                 ).size.width
                                 .toFloat()
                     ) >
@@ -519,11 +582,11 @@ private fun RichText(
         if (wide.isEmpty()) {
             if (linkActions) {
                 Column {
-                    InlineRichText(content, math, heading)
+                    InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
                     LinkActions(links)
                 }
             } else {
-                InlineRichText(content, math, heading)
+                InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
             }
         } else {
             Column {
@@ -533,15 +596,27 @@ private fun RichText(
                     if (start <
                         index
                     ) {
-                        InlineRichText(content.subList(start, index), math.subList(start, index), heading)
+                        InlineRichText(
+                            content.subList(start, index),
+                            math.subList(start, index),
+                            heading,
+                            semanticsHeading = semanticsHeading,
+                            textColor = textColor,
+                        )
                     }
-                    MathContent(content[index].text, complete = true)
+                    MathContent(content[index].text, complete = true, preResolvedDrawable = math[index])
                     start = index + 1
                 }
                 if (start <
                     content.size
                 ) {
-                    InlineRichText(content.subList(start, content.size), math.subList(start, content.size), heading)
+                    InlineRichText(
+                        content.subList(start, content.size),
+                        math.subList(start, content.size),
+                        heading,
+                        semanticsHeading = semanticsHeading,
+                        textColor = textColor,
+                    )
                 }
                 if (linkActions) LinkActions(links)
             }
@@ -622,6 +697,8 @@ private fun InlineRichText(
     math: List<Drawable?>,
     heading: Int?,
     modifier: Modifier = Modifier,
+    semanticsHeading: Boolean = heading != null,
+    textColor: Color = Color.White,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -697,6 +774,7 @@ private fun InlineRichText(
             }
         }
     val size = headingFontSize(heading)
+    val lineH = (size.value + 6f).sp
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (inline.isNotEmpty()) {
             // Compose foundation text supplies inline native math placeholders.
@@ -704,24 +782,25 @@ private fun InlineRichText(
                 text,
                 modifier =
                     Modifier.fillMaxWidth().semantics {
-                        if (heading != null) {
+                        if (semanticsHeading) {
                             heading()
                         }
                     },
                 inlineContent = inline,
-                style = TextStyle(color = Color.White, fontSize = size, lineHeight = 22.sp),
+                style = TextStyle(color = textColor, fontSize = size, lineHeight = lineH),
             )
         } else {
             Text(
                 text,
+                color = textColor,
                 modifier =
                     Modifier.fillMaxWidth().semantics {
-                        if (heading != null) {
+                        if (semanticsHeading) {
                             heading()
                         }
                     },
                 fontSize = size,
-                lineHeight = 22.sp,
+                lineHeight = lineH,
             )
         }
         val confirmUrl = pendingInlineLink
@@ -749,6 +828,9 @@ private fun InlineRichText(
                 ) {
                     Button(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding =
+                            androidx.compose.foundation.layout
+                                .PaddingValues(horizontal = 8.dp),
                         onClick = {
                             pendingInlineLink = null
                             openHttpLink(context, confirmUrl)?.let {
@@ -760,16 +842,21 @@ private fun InlineRichText(
                             LocalResources.current.getString(R.string.renderer_open_confirm),
                             fontSize = 12.sp,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Button(
+                    androidx.wear.compose.material3.OutlinedButton(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        contentPadding =
+                            androidx.compose.foundation.layout
+                                .PaddingValues(horizontal = 8.dp),
                         onClick = { pendingInlineLink = null },
                     ) {
                         Text(
                             LocalResources.current.getString(R.string.renderer_open_cancel),
                             fontSize = 12.sp,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

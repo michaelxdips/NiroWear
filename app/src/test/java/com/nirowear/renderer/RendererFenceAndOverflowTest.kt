@@ -134,4 +134,147 @@ class RendererFenceAndOverflowTest {
         assertTrue("no table may be built from a quote header over a list delimiter", blocks.size >= 3)
         assertEquals(1, blocks.filterIsInstance<ContentBlock.Table>().single().droppedCells)
     }
+
+    @Test
+    fun tableCellDisplayMathAndCurrencyAndCjkBoundariesParseCleanly() {
+        val tableBlocks =
+            ResponseParser.parse("| Formula | Bracket |\n|---|---|\n| \$\$x^2\$\$ | \\[y^2\\] |\n")
+        val table = tableBlocks.filterIsInstance<ContentBlock.Table>().single()
+        val cell0 = table.rows.single()[0]
+        val cell1 = table.rows.single()[1]
+        assertTrue("Expected $$ formula inside table cell to render as math", cell0.any { it.math && it.text == "x^2" })
+        assertTrue("Expected bracket formula inside table cell to render as math", cell1.any { it.math && it.text == "y^2" })
+
+        val currencyBlocks = ResponseParser.parse("Price \$100 (\$x\$)")
+        val currencyParagraph = currencyBlocks.single() as ContentBlock.Paragraph
+        assertEquals(listOf(InlineContent("Price \$100 ("), InlineContent("x", math = true), InlineContent(")")), currencyParagraph.content)
+
+        val cjkBlocks = ResponseParser.parse("Formula:\\[x^2\\]\n\n公式：\$\$E=mc^2\$\$")
+        val maths = cjkBlocks.filterIsInstance<ContentBlock.Math>().map { it.source }
+        assertEquals(listOf("x^2", "E=mc^2"), maths)
+
+        val quotedList = ResponseParser.parse("> - quoted bullet\n")
+        val entry = quotedList.filterIsInstance<ContentBlock.ListEntry>().single()
+        assertTrue("Quoted list item must preserve quoted = true", entry.quoted)
+    }
+
+    @Test
+    fun largeFenceAndTableExceeding16KbPreserveStreamingFallbackParity() {
+        val largeFence =
+            buildString {
+                append("```kotlin\n")
+                repeat(450) { idx ->
+                    append("val lineNumber$idx = ${idx * 2} // filler text to push past 16384 bytes safely\n")
+                }
+                append("```\n\nTrailing prose after huge fence.\n")
+            }
+        assertTrue(largeFence.length > 16_384)
+        val (midFenceState, _) = ResponseParser.parseIncremental(null, largeFence.substring(0, 17_500))
+        assertTrue("Expected non-null fallback state for >16 KB fence", midFenceState != null)
+        val (_, finalFenceBlocks) = ResponseParser.parseIncremental(midFenceState, largeFence)
+        val codeBlocks = finalFenceBlocks.filterIsInstance<ContentBlock.Code>()
+        assertTrue("Expected split code blocks after >16 KB fence", codeBlocks.size >= 2)
+        assertTrue(codeBlocks.all { it.language == "kotlin" })
+        val allCodeText = codeBlocks.joinToString("\n") { it.source }
+        for (idx in 0 until 450) {
+            assertTrue("Missing val lineNumber$idx in split code output", allCodeText.contains("lineNumber$idx"))
+        }
+        val fenceParagraphs = finalFenceBlocks.filterIsInstance<ContentBlock.Paragraph>().map { text(it.content) }
+        assertTrue("No raw fence backticks may leak into prose", fenceParagraphs.none { it.contains("```") })
+        assertTrue(fenceParagraphs.any { it.contains("Trailing prose after huge fence.") })
+
+        val largeTable =
+            buildString {
+                append("| State | Symbol | Transition |\n|---|---|---|\n")
+                repeat(350) { idx ->
+                    append("| q$idx | sym_$idx | delta(q$idx, a) -> q${idx + 1} extra padding column data |\n")
+                }
+                append("\nAfter large table.\n")
+            }
+        assertTrue(largeTable.length > 16_384)
+        val (midTableState, _) = ResponseParser.parseIncremental(null, largeTable.substring(0, 17_500))
+        assertTrue("Expected non-null fallback state for >16 KB table", midTableState != null)
+        val (_, finalTableBlocks) = ResponseParser.parseIncremental(midTableState, largeTable)
+        val tables = finalTableBlocks.filterIsInstance<ContentBlock.Table>()
+        assertTrue("Expected split tables after >16 KB table", tables.size >= 2)
+        assertTrue(tables.all { it.headers.map(::text) == listOf("State", "Symbol", "Transition") })
+        val allRowsFirstCol = tables.flatMap { it.rows }.map { text(it[0]) }.toSet()
+        for (idx in 0 until 350) {
+            assertTrue("Missing table row q$idx", "q$idx" in allRowsFirstCol)
+        }
+        val tableParagraphs = finalTableBlocks.filterIsInstance<ContentBlock.Paragraph>().map { text(it.content) }
+        assertTrue("No raw pipe lines may leak into prose", tableParagraphs.none { it.contains("| q") })
+        assertTrue(tableParagraphs.any { it.contains("After large table.") })
+    }
+
+    @Test
+    fun fencedLatexMathAndBareEnvsAndAutomataPipesAndInlineFollowersParseCleanly() {
+        val claudeWatchSample =
+            """
+            1. Formal Definition
+
+            ```latex
+            M = (Q, \Sigma, \Gamma, \delta, q_0, Z_0, F)
+            ```
+
+            ```latex
+            \delta(q, x) = \begin{cases}
+            (q_1, a, R) & q = q_0,\ x = a \\
+            (q_{rej}, x, R) & \text{otherwise}
+            \end{cases}
+            ```
+
+            ```latex
+            \documentclass{article}
+            \begin{document}Hello ${'$'}x${'$'} \end{document}
+            ```
+
+            ```latex
+            The energy is ${'$'}E = mc^2${'$'} in prose.
+            ```
+            """.trimIndent()
+        val parsed = ResponseParser.parse(claudeWatchSample)
+        val maths = parsed.filterIsInstance<ContentBlock.Math>()
+        val codes = parsed.filterIsInstance<ContentBlock.Code>()
+        assertEquals("Both pure-math ```latex blocks must promote to Math", 2, maths.size)
+        assertTrue(maths[0].source.contains("M = (Q, \\Sigma"))
+        assertTrue(maths[1].source.contains("\\begin{cases}"))
+        assertEquals("Document snippet and prose-with-inline-$ latex fence must remain Code", 2, codes.size)
+
+        // Automata set cardinality |Q| inside inline math must NOT trip isTableRow:
+        val pipeSwallowGuard =
+            """
+            Because $|Q| < \infty$, we have $$
+            \begin{cases} 1 & x > 0 \\ 0 & x \le 0 \end{cases}
+            $$
+            Next paragraph intact.
+            """.trimIndent()
+        val pipeBlocks = ResponseParser.parse(pipeSwallowGuard)
+        assertTrue(pipeBlocks.any { it is ContentBlock.Math && it.source.contains("\\begin{cases}") })
+        assertTrue(
+            "Next paragraph must never be swallowed",
+            pipeBlocks.filterIsInstance<ContentBlock.Paragraph>().any { text(it.content).contains("Next paragraph intact.") },
+        )
+
+        // Inline followers ($n$th, $0$s, $q_0$nya) and negative limit $0^-$ must all parse cleanly:
+        val inlineSeq = ResponseParser.parse("Check \$n\$th, \$0\$s and \$1\$s, \$q_0\$nya, as x -> \$0^-\$ with \$100 (\$x\$).")
+        val p = inlineSeq.filterIsInstance<ContentBlock.Paragraph>().single()
+        val mathTerms = p.content.filter { it.math }.map { it.text }
+        assertEquals(listOf("n", "0", "1", "q_0", "0^-", "x"), mathTerms)
+
+        // Bare \begin{cases} and \begin{align*} without $$ wrappers:
+        val bareDoc = "Definition:\n\\begin{align*}\nx &= 1 \\\\\ny &= 2\n\\end{align*}\nDone."
+        val bareParsed = ResponseParser.parse(bareDoc)
+        val bareMath = bareParsed.filterIsInstance<ContentBlock.Math>().single()
+        assertTrue(bareMath.source.startsWith("\\begin{align*}") && bareMath.source.endsWith("\\end{align*}"))
+
+        // Inline math containing \begin{bmatrix} stays intact inline:
+        val inlineMatrix = ResponseParser.parse("Single \$\\begin{bmatrix}a\\\\b\\end{bmatrix}\$ done.")
+        val inlineMatrixSpans = (inlineMatrix.single() as ContentBlock.Paragraph).content.filter { it.math }
+        assertEquals(1, inlineMatrixSpans.size)
+
+        // Leading minus sign inside list display math must survive:
+        val listMinus = ResponseParser.parse("- \$\$\n- x^2 + 1\n\$\$")
+        assertEquals("- x^2 + 1", listMinus.filterIsInstance<ContentBlock.Math>().single().source)
+    }
 }

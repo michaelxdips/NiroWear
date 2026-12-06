@@ -194,6 +194,7 @@ private fun validationErrorText(
 @Composable
 fun ProviderScreen(
     initialModelPicker: Boolean = false,
+    initialState: ProviderSettingsState = ProviderSettingsState(),
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -204,7 +205,7 @@ fun ProviderScreen(
     // uses it the same way.
     val resources = androidx.compose.ui.platform.LocalResources.current
     val app = context.applicationContext as NiroApplication
-    val state by app.settings.state.collectAsStateWithLifecycle(initialValue = ProviderSettingsState())
+    val state by app.settings.state.collectAsStateWithLifecycle(initialValue = initialState)
     val scope = rememberCoroutineScope()
     var modelPicker by rememberSaveable { mutableStateOf(initialModelPicker) }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -539,7 +540,11 @@ fun ProviderScreen(
 
     val inFormMode = adding || editId != null
     BackHandler(inFormMode || inPickerMode) {
-        if (inPickerMode) closeModelPicker() else stepBack()
+        when {
+            inPickerMode && pickingProvider -> pickingProvider = false
+            inPickerMode -> closeModelPicker()
+            else -> stepBack()
+        }
     }
 
     /**
@@ -777,8 +782,10 @@ fun ProviderScreen(
             state = listState,
             contentPadding =
                 PaddingValues(
-                    horizontal = metrics.listHorizontalDp,
-                    vertical = metrics.listVerticalDp,
+                    start = metrics.listHorizontalDp,
+                    end = metrics.listHorizontalDp,
+                    top = metrics.listVerticalDp,
+                    bottom = metrics.listVerticalDp + if (metrics.isRound) 44.dp else 0.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -798,7 +805,11 @@ fun ProviderScreen(
                     }
                 Text(
                     title,
-                    modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (metrics.isRound) 16.dp else 0.dp),
+                    textAlign = TextAlign.Center,
                     fontSize = 18.sp,
                 )
             }
@@ -816,10 +827,27 @@ fun ProviderScreen(
                     Text(stringResource(R.string.provider_back))
                 }
             }
+            if (busy) {
+                item {
+                    Text(
+                        stringResource(R.string.provider_working),
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
             val stateError = state.error
             val activePairing = pairing
             if (stateError != null) {
-                item { Text(errorText(stateError) ?: stateError, fontSize = 14.sp) }
+                item {
+                    Text(
+                        errorText(stateError) ?: stateError,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             } else if (inPickerMode) {
                 val active = selectedProfile
                 if (state.profiles.size >= 2) {
@@ -928,8 +956,10 @@ fun ProviderScreen(
                         ) {
                             Text(
                                 "${stringResource(R.string.provider_model_use_manual)}: $typedModel",
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
                                 fontSize = 13.sp,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -940,11 +970,11 @@ fun ProviderScreen(
                         Text(
                             stringResource(R.string.provider_model_loading),
                             fontSize = 13.sp,
-                            color = Color(0xFFB8BDC6),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else if (pickerError.isNotBlank()) {
-                    item { Text(pickerError, fontSize = 13.sp, color = Color(0xFFFFD28A)) }
+                    item { Text(pickerError, fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
                 }
                 val filteredPickerModels =
                     if (typedModel.isEmpty()) {
@@ -988,20 +1018,52 @@ fun ProviderScreen(
                             onClick = applyModel,
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text(id, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) {
+                            Text(
+                                id,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     } else {
                         OutlinedButton(
                             onClick = applyModel,
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text(id, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) {
+                            Text(
+                                id,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             } else if (!adding && editId == null) {
                 // Save lands here (adding=false). The confirmation must survive the mode flip:
                 // keep the same visible result row in list mode so "Saved securely." stays on screen.
                 if (message.isNotBlank()) {
-                    item { Text(message, fontSize = 14.sp, color = Color(0xFFFFD28A)) }
+                    item {
+                        val savedMsg = stringResource(R.string.provider_saved_ok)
+                        val deletedMsg = stringResource(R.string.provider_deleted)
+                        val positive = message == savedMsg || message == deletedMsg
+                        Text(
+                            message,
+                            fontSize = 14.sp,
+                            color =
+                                if (positive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
+                        )
+                    }
                 }
                 if (selectedProfile != null) {
                     item {
@@ -1042,7 +1104,7 @@ fun ProviderScreen(
                                     stringResource(R.string.provider_edit_replace_key),
                                     modifier = Modifier.fillMaxWidth(),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -1093,8 +1155,8 @@ fun ProviderScreen(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-                // Compact 2x2 grid on standard scales; fall back to 1 column on compact dials at >= 1.3x fontScale.
-                val presetColumns = if (metrics.compactChrome && fontScale >= 1.3f) 1 else 2
+                // Compact 2x2 grid on standard scales; fall back to 1 column on compact or >= 1.3x fontScale.
+                val presetColumns = if (fontScale >= 1.3f || (metrics.compactChrome && fontScale >= 1.15f)) 1 else 2
                 items(PRESETS.chunked(presetColumns)) { pair ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1171,7 +1233,12 @@ fun ProviderScreen(
                                 }
                             },
                         ) {
-                            Text(stringResource(R.string.provider_open_on_phone), fontSize = 14.sp)
+                            Text(
+                                stringResource(R.string.provider_open_on_phone),
+                                fontSize = 14.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                         // Drawn from the SAME capability URL the phone page is served from, centered
                         // inside the circular safe area so corners are never bezel-clipped.
@@ -1228,12 +1295,17 @@ fun ProviderScreen(
                             onClick = { stopPairing() },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(stringResource(R.string.provider_cancel_pairing), fontSize = 14.sp)
+                            Text(
+                                stringResource(R.string.provider_cancel_pairing),
+                                fontSize = 14.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                         Text(
                             stringResource(R.string.provider_pairing_hint),
                             fontSize = 13.sp,
-                            color = Color(0xFFB8BDC6),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         // Kept as the last resort and for URL verification on untrusted Wi-Fi.
                         Text(server.url, fontSize = 14.sp, color = Color(0xFFA8C7FA))
@@ -1250,9 +1322,17 @@ fun ProviderScreen(
                             Text(
                                 stringResource(R.string.provider_setup_from_phone),
                                 fontSize = 14.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
                             )
                         }
-                        if (pairingNote.isNotBlank()) Text(pairingNote, fontSize = 13.sp, color = Color(0xFFB8BDC6))
+                        if (pairingNote.isNotBlank()) {
+                            Text(
+                                pairingNote,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (pairingShowWifiAction) {
                             OutlinedButton(
                                 onClick = {
@@ -1262,7 +1342,12 @@ fun ProviderScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(stringResource(R.string.provider_open_wifi_settings), fontSize = 13.sp)
+                                Text(
+                                    stringResource(R.string.provider_open_wifi_settings),
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }
@@ -1297,6 +1382,8 @@ fun ProviderScreen(
                                     },
                                 ),
                                 fontSize = 13.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -1328,7 +1415,7 @@ fun ProviderScreen(
                             Text(
                                 stringResource(R.string.provider_configured_replace),
                                 fontSize = 14.sp,
-                                color = Color(0xFFB8BDC6),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         impliedProviderMismatch(key, type)?.let {
@@ -1342,14 +1429,14 @@ fun ProviderScreen(
                             Text(
                                 stringResource(R.string.provider_key_invalid_chars),
                                 fontSize = 14.sp,
-                                color = Color(0xFFFF9B9B),
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                         if (key.isBlank() && remoteTyping) {
                             Text(
                                 stringResource(R.string.provider_remote_typing),
                                 fontSize = 14.sp,
-                                color = Color(0xFFB8BDC6),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         OutlinedButton(onClick = {
@@ -1359,6 +1446,8 @@ fun ProviderScreen(
                                 stringResource(
                                     if (reveal) R.string.provider_hide_key else R.string.provider_reveal_key,
                                 ),
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }
@@ -1439,17 +1528,51 @@ fun ProviderScreen(
                             formOpJob = job
                         }
                         if (effectiveAllowLanHttp()) withLocalNetworkPermission { runDiscover() } else runDiscover()
-                    }) { Text(stringResource(R.string.provider_discover_models)) }
+                    }) {
+                        Text(
+                            stringResource(R.string.provider_discover_models),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
-                item {
-                    if (message.isNotBlank()) Text(message, fontSize = 14.sp, color = Color(0xFFFFD28A))
+                if (message.isNotBlank()) {
+                    item {
+                        val connectedMsg = stringResource(R.string.provider_connected)
+                        val listedMsg = stringResource(R.string.provider_models_listed)
+                        val keyConfiguredMsg = stringResource(R.string.provider_key_configured)
+                        val presetInfoMsg =
+                            PRESETS.firstOrNull { it.type == type }?.let { stringResource(it.message) }
+                        val msgColor =
+                            when {
+                                message == connectedMsg || message == listedMsg -> {
+                                    MaterialTheme.colorScheme.primary
+                                }
+
+                                message == keyConfiguredMsg || message == presetInfoMsg -> {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+
+                                else -> {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            }
+                        Text(message, fontSize = 14.sp, color = msgColor)
+                    }
                 }
                 if (models.isNotEmpty()) {
                     item {
                         OutlinedButton(
                             onClick = { models = emptyList() },
                             modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.provider_hide_models), fontSize = 13.sp) }
+                        ) {
+                            Text(
+                                stringResource(R.string.provider_hide_models),
+                                fontSize = 13.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
                     }
                 }
                 items(models, key = { it }) { id ->
@@ -1457,7 +1580,14 @@ fun ProviderScreen(
                         model = id
                         validated = false
                         models = emptyList()
-                    }, modifier = Modifier.fillMaxWidth()) { Text(id, fontSize = 14.sp) }
+                    }, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            id,
+                            fontSize = 14.sp,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
                 item {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
@@ -1543,42 +1673,47 @@ fun ProviderScreen(
                     val ready =
                         name.isNotBlank() && base.isNotBlank() && model.isNotBlank() &&
                             (key.isNotBlank() || original != null)
-                    Button(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !busy && ready,
-                        onClick = {
-                            fun runSave() {
-                                formOpJob?.cancel()
-                                lateinit var job: Job
-                                job =
-                                    scope.launch {
-                                        try {
-                                            stopPairing()
-                                            saveProfile()
-                                        } finally {
-                                            if (formOpJob === job) {
-                                                formOpJob = null
-                                                busy = false
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Button(
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !busy && ready,
+                            onClick = {
+                                fun runSave() {
+                                    formOpJob?.cancel()
+                                    lateinit var job: Job
+                                    job =
+                                        scope.launch {
+                                            try {
+                                                stopPairing()
+                                                saveProfile()
+                                            } finally {
+                                                if (formOpJob === job) {
+                                                    formOpJob = null
+                                                    busy = false
+                                                }
                                             }
                                         }
-                                    }
-                                formOpJob = job
-                            }
-                            if (effectiveAllowLanHttp()) withLocalNetworkPermission { runSave() } else runSave()
-                        },
-                    ) {
-                        Text(
-                            stringResource(R.string.provider_save),
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                    if (needsValidation && !validated && ready) {
-                        Text(
-                            stringResource(R.string.provider_not_validated),
-                            fontSize = 13.sp,
-                            color = Color(0xFFB8BDC6),
-                        )
+                                    formOpJob = job
+                                }
+                                if (effectiveAllowLanHttp()) withLocalNetworkPermission { runSave() } else runSave()
+                            },
+                        ) {
+                            Text(
+                                stringResource(R.string.provider_save),
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        if (needsValidation && !validated && ready) {
+                            Text(
+                                stringResource(R.string.provider_not_validated),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 val deleting = edit
@@ -1652,7 +1787,6 @@ fun ProviderScreen(
                     }
                 }
             }
-            if (busy) item { Text(stringResource(R.string.provider_working), fontSize = 14.sp) }
         }
         WatchScrollIndicator(state = listState, isRound = metrics.isRound)
     }
@@ -1674,7 +1808,7 @@ private fun Entry(
         Text(
             label,
             fontSize = 14.sp,
-            color = Color(0xFFB8BDC6),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clearAndSetSemantics {},
         )
         BasicTextField(

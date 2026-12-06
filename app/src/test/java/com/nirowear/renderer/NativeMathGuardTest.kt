@@ -72,18 +72,31 @@ class NativeMathGuardTest {
         val atLimit = "x".repeat(4096)
         assertTrue(NativeMathGuard.isSafe(atLimit))
         assertFalse("4097 characters must be refused", NativeMathGuard.isSafe("x".repeat(4097)))
-        val groups = "{".repeat(128) + "}".repeat(128)
-        assertTrue(NativeMathGuard.isSafe(groups))
+        val flatGroups = "{a}".repeat(512)
+        assertTrue("512 flat groups must remain allowed", NativeMathGuard.isSafe(flatGroups))
         assertFalse(
-            "129 groups must be refused",
-            NativeMathGuard.isSafe("{".repeat(129) + "}".repeat(129)),
+            "513 flat groups must be refused",
+            NativeMathGuard.isSafe("{a}".repeat(513)),
         )
+        val atDepth = "{".repeat(32) + "}".repeat(32)
+        assertTrue("32 nested braces must remain allowed", NativeMathGuard.isSafe(atDepth))
+        assertFalse(
+            "33 nested braces must be refused",
+            NativeMathGuard.isSafe("{".repeat(33) + "}".repeat(33)),
+        )
+        val matrix = """\begin{bmatrix}""" +
+            (1..6).joinToString(""" \\ """) {
+                (1..6).joinToString(" & ") { """\frac{1}{2}""" }
+            } +
+            """\end{bmatrix}"""
+        assertTrue("6x6 fraction matrix must remain allowed", NativeMathGuard.isSafe(matrix))
     }
 
     @Test
     fun refusesUnbalancedGroups() {
         assertFalse(NativeMathGuard.isSafe("\\frac{a}{b"))
         assertFalse(NativeMathGuard.isSafe("a}"))
+        assertFalse(NativeMathGuard.isSafe("\\DeclareMathOperator{\\foo}{foo}"))
         // `\{` is an escaped literal brace: balanced on its own, which is correct — it is not a group.
         assertTrue(NativeMathGuard.isSafe("\\{"))
         assertTrue(NativeMathGuard.isSafe("\\{x\\}"))

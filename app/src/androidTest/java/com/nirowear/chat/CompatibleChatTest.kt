@@ -120,6 +120,7 @@ class CompatibleChatTest {
     @Test fun immediateStopSettlesBeforeAnotherSend() =
         runBlocking {
             var vm: ChatViewModel? = null
+            var id: String? = null
             try {
                 instrumentation.runOnMainSync { vm = ChatViewModel(app) }
                 val chat = vm!!
@@ -137,10 +138,16 @@ class CompatibleChatTest {
                 }
                 withTimeout(3000) { chat.state.first { !it.generating } }
                 assertTrue(chat.state.value.interrupted)
-                assertNull(chat.state.value.conversationId)
+                id = chat.state.value.conversationId
+                assertNotNull(id)
+                val saved = app.database.chats().snapshot(id!!)
+                assertTrue(saved.any { it.role == "USER" && it.rawContent == "Immediate cancellation probe" })
+                assertTrue(saved.any { it.role == "ASSISTANT" && it.status == "STOPPED" })
                 withContext(Dispatchers.Main) { chat.newChat() }
+                assertNull(chat.state.value.conversationId)
                 assertFalse(chat.state.value.generating)
             } finally {
+                id?.let { app.database.chats().deleteConversation(it) }
                 instrumentation.runOnMainSync { vm?.viewModelScope?.cancel() }
             }
         }

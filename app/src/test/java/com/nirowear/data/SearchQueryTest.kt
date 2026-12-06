@@ -73,4 +73,27 @@ class SearchQueryTest {
             extractSearchSnippetPlain("hello   world", listOf(""), maxChars = 80),
         )
     }
+
+    @Test
+    fun snippetPreservesSurrogatePairsWithoutUnpairedCodeUnits() {
+        val emoji = "\uD83D\uDE80"
+        val mathDoubleStruck = "\uD835\uDD4D" // 𝕍
+        val body = "${emoji.repeat(10)}   target_hit   ${mathDoubleStruck.repeat(40)}"
+        val snippet = extractSearchSnippetPlain(body, listOf("target_hit"), maxChars = 28)
+        for (i in snippet.indices) {
+            val ch = snippet[i]
+            if (Character.isHighSurrogate(ch)) {
+                assertTrue(
+                    "High surrogate at index $i must be followed by low surrogate in '$snippet'",
+                    i + 1 < snippet.length && Character.isLowSurrogate(snippet[i + 1]),
+                )
+            }
+            if (Character.isLowSurrogate(ch)) {
+                assertTrue(
+                    "Low surrogate at index $i must be preceded by high surrogate in '$snippet'",
+                    i - 1 >= 0 && Character.isHighSurrogate(snippet[i - 1]),
+                )
+            }
+        }
+    }
 }

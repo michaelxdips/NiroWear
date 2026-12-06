@@ -39,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -259,23 +261,41 @@ class ChatViewModel(
      * rotation, so until process death), and the message was then overwritten by the next
      * conversation open. `retryWhen` keeps the upstream alive and backs off instead.
      */
-    private fun retryingConversations(): Flow<List<Conversation>> =
-        requireDao().conversations().retryHistoryReads(
-            onRetrying = {
-                mutableState.update { it.copy(error = FailureToken.HISTORY_RETRYING) }
-            },
-            onExhausted = {
-                // Bounded on purpose: retrying every few seconds forever is a radio-and-CPU leak
-                // on a watch when the database is genuinely broken. The error stays on screen,
-                // and reopening the app starts a fresh subscription.
-                mutableState.update { it.copy(error = FailureToken.HISTORY_UNREADABLE) }
-            },
-            catchTerminal = true,
-        )
+    private fun retryingConversations(chatsDao: com.nirowear.data.ChatDao = requireDao()): Flow<List<Conversation>> =
+        chatsDao
+            .conversations()
+            .onEach {
+                mutableState.update { current ->
+                    if (current.error == FailureToken.HISTORY_RETRYING ||
+                        current.error == FailureToken.HISTORY_UNREADABLE
+                    ) {
+                        current.copy(error = null)
+                    } else {
+                        current
+                    }
+                }
+            }.retryHistoryReads(
+                onRetrying = {
+                    mutableState.update { it.copy(error = FailureToken.HISTORY_RETRYING) }
+                },
+                onExhausted = {
+                    // Bounded on purpose: retrying every few seconds forever is a radio-and-CPU leak
+                    // on a watch when the database is genuinely broken. The error stays on screen,
+                    // and reopening the app starts a fresh subscription.
+                    mutableState.update { it.copy(error = FailureToken.HISTORY_UNREADABLE) }
+                },
+                catchTerminal = true,
+            )
 
     // Lazy cold Flow: never opens Room on the Main thread during ChatViewModel construction.
-    val conversations: Flow<List<Conversation>> = flow { emitAll(retryingConversations()) }
+    val conversations: Flow<List<Conversation>> =
+        flow {
+            val chatsDao = withContext(Dispatchers.IO) { requireDao() }
+            emitAll(retryingConversations(chatsDao))
+        }
     val messages = MutableStateFlow<List<StoredMessage>>(emptyList())
+    private val mutableDeletingIds = MutableStateFlow<Set<String>>(emptySet())
+    val deletingIds: StateFlow<Set<String>> = mutableDeletingIds.asStateFlow()
     private val liveAnswer = MutableStateFlow<StoredMessage?>(null)
     private val streamingBaseRows = MutableStateFlow<List<StoredMessage>?>(null)
     private var history: Job? = null
@@ -313,6 +333,9 @@ class ChatViewModel(
                     mutableState.update { state -> state.copy(conversationId = it.id) }
                     observe(it.id)
                 }
+                mutableState.update { current ->
+                    if (current.error == FailureToken.HISTORY_UNAVAILABLE) current.copy(error = null) else current
+                }
                 ready.complete(Unit)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -328,7 +351,14 @@ class ChatViewModel(
         // `initFailed` matters here too: a deferred completed exceptionally still reports
         // isCompleted, so this used to pass and then wipe the only diagnostic ("History unavailable")
         // with a fresh empty ChatState while starting an observer that can never deliver.
-        if (initFailed || mutableState.value.generating || mutableState.value.unsaved || !ready.isCompleted) return
+        if (initFailed ||
+            mutableState.value.generating ||
+            mutableState.value.unsaved ||
+            !ready.isCompleted ||
+            id in mutableDeletingIds.value
+        ) {
+            return
+        }
         streamingBaseRows.value = null
         liveAnswer.value = null
         mutableState.update { ChatState(conversationId = id, turnSeq = it.turnSeq) }
@@ -376,8 +406,18 @@ class ChatViewModel(
                         }.collect { rows ->
                             messages.value = rows
                             mutableState.update { current ->
-                                if (current.conversationId == id && current.loadedConversationId != id) {
-                                    current.copy(loadedConversationId = id)
+                                val clearedError =
+                                    if (current.error == FailureToken.HISTORY_RETRYING ||
+                                        current.error == FailureToken.HISTORY_UNREADABLE
+                                    ) {
+                                        null
+                                    } else {
+                                        current.error
+                                    }
+                                if (current.conversationId == id &&
+                                    (current.loadedConversationId != id || clearedError != current.error)
+                                ) {
+                                    current.copy(loadedConversationId = id, error = clearedError)
                                 } else {
                                     current
                                 }
@@ -410,17 +450,27 @@ class ChatViewModel(
                 activeConversationId = mutableState.value.conversationId,
                 targetId = id,
             )
-        if (decision == DeleteDecision.BLOCKED) return
-        if (decision == DeleteDecision.DELETE_AND_CLEAR_ACTIVE) {
-            streamingBaseRows.value = null
-            liveAnswer.value = null
-            history?.cancel()
-            messages.value = emptyList()
-            mutableState.update { ChatState(turnSeq = it.turnSeq) }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { requireDao().deleteConversation(id) }
-                .onFailure { if (it is CancellationException) throw it }
+        if (decision == DeleteDecision.BLOCKED || id in mutableDeletingIds.value) return
+        mutableDeletingIds.update { it + id }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    requireDao().deleteConversation(id)
+                }
+                if (mutableState.value.conversationId == id) {
+                    streamingBaseRows.value = null
+                    liveAnswer.value = null
+                    history?.cancel()
+                    messages.value = emptyList()
+                    mutableState.update { ChatState(turnSeq = it.turnSeq) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.update { it.copy(error = FailureToken.SEND_FAILED) }
+            } finally {
+                mutableDeletingIds.update { it - id }
+            }
         }
     }
 
@@ -429,6 +479,7 @@ class ChatViewModel(
     private val draftMutex = Mutex()
     private var restoredComposer = savedState?.get<Bundle>("composer")?.takeIf { it.containsKey("text") }
     private var composerRevision: String? = null
+    private var lastPersistedDraft: String? = null
     private var composerLoaded = false
     var composerField by mutableStateOf(TextFieldValue())
     var composerBusy by mutableStateOf(false)
@@ -458,6 +509,7 @@ class ChatViewModel(
             val stored = withContext(Dispatchers.IO) { requireDao().composerDraft() }
             val restored = restoredComposer
             composerRevision = stored?.revision
+            lastPersistedDraft = stored?.text.orEmpty()
             composerField =
                 if (restored != null && restored.getString("revision") == composerRevision) {
                     TextFieldValue(
@@ -492,6 +544,7 @@ class ChatViewModel(
         // Once the write starts, publish its revision even if Activity recreation cancels Back.
         withContext(NonCancellable) {
             withContext(Dispatchers.IO) { requireDao().saveComposerDraft(text, revision) }
+            lastPersistedDraft = text
             composerRevision = revision
             if (!keepLive) composerLive = false
         }
@@ -503,6 +556,7 @@ class ChatViewModel(
             draftMutex.withLock {
                 if (!composerLoaded || composerBusy || !composerLive) return@withLock
                 val snapshot = composerField.text
+                if (snapshot == lastPersistedDraft) return@withLock
                 runCatching { saveComposerDraftLocked(snapshot, keepLive = true) }
             }
         }
@@ -510,6 +564,7 @@ class ChatViewModel(
 
     private fun composerCommitted() {
         composerField = TextFieldValue()
+        lastPersistedDraft = ""
         composerLoaded = false
         composerLive = false
     }
@@ -615,40 +670,43 @@ class ChatViewModel(
                     val secret = withContext(Dispatchers.IO) { app.secrets.read(profile.credentialRef) }
                     val conversationId =
                         mutableState.value.conversationId ?: newConversationId ?: error("No conversation")
-                    if (editId != null) {
-                        val firstUserId = chats.firstUserMessageId(conversationId)
-                        if (!chats.tryEdit(conversationId, editId, requireNotNull(editedText))) {
-                            nothingSent = true
-                            throw TurnRefused(FailureToken.MESSAGE_GONE)
-                        }
-                        wrote = true
-                        if (firstUserId == editId) {
-                            runCatching { chats.retitle(conversationId, formatConversationTitle(editedText)) }
-                        }
-                    }
-                    if (retry) {
-                        val userId =
-                            chats.lastUserMessageId(conversationId)
-                                ?: throw TurnRefused(FailureToken.NOTHING_TO_RETRY)
-                        chats.truncate(conversationId, userId)
-                        wrote = true
-                    }
-                    currentCoroutineContext().ensureActive()
                     val newAssistantId =
-                        if (onDraftSaved != null) {
-                            draftMutex.withLock {
-                                withContext(NonCancellable) {
-                                    chats.admit(conversationId, prompt?.trim(), profile, true).also {
-                                        assistantId = it
-                                        composerCommitted()
+                        withContext(NonCancellable) {
+                            when {
+                                editId != null -> {
+                                    chats.editAndAdmit(
+                                        conversationId,
+                                        editId,
+                                        requireNotNull(editedText),
+                                        profile,
+                                    ) ?: run {
+                                        nothingSent = true
+                                        throw TurnRefused(FailureToken.MESSAGE_GONE)
                                     }
                                 }
-                            }
-                        } else {
-                            withContext(NonCancellable) {
-                                chats.admit(conversationId, prompt?.trim(), profile, false).also {
-                                    assistantId = it
+
+                                retry -> {
+                                    chats.retryAndAdmit(conversationId, profile)
+                                        ?: run {
+                                            nothingSent = true
+                                            throw TurnRefused(FailureToken.NOTHING_TO_RETRY)
+                                        }
                                 }
+
+                                onDraftSaved != null -> {
+                                    draftMutex.withLock {
+                                        chats.admit(conversationId, prompt?.trim(), profile, true).also {
+                                            composerCommitted()
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    chats.admit(conversationId, prompt?.trim(), profile, false)
+                                }
+                            }.also {
+                                assistantId = it
+                                if (editId != null || retry) wrote = true
                             }
                         }
                     currentCoroutineContext().ensureActive()
@@ -917,13 +975,25 @@ class ChatViewModel(
                                 } else {
                                     recordFailureWrite()
                                 }
+                            }.onSuccess {
+                                if (mutableState.value.conversationId == null) {
+                                    mutableState.update { it.copy(conversationId = recordingId) }
+                                    observe(recordingId)
+                                }
                             }
                         }
-                        // Publish the finalized row BEFORE unfreezing streamingBaseRows so the UI
-                        // never flashes blank or stale STREAMING status while Room delivers the commit;
-                        // observe() clears liveAnswer once Room emits the matching persisted row.
-                        liveAnswer.value =
+                        // Publish the finalized row synchronously BEFORE clearing streamingBaseRows so
+                        // `messages` already reflects the terminal status/error on the same commit.
+                        val frozen = streamingBaseRows.value
+                        val finalized =
                             liveAnswer.value?.copy(rawContent = finalText, status = terminal, error = failure)
+                        liveAnswer.value = finalized
+                        if (frozen != null &&
+                            finalized != null &&
+                            frozen.firstOrNull()?.conversationId == finalized.conversationId
+                        ) {
+                            messages.value = mergeLiveMessage(frozen, finalized, finalized.conversationId)
+                        }
                         streamingBaseRows.value = null
                         if (generation === streamJob) generation = null
                         mutableState.update {

@@ -1,5 +1,6 @@
 package com.nirowear.data
 
+import android.os.CancellationSignal
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -12,6 +13,7 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
@@ -103,27 +105,36 @@ data class SearchHit(
 fun ChatDatabase.searchMessages(
     input: String,
     limit: Int = 40,
+    cancellationSignal: CancellationSignal? = null,
 ): List<SearchHit> {
     val terms = likeTerms(input)
     if (terms.isEmpty()) return emptyList()
     val plainTerms = unescapeLikeTerms(terms)
+    val anchorTerm = plainTerms.firstOrNull().orEmpty()
     val where = terms.joinToString(" AND ") { "rawContent LIKE ? ESCAPE '\\'" }
-    val args = terms.map { "%$it%" }
+    // Bound each cell in SQLite before crossing Android's 2 MB CursorWindow so a single >2 MB row
+    // cannot throw SQLiteBlobTooBigException and wipe all matching search results.
+    val sql =
+        "SELECT id, conversationId, role, " +
+            "CASE WHEN length(rawContent) <= 8192 THEN rawContent " +
+            "ELSE substr(rawContent, max(1, instr(lower(rawContent), lower(?)) - 200), 600) END, " +
+            "CASE WHEN length(rawContent) > 8192 AND instr(lower(rawContent), lower(?)) > 201 THEN 1 ELSE 0 END " +
+            "FROM messages WHERE $where ORDER BY id DESC LIMIT ?"
+    val bindArgs = (listOf(anchorTerm, anchorTerm) + terms.map { "%$it%" } + limit.toString()).toTypedArray<Any>()
     return runCatching<List<SearchHit>> {
         openHelper.readableDatabase
-            .query(
-                "SELECT id, conversationId, role, rawContent FROM messages WHERE $where " +
-                    "ORDER BY id DESC LIMIT ?",
-                (args + limit.toString()).toTypedArray(),
-            ).use { cursor ->
+            .query(SimpleSQLiteQuery(sql, bindArgs), cancellationSignal)
+            .use { cursor ->
                 val hits = mutableListOf<SearchHit>()
                 while (cursor.moveToNext()) {
+                    val snippet = extractSearchSnippetPlain(cursor.getString(3), plainTerms)
+                    val leadingTruncated = cursor.getInt(4) == 1 && !snippet.startsWith("…")
                     hits +=
                         SearchHit(
                             cursor.getLong(0),
                             cursor.getString(1),
                             cursor.getString(2),
-                            extractSearchSnippetPlain(cursor.getString(3), plainTerms),
+                            if (leadingTruncated && snippet.isNotEmpty()) "…$snippet" else snippet,
                         )
                 }
                 hits
@@ -371,6 +382,55 @@ interface ChatDao {
         text: String,
     ) {
         require(tryEdit(conversationId, id, text)) { "Not a user message in this conversation" }
+    }
+
+    @Transaction
+    suspend fun editAndAdmit(
+        conversationId: String,
+        editId: Long,
+        editedText: String,
+        profile: com.nirowear.provider.ProviderProfile,
+        now: Long = System.currentTimeMillis(),
+    ): Long? {
+        val firstUserId = firstUserMessageId(conversationId)
+        if (!tryEdit(conversationId, editId, editedText)) return null
+        if (firstUserId == editId) {
+            retitle(conversationId, formatConversationTitle(editedText))
+        }
+        touch(conversationId, now)
+        return insertMessage(
+            StoredMessage(
+                conversationId = conversationId,
+                role = "ASSISTANT",
+                rawContent = "",
+                status = "STREAMING",
+                providerProfileId = profile.id,
+                providerLabel = profile.displayName,
+                modelId = profile.selectedModelId,
+            ),
+        )
+    }
+
+    @Transaction
+    suspend fun retryAndAdmit(
+        conversationId: String,
+        profile: com.nirowear.provider.ProviderProfile,
+        now: Long = System.currentTimeMillis(),
+    ): Long? {
+        val userId = lastUserMessageId(conversationId) ?: return null
+        truncate(conversationId, userId)
+        touch(conversationId, now)
+        return insertMessage(
+            StoredMessage(
+                conversationId = conversationId,
+                role = "ASSISTANT",
+                rawContent = "",
+                status = "STREAMING",
+                providerProfileId = profile.id,
+                providerLabel = profile.displayName,
+                modelId = profile.selectedModelId,
+            ),
+        )
     }
 
     @Transaction

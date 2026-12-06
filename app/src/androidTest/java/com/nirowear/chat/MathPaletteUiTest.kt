@@ -188,12 +188,10 @@ class MathPaletteUiTest {
             clickTag("niroboard_key_alpha")
             awaitContent("α|")
 
-            // Pick Struct -> insert a/b -> enters TeX mode; fill 1 and 2 -> scaled preview + Undo
+            // Pick Struct -> insert a/b -> auto-flows to KEYPAD in TeX mode; fill 1 and 2 -> scaled preview + Undo
             clickTag("niroboard_cat_pick")
             clickTag("niroboard_cat_structures")
             clickTag("niroboard_key_frac")
-            clickTag("niroboard_cat_pick")
-            clickTag("niroboard_cat_keypad")
             clickTag("niroboard_key_1")
             clickTag("niroboard_next_slot")
             clickTag("niroboard_key_2")

@@ -70,8 +70,11 @@ object ResponseParser {
                                 if (found) {
                                     val raw = scanner.getSource(contentStart, end).content
                                     val source = if (dollar) raw else raw.trim()
+                                    val nextChar = if (scanner.hasNext()) scanner.peek() else '\u0000'
+                                    val validFollower = !scanner.hasNext() || !nextChar.isDigit()
+                                    val currencyOpenSep = MathSpanScanner.isCurrencyOpenSpan(raw)
                                     if (source.isNotBlank() &&
-                                        (!dollar || (!raw.last().isWhitespace() && !scanner.peek().isDigit()))
+                                        (!dollar || (!raw.last().isWhitespace() && validFollower && !currencyOpenSep))
                                     ) {
                                         return@InlineContentParser ParsedInline.of(
                                             MathInline(source),
@@ -338,11 +341,24 @@ object ResponseParser {
      * ponytail: two pipes is a heuristic; a prose line carrying two pipes would also keep its dollars
      * inline. Lossless, so the ceiling is display quality only.
      */
-    private fun isTableRow(line: String): Boolean {
-        if (line.indexOf('|') < 0) return false
-        val start = leadingSpaceCount(line)
-        if (start < line.length && line[start] == '|') return true
-        return line.count { it == '|' } >= 2
+    private fun isTableRow(line: String): Boolean = MathSpanScanner.isTableRow(line)
+
+    private fun stripLeadingQuoteMarkers(line: String): String {
+        var i = 0
+        while (i < line.length) {
+            var cursor = i
+            var spaces = 0
+            while (cursor < line.length && line[cursor] == ' ' && spaces < 3) {
+                cursor++
+                spaces++
+            }
+            if (cursor < line.length && line[cursor] == '>') {
+                i = if (cursor + 1 < line.length && line[cursor + 1] == ' ') cursor + 2 else cursor + 1
+            } else {
+                break
+            }
+        }
+        return if (i == 0) line else line.substring(i)
     }
 
     /**
@@ -560,6 +576,7 @@ object ResponseParser {
     private fun needsPreScan(source: String): Boolean {
         if (source.indexOf("$$") >= 0 ||
             source.indexOf("\\[") >= 0 ||
+            source.indexOf("\\begin{") >= 0 ||
             source.indexOf("```") >= 0 ||
             source.indexOf("~~~") >= 0
         ) {
@@ -632,6 +649,8 @@ object ResponseParser {
         val markdown = StringBuilder()
         var math: StringBuilder? = null
         var closing = ""
+        var mathEnv: String? = null
+        var mathEnvDepth = 0
         var fence: Char? = null
         var fenceLength = 0
         var fenceNested = false
@@ -691,13 +710,21 @@ object ResponseParser {
             fenceLines.clear()
         }
 
-        fun flush() {
+        fun flush(unclosedTrailingFence: Boolean = false) {
             // An unclosed fence has no close to decide on; replay raw so streaming code
             // stays visible and the library parses any containers natively.
             for (index in fenceLines.indices) markdown.appendLine(fenceLines[index])
             fenceLines.clear()
             val rendered = markdown.toString()
-            appendBlocks(parser.parse(rendered), blocks, scanTableOverflow(rendered))
+            val doc = parser.parse(rendered)
+            val unclosedNode = if (unclosedTrailingFence) findLastFencedCodeBlock(doc) else null
+            appendBlocks(
+                node = doc,
+                out = blocks,
+                dropped = scanTableOverflow(rendered),
+                allowIncompleteDisplayMath = allowIncompleteDisplayMath,
+                unclosedFenceNode = unclosedNode,
+            )
             markdown.clear()
         }
 
@@ -723,12 +750,41 @@ object ResponseParser {
                     // A quoted display's continuation line still carries "> "; strip exactly the
                     // prefix the block was opened behind, so the equation reads "x + y" and not
                     // "> x + y" (which typeset as literal greater-than glyphs).
-                    val body =
-                        if (mathContainer.isNotEmpty() && rest.startsWith(mathContainer)) {
-                            rest.substring(mathContainer.length)
+                    val body = if (mathOpenedOnCurrentLine) rest else stripQuoteContinuation(rest, mathContainer)
+                    if (mathEnv != null) {
+                        val activeEnv = mathEnv
+                        val (envCloseEnd, nextEnvDepth) =
+                            MathSpanScanner.scanBareEnvLine(body, activeEnv, mathEnvDepth, 0)
+                        if (envCloseEnd < 0) {
+                            mathEnvDepth = nextEnvDepth
+                            if (!allowIncompleteDisplayMath && mathRawLines.isNotEmpty() && !mathOpenedOnCurrentLine) {
+                                mathRawLines += rest
+                            }
+                            mathOpenedOnCurrentLine = false
+                            mathPrefix = ""
+                            open.append(body).append('\n')
+                            rest = null
                         } else {
-                            rest
+                            if (!allowIncompleteDisplayMath) {
+                                pendingMathBefore?.takeIf { it.isNotBlank() }?.let { markdown.appendLine(it) }
+                                pendingMathBefore = null
+                                mathRawLines.clear()
+                                flush()
+                            }
+                            open.append(body, 0, envCloseEnd)
+                            val closed = open.toString().trim()
+                            if (closed.isNotEmpty()) blocks += ContentBlock.Math(closed, true, mathDepth)
+                            math = null
+                            mathEnv = null
+                            mathEnvDepth = 0
+                            val carryPrefix = if (mathContainer.contains('>')) mathContainer else ""
+                            mathContainer = ""
+                            rest = carryPrefix + body.substring(envCloseEnd)
+                            mathPrefix = ""
+                            if (rest.isBlank()) rest = null
                         }
+                        continue
+                    }
                     val index = closingIndex(body, closing, 0)
                     if (index < 0) {
                         // Every consumed line is newline-terminated so an unfinished display keeps
@@ -755,8 +811,9 @@ object ResponseParser {
                         val closed = open.toString().trim()
                         if (closed.isNotEmpty()) blocks += ContentBlock.Math(closed, true, mathDepth)
                         math = null
+                        val carryPrefix = if (mathContainer.contains('>')) mathContainer else ""
                         mathContainer = ""
-                        rest = mathPrefix + body.substring(index + closing.length)
+                        rest = carryPrefix + body.substring(index + closing.length)
                         mathPrefix = ""
                         if (rest.isBlank()) rest = null
                     }
@@ -777,7 +834,7 @@ object ResponseParser {
                 if (!inFence) {
                     val markerIndent =
                         listMarkerContentIndent(
-                            rest,
+                            stripLeadingQuoteMarkers(rest),
                             // Inside a list a marker may sit at any depth; only a top-level marker is
                             // limited to three columns (four is an indented code block there).
                             maxLeading = if (listContentIndent > 0) Int.MAX_VALUE else 3,
@@ -857,58 +914,99 @@ object ResponseParser {
                     if (listContentIndent > 0) (contentLeading - listContentIndent).coerceAtLeast(0) else contentLeading
                 val indented =
                     relativeIndent >= 4 || rest.startsWith('\t') || container.startsWith('\t')
-                var opening =
+                val bareAtStart =
+                    if (fence == null && !indented) {
+                        MathSpanScanner.matchBareEnvOpener(container, trimStart)
+                    } else {
+                        null
+                    }
+                val opening =
                     when {
                         fence != null -> null
                         indented -> null
+                        bareAtStart != null -> null
                         container.startsWith("\\[", trimStart) -> "\\[" to "\\]"
                         container.startsWith("$$", trimStart) -> "$$" to "$$"
                         else -> null
                     }
-                if (opening == null && fence == null && !indented && !isTableRow(container)) {
-                    // Mid-line `$$` or `\[` preceded by whitespace opens display math; glued to a word
-                    // (`a$$x$$b`) both dollars stay literal, like currency.
+                if (opening == null && bareAtStart != null && fence == null && !indented && !isTableRow(container)) {
+                    val (envName, openerEnd) = bareAtStart
+                    if (allowIncompleteDisplayMath) {
+                        flush()
+                    } else {
+                        mathReplayDedent = mathDedent
+                        pendingMathBefore = null
+                        mathOpenedOnCurrentLine = true
+                        mathRawLines.clear()
+                        mathRawLines += rest
+                    }
+                    closing = ""
+                    mathEnv = envName
+                    mathEnvDepth = 1
+                    math = StringBuilder().append(container, trimStart, openerEnd)
+                    mathPrefix = rest.substring(0, rest.length - container.length)
+                    mathContainer = mathPrefix
+                    mathDedent = listContentIndent
+                    mathDepth =
+                        if (listContentIndent > 0) ((listContentIndent / 2) - 1).coerceIn(0, MAX_LIST_DEPTH) else 0
+                    mathOpenedOnCurrentLine = true
+                    rest = container.substring(openerEnd)
+                    continue
+                }
+                if (opening == null && bareAtStart == null && fence == null && !indented && !isTableRow(container)) {
+                    // Mid-line `$$`, `\[`, or `\begin{env}` preceded by a non-alphanumeric boundary
+                    // opens display math; glued to a word (`a$$x$$b`) stays literal.
                     val midMatch = findMidlineDisplay(container)
                     if (midMatch != null) {
-                        var (mid, delimPair) = midMatch
+                        var activeMid: MidlineOpener = midMatch
                         val prefix = rest.substring(0, rest.length - container.length)
-                        // The prose before the opener belongs to the answer. This used to be thrown
-                        // away: "The area is $$A=\pi r^2$$ where r" lost "The area is" entirely,
-                        // because flush() only emits what was already buffered and the current line
-                        // had not been appended yet.
-                        val before = prefix + container.substring(0, mid)
-                        // The whole rest of the line is consumed HERE, in one left-to-right pass. It
-                        // used to hand the remainder back to the line loop (`rest = …substring(…)`),
-                        // which re-sliced the tail and rescanned it for the next opener for every pair:
-                        // a line of n pairs copied O(n²) characters. Each character is now copied
-                        // once, into the segment it belongs to.
-                        closing = delimPair.second
+                        val before = prefix + container.substring(0, activeMid.index)
+                        closing = activeMid.closeToken
                         mathPrefix = prefix
                         mathContainer = prefix
-                        // A mid-line display is TOP-LEVEL prose. Reusing the previous display's level
-                        // indented a top-level formula as if it sat inside a list, and a stale dedent
-                        // kept stripping the following lines' indentation.
-                        mathDepth = 0
-                        mathDedent = 0
+                        val itemDepth =
+                            if (listContentIndent > 0) ((listContentIndent / 2) - 1).coerceIn(0, MAX_LIST_DEPTH) else 0
+                        mathDepth = itemDepth
+                        mathDedent = listContentIndent
                         math = null
-                        var cursor = mid + delimPair.first.length
-                        var pairMid = mid
+                        mathEnv = null
+                        mathEnvDepth = 0
+                        var cursor = activeMid.openEnd
+                        var pairMid = activeMid.index
                         var firstMidlinePair = true
                         var pendingProse = ""
                         while (true) {
-                            val close = closingIndex(container, delimPair.second, cursor)
-                            if (close < 0) {
+                            val envName = activeMid.bareEnv
+                            val closeStart: Int
+                            val closeEnd: Int
+                            val nextEnvDepth: Int
+                            if (envName != null) {
+                                val (endIdx, depthAfter) =
+                                    MathSpanScanner.scanBareEnvLine(
+                                        container,
+                                        envName,
+                                        1,
+                                        cursor,
+                                    )
+                                closeStart = endIdx
+                                closeEnd = endIdx
+                                nextEnvDepth = depthAfter
+                            } else {
+                                val idx = closingIndex(container, activeMid.closeToken, cursor)
+                                closeStart = idx
+                                closeEnd = if (idx >= 0) idx + activeMid.closeToken.length else -1
+                                nextEnvDepth = 0
+                            }
+                            if (closeStart < 0) {
                                 if (allowIncompleteDisplayMath) {
                                     if (firstMidlinePair) {
                                         if (before.isNotBlank()) markdown.appendLine(before)
                                     } else if (pendingProse.isNotBlank()) {
                                         markdown.appendLine(prefix + pendingProse)
                                     }
-                                    // Flush preceding prose before entering multi-line math so block order is preserved,
-                                    // and keep the line break when inline tail text starts on the opener line.
                                     flush()
                                 } else {
-                                    mathReplayDedent = 0
+                                    mathReplayDedent = listContentIndent
                                     pendingMathBefore =
                                         when {
                                             firstMidlinePair -> before
@@ -919,10 +1017,13 @@ object ResponseParser {
                                     mathRawLines.clear()
                                     mathRawLines += container.substring(pairMid)
                                 }
+                                mathEnv = envName
+                                mathEnvDepth = nextEnvDepth
                                 math =
                                     StringBuilder().apply {
+                                        if (envName != null) append(activeMid.openToken)
                                         append(container, cursor, container.length)
-                                        if (cursor < container.length) append('\n')
+                                        if (envName != null || cursor < container.length) append('\n')
                                     }
                                 break
                             }
@@ -933,26 +1034,27 @@ object ResponseParser {
                             }
                             firstMidlinePair = false
                             pendingProse = ""
-                            // Flush first so the buffered prose keeps its place above the formula.
                             flush()
-                            val formula = container.substring(cursor, close).trim()
-                            // An EMPTY formula is not content (see the block-level branch below).
-                            if (formula.isNotEmpty()) blocks += ContentBlock.Math(formula, true, 0)
-                            val closeEnd = close + delimPair.second.length
+                            val formula =
+                                if (envName != null) {
+                                    (activeMid.openToken + container.substring(cursor, closeEnd)).trim()
+                                } else {
+                                    container.substring(cursor, closeStart).trim()
+                                }
+                            if (formula.isNotEmpty()) blocks += ContentBlock.Math(formula, true, itemDepth)
                             val nextMatch = findMidlineDisplay(container, closeEnd)
-                            val proseEnd = nextMatch?.first ?: container.length
+                            val proseEnd = nextMatch?.index ?: container.length
                             val prose = container.substring(closeEnd, proseEnd)
                             if (nextMatch == null) {
-                                // The line prefix is re-attached so prose after a formula inside a quote
-                                // stays in that quote, exactly as the replayed remainder did before.
-                                if (prose.isNotBlank()) markdown.appendLine(prefix + prose)
+                                val carryPrefix = if (prefix.contains('>')) prefix else ""
+                                if (prose.isNotBlank()) markdown.appendLine(carryPrefix + prose)
                                 break
                             }
                             pendingProse = prose
-                            delimPair = nextMatch.second
-                            closing = delimPair.second
-                            pairMid = nextMatch.first
-                            cursor = nextMatch.first + delimPair.first.length
+                            activeMid = nextMatch
+                            closing = activeMid.closeToken
+                            pairMid = activeMid.index
+                            cursor = activeMid.openEnd
                         }
                         rest = null
                         continue
@@ -968,13 +1070,14 @@ object ResponseParser {
                         fenceLines.add(rest)
                         if (fence == null) replayFence()
                     } else {
-                        // Outside a fence the raw line is fed so quotes and lists survive. After a
-                        // display math inside a list item the list's container context is gone
-                        // (flush() ends the chunk), so a four-column-indented continuation line is
-                        // parsed in a fresh document, where four columns mean an INDENTED CODE BLOCK:
-                        // "- a / - b / $$x$$ / tail" rendered `tail` as monospace code. Strip the
-                        // item's content indent for as long as that list context is current.
-                        markdown.appendLine(dedentAfterMath(rest))
+                        val prefix = rest.substring(0, rest.length - container.length)
+                        val lineOut =
+                            if (!indented && isTableRow(container)) {
+                                prefix + rewriteTableCellMath(container)
+                            } else {
+                                rest
+                            }
+                        markdown.appendLine(dedentAfterMath(lineOut))
                     }
                     rest = null
                 } else {
@@ -988,15 +1091,14 @@ object ResponseParser {
                         mathRawLines += rest
                     }
                     closing = opening.second
+                    mathEnv = null
+                    mathEnvDepth = 0
                     math = StringBuilder()
                     mathPrefix = rest.substring(0, rest.length - container.length)
                     mathContainer = mathPrefix
-                    // Remember that this math split the document inside a list, so what follows can be
-                    // measured without the item's indent.
                     mathDedent = listContentIndent
-                    // A list marker's content indent is 2 columns at the first level, 4 at the second
-                    // (a wide ordered marker like "10. " is 4 too, so this is a best-effort level).
-                    mathDepth = if (listContentIndent > 0) ((listContentIndent / 2) - 1).coerceIn(0, 4) else 0
+                    mathDepth =
+                        if (listContentIndent > 0) ((listContentIndent / 2) - 1).coerceIn(0, MAX_LIST_DEPTH) else 0
                     rest = container.substring(trimStart + opening.first.length)
                 }
             }
@@ -1021,7 +1123,7 @@ object ResponseParser {
                 if (partial.isNotBlank()) blocks += ContentBlock.Math(partial, false, mathDepth)
             }
         } else {
-            flush()
+            flush(unclosedTrailingFence = fence != null)
         }
         return blocks
     }
@@ -1034,6 +1136,7 @@ object ResponseParser {
         val prefix: String,
         val prefixBlocks: List<ContentBlock>,
         val forcedStreamingSplit: Boolean = false,
+        val restPrefix: String = "",
     )
 
     /** CommonMark Type 1-5 HTML block openers that may span blank lines (`<textarea>`, `<?`, `<!`, etc.). */
@@ -1109,6 +1212,7 @@ object ResponseParser {
     private fun hasBlockSpanningMarker(text: String): Boolean =
         text.contains("$$") ||
             text.contains("\\[") ||
+            text.contains("\\begin{") ||
             text.contains("```") ||
             text.contains("~~~") ||
             text.indexOf('<') >= 0
@@ -1138,31 +1242,45 @@ object ResponseParser {
             } else {
                 null
             }
-        val tail = if (base != null) normalized.substring(base.prefix.length) else normalized
+        val rawTail = if (base != null) normalized.substring(base.prefix.length) else normalized
+        val baseRestPrefix = base?.restPrefix.orEmpty()
+        val tail = if (baseRestPrefix.isNotEmpty()) baseRestPrefix + rawTail else rawTail
         // `base.prefix` was already verified free of reference definitions and ends with '\n', so a
         // reference definition can only appear in `tail`. If one appears anywhere, re-parse in full.
         if (tail.indexOf("]:") >= 0 && containsReferenceDef(tail)) {
             return null to parseNormalized(normalized)
         }
         val tailCut = findSafePrefixCut(tail)
-        if (tailCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+        val rawTailAdvance = tailCut - baseRestPrefix.length
+        if (tailCut > baseRestPrefix.length && rawTailAdvance >= MIN_INCREMENTAL_ADVANCE_CHARS) {
             val addedPrefix = tail.substring(0, tailCut)
             val rest = tail.substring(tailCut)
             val addedBlocks = parseNormalized(addedPrefix)
-            val nextPrefix = if (base != null) base.prefix + addedPrefix else addedPrefix
+            val nextPrefix =
+                if (base != null) base.prefix + rawTail.substring(0, rawTailAdvance) else addedPrefix
             val nextBlocks = if (base != null) base.prefixBlocks + addedBlocks else addedBlocks
             return IncrementalParseState(nextPrefix, nextBlocks) to (nextBlocks + parseNormalized(rest))
         }
         if (tail.length > MAX_INCREMENTAL_TAIL_CHARS) {
-            val fallbackCut = findStreamingFallbackCut(tail)
-            if (fallbackCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
-                val addedPrefix = tail.substring(0, fallbackCut)
-                val rest = tail.substring(fallbackCut)
+            val fallback = findStreamingFallbackCut(tail)
+            val fallbackRawAdvance = fallback.cut - baseRestPrefix.length
+            if (fallback.cut > baseRestPrefix.length && fallbackRawAdvance >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                val addedPrefix = tail.substring(0, fallback.cut) + fallback.prefixSuffix
+                val rest = fallback.restPrefix + tail.substring(fallback.cut)
                 val addedBlocks = parseNormalized(addedPrefix)
-                val nextPrefix = if (base != null) base.prefix + addedPrefix else addedPrefix
+                val nextPrefix =
+                    if (base != null) {
+                        base.prefix + rawTail.substring(0, fallbackRawAdvance)
+                    } else {
+                        rawTail.substring(0, fallbackRawAdvance)
+                    }
                 val nextBlocks = if (base != null) base.prefixBlocks + addedBlocks else addedBlocks
-                return IncrementalParseState(nextPrefix, nextBlocks, forcedStreamingSplit = true) to
-                    (nextBlocks + parseNormalized(rest))
+                return IncrementalParseState(
+                    nextPrefix,
+                    nextBlocks,
+                    forcedStreamingSplit = true,
+                    restPrefix = fallback.restPrefix,
+                ) to (nextBlocks + parseNormalized(rest))
             }
         }
         if (base != null) {
@@ -1171,13 +1289,177 @@ object ResponseParser {
         return null to parseNormalized(normalized)
     }
 
-    private fun findStreamingFallbackCut(tail: String): Int {
+    private data class StreamingFallbackCut(
+        val cut: Int,
+        val prefixSuffix: String = "",
+        val restPrefix: String = "",
+    )
+
+    private fun findStreamingFallbackCut(tail: String): StreamingFallbackCut {
         val searchEnd = (tail.length - STREAMING_TAIL_KEEP_CHARS).coerceAtLeast(MIN_INCREMENTAL_ADVANCE_CHARS)
+        var lineStart = 0
+        var lastSafeNlCut = -1
+        var lastFenceCut = -1
+        var fenceLineOffset = 0
+        var lastTableCut = -1
+        var fenceChar: Char? = null
+        var fenceLen = 0
+        var openFenceLine = ""
+        var mathClosing: String? = null
+        var mathEnv: String? = null
+        var mathEnvDepth = 0
+        var lastBeforeMathCut = -1
+        var tableHeader: String? = null
+        var tableDelim: String? = null
+        var prevNonTableLine: String? = null
+
+        while (lineStart < searchEnd) {
+            val nl = tail.indexOf('\n', lineStart)
+            if (nl < 0 || nl >= searchEnd) break
+            val raw = tail.substring(lineStart, nl)
+            val nextStart = nl + 1
+
+            if (mathEnv != null) {
+                val (endIdx, depthAfter) = MathSpanScanner.scanBareEnvLine(raw, mathEnv, mathEnvDepth, 0)
+                if (endIdx >= 0 && depthAfter == 0) {
+                    mathEnv = null
+                    mathEnvDepth = 0
+                } else {
+                    mathEnvDepth = depthAfter
+                }
+            } else if (mathClosing != null) {
+                if (closingIndex(raw, mathClosing, 0) >= 0) {
+                    mathClosing = null
+                }
+            } else if (fenceChar != null) {
+                val match = findFence(raw)
+                if (match != null &&
+                    match.groupValues[1].first() == fenceChar &&
+                    match.groupValues[1].length >= fenceLen &&
+                    match.groupValues[2].isBlank()
+                ) {
+                    fenceChar = null
+                    openFenceLine = ""
+                    lastSafeNlCut = nextStart
+                } else {
+                    fenceLineOffset++
+                    if (nextStart >= MIN_INCREMENTAL_ADVANCE_CHARS &&
+                        fenceLineOffset % CODE_LINES_PER_ITEM == 0
+                    ) {
+                        lastFenceCut = nextStart
+                    }
+                }
+            } else {
+                val opener = fenceOpening(raw)
+                if (opener != null) {
+                    fenceChar = opener.groupValues[1].first()
+                    fenceLen = opener.groupValues[1].length
+                    openFenceLine = raw
+                    fenceLineOffset = 0
+                    tableHeader = null
+                    tableDelim = null
+                    prevNonTableLine = null
+                } else {
+                    val container = uncontainer(raw)
+                    val trim = leadingSpaceCount(container)
+                    val bareOpener = MathSpanScanner.matchBareEnvOpener(container, trim)
+                    val openMath =
+                        when {
+                            bareOpener != null -> null
+                            container.startsWith("\\[", trim) -> "\\[" to "\\]"
+                            container.startsWith("$$", trim) -> "$$" to "$$"
+                            else -> null
+                        }
+                    if (bareOpener != null) {
+                        lastBeforeMathCut =
+                            if (lineStart >= MIN_INCREMENTAL_ADVANCE_CHARS) lineStart else lastBeforeMathCut
+                        val (endIdx, depthAfter) =
+                            MathSpanScanner.scanBareEnvLine(container, bareOpener.first, 1, bareOpener.second)
+                        if (endIdx < 0) {
+                            mathEnv = bareOpener.first
+                            mathEnvDepth = depthAfter
+                        } else if (nextStart >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                            lastSafeNlCut = nextStart
+                        }
+                        tableHeader = null
+                        tableDelim = null
+                        prevNonTableLine = null
+                    } else if (openMath != null) {
+                        lastBeforeMathCut =
+                            if (lineStart >= MIN_INCREMENTAL_ADVANCE_CHARS) lineStart else lastBeforeMathCut
+                        if (closingIndex(container, openMath.second, trim + openMath.first.length) < 0) {
+                            mathClosing = openMath.second
+                        } else if (nextStart >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                            lastSafeNlCut = nextStart
+                        }
+                        tableHeader = null
+                        tableDelim = null
+                        prevNonTableLine = null
+                    } else if (isTableRow(container)) {
+                        if (tableHeader == null && prevNonTableLine != null && isTableDelimiterLine(container)) {
+                            tableHeader = prevNonTableLine
+                            tableDelim = raw
+                        } else if (tableHeader != null && tableDelim != null &&
+                            nextStart >= MIN_INCREMENTAL_ADVANCE_CHARS
+                        ) {
+                            lastTableCut = nextStart
+                        } else {
+                            prevNonTableLine = raw
+                        }
+                    } else {
+                        tableHeader = null
+                        tableDelim = null
+                        prevNonTableLine = null
+                        if (raw.isEmpty() && nextStart >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                            lastSafeNlCut = nextStart
+                        }
+                    }
+                }
+            }
+            lineStart = nextStart
+        }
+
+        if (lastSafeNlCut >= MIN_INCREMENTAL_ADVANCE_CHARS && fenceChar == null && mathClosing == null &&
+            mathEnv == null && tableDelim == null
+        ) {
+            return StreamingFallbackCut(lastSafeNlCut)
+        }
+        if (fenceChar != null && openFenceLine.isNotEmpty()) {
+            val cut =
+                if (lastFenceCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                    lastFenceCut
+                } else {
+                    tail.lastIndexOf('\n', searchEnd).let { if (it >= MIN_INCREMENTAL_ADVANCE_CHARS) it + 1 else -1 }
+                }
+            if (cut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+                val closeRun = fenceChar.toString().repeat(fenceLen.coerceAtLeast(3))
+                return StreamingFallbackCut(
+                    cut = cut,
+                    prefixSuffix = "\n$closeRun\n",
+                    restPrefix = "$openFenceLine\n",
+                )
+            }
+        }
+        if (tableHeader != null && tableDelim != null && lastTableCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+            return StreamingFallbackCut(
+                cut = lastTableCut,
+                restPrefix = "$tableHeader\n$tableDelim\n",
+            )
+        }
+        if ((mathClosing != null || mathEnv != null) && lastBeforeMathCut >= MIN_INCREMENTAL_ADVANCE_CHARS) {
+            return StreamingFallbackCut(lastBeforeMathCut)
+        }
         val nl = tail.lastIndexOf('\n', searchEnd)
-        if (nl >= MIN_INCREMENTAL_ADVANCE_CHARS) return nl + 1
+        if (nl >= MIN_INCREMENTAL_ADVANCE_CHARS) return StreamingFallbackCut(nl + 1)
         val space = tail.lastIndexOf(' ', searchEnd)
-        if (space >= MIN_INCREMENTAL_ADVANCE_CHARS) return space + 1
-        return searchEnd
+        if (space >= MIN_INCREMENTAL_ADVANCE_CHARS) return StreamingFallbackCut(space + 1)
+        return StreamingFallbackCut(searchEnd)
+    }
+
+    private fun isTableDelimiterLine(line: String): Boolean {
+        val trimmed = line.trim()
+        return trimmed.contains('-') &&
+            trimmed.all { it == '|' || it == '-' || it == ':' || it == ' ' || it == '\t' }
     }
 
     private const val MIN_INCREMENTAL_PREFIX_CHARS = 384
@@ -1192,11 +1474,35 @@ object ResponseParser {
     private fun isTopLevelPlainBulletStart(
         source: String,
         pos: Int,
-    ): Boolean =
-        pos + 2 < source.length &&
-            source[pos] == '-' &&
-            source[pos + 1] == ' ' &&
-            source[pos + 2].isLetterOrDigit()
+    ): Boolean {
+        if (pos + 2 >= source.length) return false
+        val ch = source[pos]
+        if ((ch == '-' || ch == '*' || ch == '+') && source[pos + 1] == ' ') {
+            val next = source[pos + 2]
+            return next != ' ' && next != '\t' && next != '\n' && next != '-' && next != '*'
+        }
+        if (ch in '1'..'9') {
+            var i = pos + 1
+            while (i < source.length && i - pos < 3 && source[i] in '0'..'9') i++
+            if (i + 1 < source.length &&
+                source[i] == '.' &&
+                source[i + 1] == ' ' &&
+                i + 2 < source.length
+            ) {
+                val after = source[i + 2]
+                return after != ' ' && after != '\t' && after != '\n'
+            }
+        }
+        return false
+    }
+
+    private fun topLevelMarkerWidth(raw: String): Int {
+        if (raw.isEmpty()) return 2
+        if (raw[0] == '-' || raw[0] == '*' || raw[0] == '+') return 2
+        var i = 0
+        while (i < raw.length && raw[i] in '0'..'9') i++
+        return if (i in 1..3 && i + 1 < raw.length && raw[i] == '.') i + 2 else 2
+    }
 
     private fun isSafeIncrementalBoundary(
         prefix: String,
@@ -1223,6 +1529,8 @@ object ResponseParser {
         var fenceLen = 0
         var fenceNested = false
         var mathClosing: String? = null
+        var mathEnv: String? = null
+        var mathEnvDepth = 0
         var listIndent = 0
         var blockDirty = false
         var seenNonBlankInBlock = false
@@ -1234,7 +1542,22 @@ object ResponseParser {
             val raw = source.substring(lineStart, lineEnd)
             val nextStart = if (nl < 0) source.length else nl + 1
 
-            if (mathClosing != null) {
+            if (mathEnv != null) {
+                val (endIdx, nextDepth) = MathSpanScanner.scanBareEnvLine(raw, mathEnv, mathEnvDepth, 0)
+                if (endIdx >= 0 && nextDepth == 0) {
+                    val trailing = raw.substring(endIdx)
+                    if (trailing.isNotBlank() && hasBlockSpanningMarker(trailing)) {
+                        return lastCut
+                    }
+                    mathEnv = null
+                    mathEnvDepth = 0
+                    if (trailing.isNotBlank()) blockDirty = true
+                } else {
+                    mathEnvDepth = nextDepth
+                }
+                seenNonBlankInBlock = true
+                inTopDashBullet = false
+            } else if (mathClosing != null) {
                 val closeIdx = closingIndex(raw, mathClosing, 0)
                 if (closeIdx >= 0) {
                     val trailing = raw.substring(closeIdx + mathClosing.length)
@@ -1285,11 +1608,12 @@ object ResponseParser {
                     lastCut = nextStart
                 }
             } else if (
-                listIndent <= 2 &&
+                listIndent <= 4 &&
                 (!seenNonBlankInBlock || inTopDashBullet) &&
                 isTopLevelPlainBulletStart(source, lineStart) &&
                 raw.indexOf("$$") < 0 &&
                 raw.indexOf("\\[") < 0 &&
+                raw.indexOf("\\begin{") < 0 &&
                 raw.indexOf("```") < 0 &&
                 raw.indexOf("~~~") < 0 &&
                 raw.indexOf('<') < 0 &&
@@ -1299,7 +1623,7 @@ object ResponseParser {
                     lastCut = lineStart
                 }
                 inTopDashBullet = true
-                listIndent = 2
+                listIndent = topLevelMarkerWidth(raw)
                 blockDirty = true
                 seenNonBlankInBlock = true
             } else {
@@ -1307,7 +1631,8 @@ object ResponseParser {
                 seenNonBlankInBlock = true
                 val container = uncontainer(raw)
                 val leading = leadingSpaceCount(container)
-                val markerIndent = listMarkerContentIndent(raw, if (listIndent > 0) Int.MAX_VALUE else 3)
+                val markerIndent =
+                    listMarkerContentIndent(stripLeadingQuoteMarkers(raw), if (listIndent > 0) Int.MAX_VALUE else 3)
                 if (markerIndent != null) {
                     listIndent = markerIndent
                 } else if (container.isNotBlank() && leading < listIndent) {
@@ -1345,14 +1670,33 @@ object ResponseParser {
                         if (listIndent > 0) (leading - listIndent).coerceAtLeast(0) else leading
                     val indented =
                         relativeIndent >= 4 || raw.startsWith('\t') || container.startsWith('\t')
+                    val bareStart =
+                        if (!indented) MathSpanScanner.matchBareEnvOpener(container, trim) else null
                     val openTok =
                         when {
                             indented -> null
+                            bareStart != null -> null
                             container.startsWith("\\[", trim) -> "\\[" to "\\]"
                             container.startsWith("$$", trim) -> "$$" to "$$"
                             else -> null
                         }
-                    if (openTok != null) {
+                    if (bareStart != null && !isTableRow(container)) {
+                        val topLevelMath =
+                            rawLeading == 0 && container == raw && listIndent == 0 && !raw.startsWith('\t')
+                        if (!topLevelMath) blockDirty = true
+                        val (endIdx, nextDepth) =
+                            MathSpanScanner.scanBareEnvLine(container, bareStart.first, 1, bareStart.second)
+                        if (endIdx < 0) {
+                            mathEnv = bareStart.first
+                            mathEnvDepth = nextDepth
+                        } else {
+                            val trailing = container.substring(endIdx)
+                            if (trailing.isNotBlank() && hasBlockSpanningMarker(trailing)) {
+                                return lastCut
+                            }
+                            if (trailing.isNotBlank()) blockDirty = true
+                        }
+                    } else if (openTok != null) {
                         val topLevelMath =
                             rawLeading == 0 && container == raw && listIndent == 0 && !raw.startsWith('\t')
                         if (!topLevelMath) blockDirty = true
@@ -1370,19 +1714,35 @@ object ResponseParser {
                     } else if (
                         !indented &&
                         !isTableRow(container) &&
-                        (raw.contains("$$") || raw.contains("\\["))
+                        (raw.contains("$$") || raw.contains("\\[") || raw.contains("\\begin{"))
                     ) {
                         val midMatch = findMidlineDisplay(container)
                         if (midMatch != null) {
-                            var delimPair = midMatch.second
-                            var cursor = midMatch.first + delimPair.first.length
+                            var activeMid: MidlineOpener = midMatch
+                            var cursor = activeMid.openEnd
                             while (true) {
-                                val close = closingIndex(container, delimPair.second, cursor)
-                                if (close < 0) {
-                                    mathClosing = delimPair.second
+                                val envName = activeMid.bareEnv
+                                val closeEnd: Int
+                                val nextDepth: Int
+                                if (envName != null) {
+                                    val (endIdx, d) =
+                                        MathSpanScanner.scanBareEnvLine(container, envName, 1, cursor)
+                                    closeEnd = endIdx
+                                    nextDepth = d
+                                } else {
+                                    val idx = closingIndex(container, activeMid.closeToken, cursor)
+                                    closeEnd = if (idx >= 0) idx + activeMid.closeToken.length else -1
+                                    nextDepth = 0
+                                }
+                                if (closeEnd < 0) {
+                                    if (envName != null) {
+                                        mathEnv = envName
+                                        mathEnvDepth = nextDepth
+                                    } else {
+                                        mathClosing = activeMid.closeToken
+                                    }
                                     break
                                 }
-                                val closeEnd = close + delimPair.second.length
                                 val nextMatch = findMidlineDisplay(container, closeEnd)
                                 if (nextMatch == null) {
                                     if (hasBlockSpanningMarker(container.substring(closeEnd))) {
@@ -1390,8 +1750,8 @@ object ResponseParser {
                                     }
                                     break
                                 }
-                                delimPair = nextMatch.second
-                                cursor = nextMatch.first + delimPair.first.length
+                                activeMid = nextMatch
+                                cursor = activeMid.openEnd
                             }
                         }
                         blockDirty = true
@@ -1434,15 +1794,90 @@ object ResponseParser {
         return stripped
     }
 
+    private data class MidlineOpener(
+        val index: Int,
+        val openToken: String,
+        val closeToken: String,
+        val bareEnv: String? = null,
+        val openEnd: Int = index + openToken.length,
+    )
+
+    private fun skipInlineParenEnd(
+        text: String,
+        startAt: Int,
+    ): Int {
+        var j = startAt + 2
+        var scanned = 0
+        while (j < text.length && text[j] != '\n' && text[j] != '\r' && scanned < MAX_INLINE_MATH_SCAN) {
+            if (text[j] == '\\') {
+                if (j + 1 < text.length && text[j + 1] == ')') {
+                    return if (text.substring(startAt + 2, j).isNotBlank()) j + 2 else -1
+                }
+                scanned++
+                j++
+                if (j < text.length && text[j] != '\n' && text[j] != '\r') {
+                    scanned++
+                    j++
+                }
+            } else {
+                scanned++
+                j++
+            }
+        }
+        return -1
+    }
+
+    private fun skipInlineDollarEnd(
+        text: String,
+        startAt: Int,
+    ): Int {
+        if (startAt + 1 >= text.length || text[startAt + 1].isWhitespace()) return -1
+        val contentStart = startAt + 1
+        var j = contentStart
+        var scanned = 0
+        while (j < text.length && text[j] != '\n' && text[j] != '\r' && scanned < MAX_INLINE_MATH_SCAN) {
+            if (text[j] == '$') {
+                val raw = text.substring(contentStart, j)
+                val nextCh = text.getOrNull(j + 1)
+                val validFollower = nextCh == null || !nextCh.isDigit()
+                if (raw.isNotBlank() &&
+                    !raw.last().isWhitespace() &&
+                    validFollower &&
+                    !MathSpanScanner.isCurrencyOpenSpan(raw)
+                ) {
+                    return j + 1
+                }
+                return -1
+            }
+            if (text[j] == '\\') {
+                scanned++
+                j++
+                if (j < text.length && text[j] != '\n' && text[j] != '\r') {
+                    scanned++
+                    j++
+                }
+            } else {
+                scanned++
+                j++
+            }
+        }
+        return -1
+    }
+
     /**
-     * First `$$` or `\[` preceded by whitespace (mid-line display open) at or after [from], or null.
-     * Skips code spans.
+     * First `$$`, `\[`, or bare math `\begin{env}` preceded by a non-alphanumeric boundary at or
+     * after [from], or null. Skips code spans and inline `$...$` / `\(...\)` math spans.
      */
     private fun findMidlineDisplay(
         container: String,
         from: Int = 0,
-    ): Pair<Int, Pair<String, String>>? {
-        if (container.indexOf("$$", from) < 0 && container.indexOf("\\[", from) < 0) return null
+    ): MidlineOpener? {
+        if (container.indexOf("$$", from) < 0 &&
+            container.indexOf("\\[", from) < 0 &&
+            container.indexOf("\\begin{", from) < 0
+        ) {
+            return null
+        }
         var index = from
         while (index < container.length) {
             if (container[index] == '`') {
@@ -1456,17 +1891,54 @@ object ResponseParser {
                 index = if (closeEnd >= 0) closeEnd else index + tickLen
                 continue
             }
+            if (container[index] == '\\' && index + 1 < container.length &&
+                MathSpanScanner.isUnescapedAt(container, index)
+            ) {
+                if (container[index + 1] == '(') {
+                    val end = skipInlineParenEnd(container, index)
+                    if (end >= 0) {
+                        index = end
+                        continue
+                    }
+                }
+            }
+            val prev = if (index > 0) container[index - 1] else ' '
             val boundaryOk =
-                (index > 0 && container[index - 1].isWhitespace()) || (from > 0 && index == from)
+                (index > 0 && !prev.isAsciiLetterOrDigit()) || (from > 0 && index == from)
+            if (container[index] == '$' && MathSpanScanner.isUnescapedAt(container, index)) {
+                val isDouble = index + 1 < container.length && container[index + 1] == '$'
+                if (!isDouble) {
+                    val end = skipInlineDollarEnd(container, index)
+                    if (end >= 0) {
+                        index = end
+                        continue
+                    }
+                } else {
+                    if (boundaryOk) {
+                        return MidlineOpener(index, "$$", "$$")
+                    }
+                    while (index < container.length && container[index] == '$') index++
+                    continue
+                }
+            }
             if (boundaryOk &&
                 index + 1 < container.length &&
                 MathSpanScanner.isUnescapedAt(container, index)
             ) {
-                if (container[index] == '$' && container[index + 1] == '$') {
-                    return index to ("$$" to "$$")
-                }
                 if (container[index] == '\\' && container[index + 1] == '[') {
-                    return index to ("\\[" to "\\]")
+                    return MidlineOpener(index, "\\[", "\\]")
+                }
+                if (container[index] == '\\' && container[index + 1] == 'b') {
+                    val bareOpener = MathSpanScanner.matchBareEnvOpener(container, index)
+                    if (bareOpener != null) {
+                        return MidlineOpener(
+                            index = index,
+                            openToken = container.substring(index, bareOpener.second),
+                            closeToken = "",
+                            bareEnv = bareOpener.first,
+                            openEnd = bareOpener.second,
+                        )
+                    }
                 }
             }
             index++
@@ -1514,12 +1986,119 @@ object ResponseParser {
         return builder.toString().trim()
     }
 
+    private fun Char.isAsciiLetterOrDigit(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
+
+    private fun stripQuoteContinuation(
+        line: String,
+        targetPrefix: String,
+    ): String {
+        if (targetPrefix.isEmpty() || !targetPrefix.contains('>')) return line
+        if (line.startsWith(targetPrefix)) return line.substring(targetPrefix.length)
+        var quotesNeeded = 0
+        for (c in targetPrefix) if (c == '>') quotesNeeded++
+        var idx = 0
+        var strippedQuotes = 0
+        while (idx < line.length && strippedQuotes < quotesNeeded) {
+            while (idx < line.length && line[idx] == ' ') idx++
+            if (idx < line.length && line[idx] == '>') {
+                strippedQuotes++
+                idx++
+                if (idx < line.length && line[idx] == ' ') idx++
+            } else {
+                return line
+            }
+        }
+        return if (strippedQuotes == quotesNeeded) line.substring(idx) else line
+    }
+
+    private fun rewriteTableCellMath(container: String): String {
+        if (!container.contains("$$") && !container.contains("\\[")) return container
+        val out = StringBuilder(container.length)
+        var i = 0
+        while (i < container.length) {
+            if (container[i] == '`' && MathSpanScanner.isUnescapedAt(container, i)) {
+                var tickLen = 0
+                while (i + tickLen < container.length && container[i + tickLen] == '`') tickLen++
+                val closeEnd = MathSpanScanner.findClosingBackticks(container, i + tickLen, tickLen)
+                val end = if (closeEnd >= 0) closeEnd else i + tickLen
+                out.append(container, i, end)
+                i = end
+                continue
+            }
+            val delim =
+                when {
+                    i + 1 < container.length &&
+                        container[i] == '\\' &&
+                        container[i + 1] == '[' &&
+                        MathSpanScanner.isUnescapedAt(container, i) -> "\\[" to "\\]"
+
+                    i + 1 < container.length &&
+                        container[i] == '$' &&
+                        container[i + 1] == '$' &&
+                        !(i + 2 < container.length && container[i + 2] == '$') &&
+                        !(i > 0 && container[i - 1] == '$') &&
+                        MathSpanScanner.isUnescapedAt(container, i) -> "$$" to "$$"
+
+                    else -> null
+                }
+            if (delim != null) {
+                val contentStart = i + delim.first.length
+                val closeIdx =
+                    MathSpanScanner.findInlineClosingSameLine(container, delim.second, contentStart, container.length)
+                if (closeIdx >= 0 && container.substring(contentStart, closeIdx).isNotBlank()) {
+                    out.append("\\(")
+                    out.append(container, contentStart, closeIdx)
+                    out.append("\\)")
+                    i = closeIdx + delim.second.length
+                    continue
+                }
+            }
+            if (container[i] == '$' &&
+                i + 1 < container.length &&
+                container[i + 1] == '$' &&
+                ((i + 2 < container.length && container[i + 2] == '$') || (i > 0 && container[i - 1] == '$'))
+            ) {
+                while (i < container.length && container[i] == '$') {
+                    out.append('$')
+                    i++
+                }
+                continue
+            }
+            out.append(container[i])
+            i++
+        }
+        return out.toString()
+    }
+
+    private fun findLastFencedCodeBlock(root: Node): FencedCodeBlock? {
+        var last: FencedCodeBlock? = null
+        val stack = ArrayDeque<Node>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            if (cur is FencedCodeBlock) last = cur
+            var child = cur.firstChild
+            val children = ArrayList<Node>()
+            while (child != null) {
+                children += child
+                child = child.next
+            }
+            for (idx in children.indices.reversed()) {
+                stack.addLast(children[idx])
+            }
+        }
+        return last
+    }
+
     private fun appendBlocks(
         node: Node,
         out: MutableList<ContentBlock>,
         dropped: ArrayDeque<Int> = ArrayDeque(),
         depth: Int = 0,
         quoted: Boolean = false,
+        listDepth: Int = 0,
+        allowIncompleteDisplayMath: Boolean = true,
+        unclosedFenceNode: FencedCodeBlock? = null,
     ) {
         // Nesting is bounded by the document, so a hostile 2000-level blockquote would recurse until
         // the stack dies. Past this depth the remaining subtree is flattened into one paragraph
@@ -1540,7 +2119,22 @@ object ResponseParser {
             }
 
             is FencedCodeBlock -> {
-                out += ContentBlock.Code(node.info.orEmpty(), node.literal.removeSuffix("\n"))
+                val info = node.info.orEmpty()
+                val body = node.literal.removeSuffix("\n")
+                val closed = node !== unclosedFenceNode
+                val promoted =
+                    MathSpanScanner.extractPromotableFenceMath(
+                        info = info,
+                        body = body,
+                        closed = closed,
+                        allowIncomplete = allowIncompleteDisplayMath,
+                    )
+                if (promoted != null) {
+                    val mathDepth = if (listDepth > 0) (listDepth - 1).coerceIn(0, MAX_LIST_DEPTH) else 0
+                    out += ContentBlock.Math(promoted, complete = closed, depth = mathDepth)
+                } else {
+                    out += ContentBlock.Code(info, body)
+                }
             }
 
             is IndentedCodeBlock -> {
@@ -1554,7 +2148,16 @@ object ResponseParser {
             is BlockQuote -> {
                 var child = node.firstChild
                 while (child != null) {
-                    appendBlocks(child, out, dropped, depth + 1, true)
+                    appendBlocks(
+                        child,
+                        out,
+                        dropped,
+                        depth + 1,
+                        true,
+                        listDepth,
+                        allowIncompleteDisplayMath,
+                        unclosedFenceNode,
+                    )
                     child = child.next
                 }
             }
@@ -1576,7 +2179,14 @@ object ResponseParser {
                                 } else {
                                     "•"
                                 }
-                            out += ContentBlock.ListEntry(marker, depth.coerceAtMost(MAX_LIST_DEPTH), inlines(child))
+                            val textRuns = inlines(child)
+                            out +=
+                                ContentBlock.ListEntry(
+                                    marker = marker,
+                                    depth = listDepth.coerceAtMost(MAX_LIST_DEPTH),
+                                    content = textRuns,
+                                    quoted = quoted,
+                                )
                             first = false
                         } else {
                             // Deliberate: an item whose content is a block rather than a paragraph
@@ -1586,7 +2196,16 @@ object ResponseParser {
                             // containerFencesKeepLiteralMathAndDoNotHideFollowingDisplay. An audit
                             // flagged this as a numbering bug; the golden case is the contract, so the
                             // behaviour stays and the reason is recorded here.
-                            appendBlocks(child, out, dropped, depth + 1, quoted)
+                            appendBlocks(
+                                child,
+                                out,
+                                dropped,
+                                depth + 1,
+                                quoted,
+                                listDepth + 1,
+                                allowIncompleteDisplayMath,
+                                unclosedFenceNode,
+                            )
                         }
                         child = child.next
                     }
@@ -1625,7 +2244,16 @@ object ResponseParser {
             else -> {
                 var child = node.firstChild
                 while (child != null) {
-                    appendBlocks(child, out, dropped, depth, quoted)
+                    appendBlocks(
+                        child,
+                        out,
+                        dropped,
+                        depth,
+                        quoted,
+                        listDepth,
+                        allowIncompleteDisplayMath,
+                        unclosedFenceNode,
+                    )
                     child = child.next
                 }
             }

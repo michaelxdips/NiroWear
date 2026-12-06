@@ -125,6 +125,22 @@ private fun collapseForward(
     return out.toString() to tracked
 }
 
+private fun trimToCodePointBoundaries(
+    text: String,
+    rawStart: Int,
+    rawEnd: Int,
+): Pair<Int, Int> {
+    var start = rawStart.coerceIn(0, text.length)
+    var end = rawEnd.coerceIn(start, text.length)
+    if (start > 0 && start < text.length && text[start].isLowSurrogate() && text[start - 1].isHighSurrogate()) {
+        start++
+    }
+    if (end > start && end < text.length && text[end].isLowSurrogate() && text[end - 1].isHighSurrogate()) {
+        end--
+    }
+    return start to end
+}
+
 internal fun extractSearchSnippetPlain(
     rawContent: String,
     plainTerms: List<String>,
@@ -136,7 +152,9 @@ internal fun extractSearchSnippetPlain(
     if (firstNonWs >= rawContent.length) return ""
     val rawHit = firstTermIndex(rawContent, plainTerms, startIndex = firstNonWs)
     if (rawHit == null) {
-        return collapseForward(rawContent, firstNonWs, maxChars).first
+        val raw = collapseForward(rawContent, firstNonWs, maxChars).first
+        val (_, safeEnd) = trimToCodePointBoundaries(raw, 0, raw.length)
+        return raw.substring(0, safeEnd)
     }
     val windowStart = findWindowStart(rawContent, firstNonWs, rawHit, backBudget = maxChars)
     val hasLeadingContent = windowStart > firstNonWs
@@ -145,15 +163,17 @@ internal fun extractSearchSnippetPlain(
         collapseForward(rawContent, windowStart, maxCollapsed = doubleBudget, trackIndex = rawHit)
     if (!hasLeadingContent && collapsed.length <= maxChars) return collapsed
     if (!hasLeadingContent && (hitInCollapsed < 0 || hitInCollapsed + maxChars / 2 < maxChars)) {
-        return collapsed.take(maxChars).trimEnd()
+        val (_, safeEnd) = trimToCodePointBoundaries(collapsed, 0, maxChars.coerceAtMost(collapsed.length))
+        return collapsed.substring(0, safeEnd).trimEnd()
     }
-    val start =
+    val rawStart =
         if (hitInCollapsed < 0) {
             0
         } else {
             (hitInCollapsed - maxChars / 3).coerceIn(0, (collapsed.length - maxChars).coerceAtLeast(0))
         }
-    val end = (start + maxChars).coerceAtMost(collapsed.length)
+    val rawEnd = (rawStart + maxChars).coerceAtMost(collapsed.length)
+    val (start, end) = trimToCodePointBoundaries(collapsed, rawStart, rawEnd)
     val core = collapsed.substring(start, end).trim()
     return if (hasLeadingContent || start > 0) "…$core" else core
 }

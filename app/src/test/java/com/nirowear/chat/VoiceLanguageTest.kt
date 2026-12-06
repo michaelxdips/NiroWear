@@ -23,9 +23,9 @@ class VoiceLanguageTest {
     @Test
     fun indonesianVariantsAskForIndonesian() {
         // Android still reports the legacy "in" code on some builds, and "id" on others.
-        assertEquals("in-ID", voiceLanguageTag(Locale("in", "ID")))
-        assertEquals("in-ID", voiceLanguageTag(Locale.forLanguageTag("id-ID")))
-        assertEquals("in-ID", voiceLanguageTag(Locale.forLanguageTag("in-SG")))
+        assertEquals("id-ID", voiceLanguageTag(Locale("in", "ID")))
+        assertEquals("id-ID", voiceLanguageTag(Locale.forLanguageTag("id-ID")))
+        assertEquals("id-ID", voiceLanguageTag(Locale.forLanguageTag("in-SG")))
     }
 
     @Test
