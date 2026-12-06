@@ -181,7 +181,7 @@
     <string name="chat_math_shift_lock_action">Aktifkan caps lock</string>
     <string name="chat_math_key_secondary_action">Sisipkan %1$s</string>
     <string name="chat_math_draft_preview">Pratinjau draf</string>
-    <string name="chat_math_punct">\?12</string>
+    <string name="chat_math_punct">\?123</string>
     <string name="chat_math_punct_desc">Beralih ke angka dan tanda baca</string>
     <string name="chat_math_review_open">Tinjau draf lengkap</string>
     <string name="chat_math_review_title">Draf</string>

@@ -1377,7 +1377,15 @@ internal fun MathPaletteScreen(
                                                     secondaryHint = key.secondary?.label,
                                                     secondaryActionDesc = secondaryActionDesc,
                                                     contentDesc = desc,
-                                                    fontSize = if (key.label.length <= 2) 14.sp else 11.sp,
+                                                    fontSize =
+                                                        when {
+                                                            activeMathCategory == MathCategory.FUNCTIONS &&
+                                                                key.label.all { it in 'a'..'z' } -> 12.sp
+
+                                                            key.label.length <= 2 -> 14.sp
+
+                                                            else -> 11.sp
+                                                        },
                                                     heightDp = paletteMetrics.keyHeightDp,
                                                     cornerRadiusDp = 10.dp,
                                                     outerPaddingDp = 1.5.dp,
@@ -2003,6 +2011,7 @@ private fun AlphabetBoardView(
                             text = "⇥",
                             style = centeredTextStyle(12.sp, FontWeight.Bold, Color(0xFF7EE6CC)),
                             maxLines = 1,
+                            modifier = Modifier.offset(y = (-1.5).dp),
                         )
                     }
                 } else {
@@ -2041,11 +2050,13 @@ private fun AlphabetBoardView(
                             text = punctLabel,
                             style =
                                 centeredTextStyle(
-                                    fontSize = 9.5.sp,
+                                    fontSize = if (metrics.compact) 8.5.sp else 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (punctuationLayer) Color(0xFF7EE6CC) else Color(0xFFD0D8E2),
                                 ),
                             maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
                         )
                     }
                 }
@@ -2879,6 +2890,8 @@ private fun TouchPreviewKeySurface(
             modifier = Modifier.padding(top = if (secondaryHint != null) 2.dp else 0.dp),
         )
         if (secondaryHint != null) {
+            val hintEndPadding = if (cornerRadiusDp >= 9.dp) 4.5.dp else 2.dp
+            val hintTopPadding = if (cornerRadiusDp >= 9.dp) 1.5.dp else 0.5.dp
             Text(
                 text = secondaryHint,
                 style = centeredTextStyle(7.sp, FontWeight.Normal, secondaryHintColor),
@@ -2886,7 +2899,7 @@ private fun TouchPreviewKeySurface(
                 modifier =
                     Modifier
                         .align(Alignment.TopEnd)
-                        .padding(end = 2.dp, top = 0.5.dp),
+                        .padding(end = hintEndPadding, top = hintTopPadding),
             )
         }
     }
@@ -3083,6 +3096,12 @@ private fun ScaledMathCanvas(
     }
 }
 
+private fun opticalYOffsetDp(symbol: String): Dp =
+    when (symbol) {
+        "←", "→", "⇥" -> (-1.5).dp
+        else -> 0.dp
+    }
+
 @Composable
 private fun UtilityKey(
     symbol: String,
@@ -3121,6 +3140,7 @@ private fun UtilityKey(
             text = symbol,
             style = centeredTextStyle(13.sp, FontWeight.Medium, Color.White),
             maxLines = 1,
+            modifier = Modifier.offset(y = opticalYOffsetDp(symbol)),
         )
     }
 }
@@ -3197,6 +3217,7 @@ private fun RepeatableUtilityKey(
             text = symbol,
             style = centeredTextStyle(13.sp, FontWeight.Medium, Color.White),
             maxLines = 1,
+            modifier = Modifier.offset(y = opticalYOffsetDp(symbol)),
         )
     }
 }

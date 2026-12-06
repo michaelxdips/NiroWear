@@ -5,17 +5,18 @@ Historical device, emulator, and benchmark records preserved from earlier releas
 
 ## Release `v0.4.2` pre-tag host, API 34 EN/ID emulator, R8 smoke & Watch 2 preview baseline (2026-12-06)
 
-- **Host release gate (`versionCode 25`, `versionName 0.4.2`, `app-release-unsigned.apk` = `4,484,133 B`)**:
+- **Host release gate (`versionCode 25`, `versionName 0.4.2`, `app-release-unsigned.apk` = `4,484,137 B`)**:
   - `:app:ktlintCheck`: **0** violations; `:app:lintDebug`: **0** errors / **0** source warnings (`5` `GradleDependency` notices, `0` `WearBackNavigation`).
   - `:app:testDebugUnitTest --rerun-tasks`: **411** tests across **61** suites (**410** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`).
-  - `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, & `:app:assembleRelease`: **passed** (`assets/dexopt/baseline.prof = 6,936 B`, `baseline.profm = 1,025 B`, `mapping.txt = 46,831,011 B`, `RENDER_TORTURE_FIXTURE.md` absent, `allowBackup=false`, `com.google.android.wearable` `required=false`).
+  - `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, & `:app:assembleRelease`: **passed** (`assets/dexopt/baseline.prof = 8,514 B`, `baseline.profm = 1,037 B`, `mapping.txt = 46,843,687 B`, `RENDER_TORTURE_FIXTURE.md` absent, `allowBackup=false`, `com.google.android.wearable` `required=false`).
 - **Disposable API 34 (`sdk_gwear_x86_64`, `466×466 @ 320 dpi`, SwiftShader)**:
   - **Math/RTL re-verify (`en-US`)**: **4/4** passed (`MathRtlPanTest`, `NativeMathTest` `2/2`, `WideInlineMathTest`; `5.367s`).
   - **Batch 3 fixes re-verify (`en-US`)**: **25/25** passed after final Kotlin edits (`OpenAiPhaseStorageTest` `3/3`, `CompatibleChatTest` `4/4`, `InputResultUiTest` `8/8`, `ComposerImeCommitTest` `1/1`, `NiroBoardMainActivityComposeTest` `2/2`, `NiroBoardComposeTest` `7/7`; `49.288s`).
   - **Indonesian host-driven (`id-ID`)**: **2/2** passed (`IndonesianHeaderAndInputTest`, `IndonesianReaderNoticesTest`; `34.564s`).
   - **R8 release smoke test (`en-US`)**: signed unsigned release APK locally for emulator smoke, `COLD 1390 ms` (`WaitTime 1447 ms`), traversed Menu, `Math keyboard`, NiroBoard QWERTY -> Math Grid (`Σ`), and `Providers / model` (`R8_PROVIDERS_VISIBLE=True`), **0** `AndroidRuntime:E` crashes.
-- **Xiaomi Watch 2 (`axolotlaxie`, API 34, `466×466 @ 320 dpi`) isolated `com.nirowear.iconpreview` visual check**:
-  - Verified 466px bezel screenshots for RenderLab `Math` long-fraction display, NiroBoard `Math 123` grid, and Band 2 live JLaTeXMath preview (`√`), then uninstalled `com.nirowear.iconpreview` leaving only `package:com.nirowear`.
+- **Xiaomi Watch 2 (`axolotlaxie`, API 34, `466×466 @ 320 dpi`) isolated `com.nirowear.iconpreview` torture & visual check**:
+  - Verified 466px bezel screenshots across RenderLab `Full fixture` (`∇ × E = − ∂B/∂t`, 3×3 matrix, `FINAL-READER-MARKER.`), `Math` (inline `E = mc²`, normal distribution pan, `align*`), `Unicode`, NiroBoard `Math 123`, `Func`, and Band 2 live JLaTeXMath preview (`√`).
+  - Torture pass (`Full fixture` 25+10 swipes, `Math`, `Unicode`, NiroBoard burst + `400`-event `monkey` exit `0`): `2,137` frames rendered, `166` janky (`7.77%`), `P50 13 ms`, `P90 28 ms`, `P95 40 ms`, `0` slow bitmap uploads, `TOTAL PSS 94,276 KB`, **0** crashes / `ANR` / `NativeMathRenderer` errors, then uninstalled `com.nirowear.iconpreview` leaving only `package:com.nirowear`.
 
 ## Release `v0.4.1` pre-tag host, API 34 EN/ID emulator & Watch 2 preview baseline (2026-12-05)
 
