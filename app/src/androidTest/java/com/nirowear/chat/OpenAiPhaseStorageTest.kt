@@ -98,7 +98,7 @@ class OpenAiPhaseStorageTest {
                         context,
                         ChatDatabase::class.java,
                         name,
-                    ).addMigrations(ChatDatabase.MIGRATION_1_2, ChatDatabase.MIGRATION_2_3)
+                    ).addMigrations(ChatDatabase.MIGRATION_1_2, ChatDatabase.MIGRATION_2_3, ChatDatabase.MIGRATION_3_4)
                     .build()
             try {
                 val dao = database.chats()
