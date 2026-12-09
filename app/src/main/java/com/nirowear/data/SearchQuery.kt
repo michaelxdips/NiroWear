@@ -1,5 +1,37 @@
 package com.nirowear.data
 
+import java.text.Normalizer
+
+/**
+ * Returns `true` when any plain search term contains a non-ASCII code point (`>= U+0080`),
+ * meaning SQLite's ASCII-only `LIKE` case folding cannot match uppercase/lowercase variants.
+ */
+internal fun hasNonAsciiTerm(plainTerms: List<String>): Boolean = plainTerms.any { term -> term.any { it.code >= 128 } }
+
+/**
+ * Returns the Unicode NFC form of [text], avoiding allocation when already normalized.
+ */
+internal fun normalizeSearchNfc(text: String): String =
+    if (text.isEmpty() || Normalizer.isNormalized(text, Normalizer.Form.NFC)) {
+        text
+    } else {
+        Normalizer.normalize(text, Normalizer.Form.NFC)
+    }
+
+/**
+ * Unicode-aware case-insensitive substring check using NFC normalization so both composed
+ * (`café`) and decomposed (`cafe\u0301`) stored strings match against `CAFÉ`.
+ */
+internal fun containsUnicodeIgnoreCase(
+    text: String,
+    nfcTerm: String,
+): Boolean {
+    if (nfcTerm.isEmpty()) return true
+    if (text.isEmpty()) return false
+    val normalized = normalizeSearchNfc(text)
+    return normalized.indexOf(nfcTerm, startIndex = 0, ignoreCase = true) >= 0
+}
+
 /**
  * Turn what someone types into LIKE operands.
  *
@@ -53,22 +85,93 @@ private data class HitMatch(
     val length: Int,
 )
 
+private fun isClusterContinuation(cp: Int): Boolean {
+    if (cp < 0x0300) return false
+    return when (Character.getType(cp).toByte()) {
+        Character.NON_SPACING_MARK,
+        Character.COMBINING_SPACING_MARK,
+        Character.ENCLOSING_MARK,
+        Character.FORMAT,
+        -> true
+
+        else -> cp in 0x1100..0x11FF || cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF
+    }
+}
+
+private data class NfcTextMap(
+    val nfc: String,
+    val origStart: IntArray,
+    val origEnd: IntArray,
+)
+
+private fun normalizeWithIndexMap(text: String): NfcTextMap {
+    val nfcBuilder = StringBuilder(text.length)
+    val starts = ArrayList<Int>(text.length)
+    val ends = ArrayList<Int>(text.length)
+    var i = 0
+    while (i < text.length) {
+        val clusterStart = i
+        val firstCp = Character.codePointAt(text, i)
+        i += Character.charCount(firstCp)
+        while (i < text.length) {
+            val nextCp = Character.codePointAt(text, i)
+            if (!isClusterContinuation(nextCp)) break
+            i += Character.charCount(nextCp)
+        }
+        val slice = text.substring(clusterStart, i)
+        val nfcSlice = normalizeSearchNfc(slice)
+        nfcBuilder.append(nfcSlice)
+        for (j in 0 until nfcSlice.length) {
+            starts += clusterStart
+            ends += i
+        }
+    }
+    return NfcTextMap(
+        nfc = nfcBuilder.toString(),
+        origStart = starts.toIntArray(),
+        origEnd = ends.toIntArray(),
+    )
+}
+
 private fun firstTermMatch(
     text: String,
     plainTerms: List<String>,
     startIndex: Int = 0,
 ): HitMatch? {
-    var bestIndex = Int.MAX_VALUE
-    var bestLength = 0
-    for (plain in plainTerms) {
-        if (plain.isEmpty()) continue
-        val hit = text.indexOf(plain, startIndex = startIndex, ignoreCase = true)
-        if (hit >= 0 && (hit < bestIndex || (hit == bestIndex && plain.length > bestLength))) {
-            bestIndex = hit
-            bestLength = plain.length
+    val nfcTerms = plainTerms.map(::normalizeSearchNfc).filter { it.isNotEmpty() }
+    if (nfcTerms.isEmpty() || startIndex >= text.length) return null
+    if (Normalizer.isNormalized(text, Normalizer.Form.NFC)) {
+        var bestIndex = Int.MAX_VALUE
+        var bestLength = 0
+        for (plain in nfcTerms) {
+            val hit = text.indexOf(plain, startIndex = startIndex, ignoreCase = true)
+            if (hit >= 0 && (hit < bestIndex || (hit == bestIndex && plain.length > bestLength))) {
+                bestIndex = hit
+                bestLength = plain.length
+            }
+        }
+        return if (bestIndex == Int.MAX_VALUE) null else HitMatch(bestIndex, bestLength)
+    }
+    val mapped = normalizeWithIndexMap(text)
+    val nfcStartIndex =
+        mapped.origStart.indexOfFirst { it >= startIndex }.let { idx ->
+            if (idx < 0) mapped.nfc.length else idx
+        }
+    var bestOrigStart = Int.MAX_VALUE
+    var bestOrigLen = 0
+    for (plain in nfcTerms) {
+        val nfcHit = mapped.nfc.indexOf(plain, startIndex = nfcStartIndex, ignoreCase = true)
+        if (nfcHit >= 0 && nfcHit + plain.length - 1 < mapped.origEnd.size) {
+            val origStart = mapped.origStart[nfcHit]
+            val origEnd = mapped.origEnd[nfcHit + plain.length - 1]
+            val origLen = (origEnd - origStart).coerceAtLeast(1)
+            if (origStart < bestOrigStart || (origStart == bestOrigStart && origLen > bestOrigLen)) {
+                bestOrigStart = origStart
+                bestOrigLen = origLen
+            }
         }
     }
-    return if (bestIndex == Int.MAX_VALUE) null else HitMatch(bestIndex, bestLength)
+    return if (bestOrigStart == Int.MAX_VALUE) null else HitMatch(bestOrigStart, bestOrigLen)
 }
 
 private fun findWindowStart(
@@ -375,15 +478,36 @@ internal fun findSearchMatchRanges(
     terms: List<String>,
 ): List<IntRange> {
     if (text.isEmpty() || terms.isEmpty()) return emptyList()
+    val nfcTerms = terms.map(::normalizeSearchNfc).filter { it.isNotEmpty() }
+    if (nfcTerms.isEmpty()) return emptyList()
     val raw = mutableListOf<IntRange>()
-    for (term in terms) {
-        if (term.isEmpty()) continue
-        var start = 0
-        while (start <= text.length - term.length) {
-            val hit = text.indexOf(term, startIndex = start, ignoreCase = true)
-            if (hit < 0) break
-            raw += hit until (hit + term.length)
-            start = hit + term.length
+    if (Normalizer.isNormalized(text, Normalizer.Form.NFC)) {
+        for (term in nfcTerms) {
+            var start = 0
+            while (start <= text.length - term.length) {
+                val hit = text.indexOf(term, startIndex = start, ignoreCase = true)
+                if (hit < 0) break
+                raw += hit until (hit + term.length)
+                start = hit + term.length
+            }
+        }
+    } else {
+        val mapped = normalizeWithIndexMap(text)
+        for (term in nfcTerms) {
+            var start = 0
+            while (start <= mapped.nfc.length - term.length) {
+                val hit = mapped.nfc.indexOf(term, startIndex = start, ignoreCase = true)
+                if (hit < 0) break
+                val endIdx = hit + term.length - 1
+                if (endIdx < mapped.origEnd.size) {
+                    val origStart = mapped.origStart[hit]
+                    val origEnd = mapped.origEnd[endIdx]
+                    if (origEnd > origStart) {
+                        raw += origStart until origEnd
+                    }
+                }
+                start = hit + term.length
+            }
         }
     }
     if (raw.isEmpty()) return emptyList()

@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Bundle
-import android.os.CancellationSignal
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import android.text.format.DateFormat
@@ -30,7 +29,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,7 +38,6 @@ import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,7 +53,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -114,10 +110,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
@@ -127,7 +121,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -153,7 +146,6 @@ import com.nirowear.chat.ReaderAction
 import com.nirowear.chat.ReaderAnchor
 import com.nirowear.chat.UndoEditKind
 import com.nirowear.chat.buildAnswerUnitKeys
-import com.nirowear.chat.buildReaderOutline
 import com.nirowear.chat.coalesceDelayMs
 import com.nirowear.chat.errorText
 import com.nirowear.chat.evictStaleConversations
@@ -164,15 +156,8 @@ import com.nirowear.chat.needsParse
 import com.nirowear.chat.putBoundedAnchor
 import com.nirowear.chat.rememberCodeScrollStates
 import com.nirowear.chat.voiceLanguageTag
-import com.nirowear.data.Conversation
 import com.nirowear.data.ProviderSettingsState
-import com.nirowear.data.ReaderTextSize
-import com.nirowear.data.SearchHit
 import com.nirowear.data.VoiceLanguagePref
-import com.nirowear.data.findSearchMatchRanges
-import com.nirowear.data.likeTerms
-import com.nirowear.data.searchMessagesChecked
-import com.nirowear.data.unescapeLikeTerms
 import com.nirowear.renderer.ContentBlock
 import com.nirowear.renderer.DocumentBlock
 import com.nirowear.renderer.InlineContent
@@ -188,7 +173,6 @@ import com.nirowear.ui.rememberWatchMetrics
 import com.nirowear.ui.roundEdgeTaper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -264,7 +248,7 @@ private fun systemKeyboardUndoKind(
 }
 
 /** A filled field value with the caret after the text — what a programmatic fill must look like. */
-private fun fieldOf(text: String) = TextFieldValue(text, TextRange(text.length))
+internal fun fieldOf(text: String) = TextFieldValue(text, TextRange(text.length))
 
 internal fun insertTextAtSelection(
     current: TextFieldValue,
@@ -2044,318 +2028,110 @@ private fun ChatReader(
                     verticalArrangement = if (isMenuOrJump) Arrangement.spacedBy(4.dp) else Arrangement.Top,
                 ) {
                     if (jumpMenu) {
-                        val outline =
-                            buildReaderOutline(
-                                historyBlocks = historyBlocks,
-                                messageById = messageById,
-                                youLabel = youLabel,
-                                answerLabel = answerLabel,
-                            )
-
-                        fun performJump(blockIndex: Int) {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            jumpMenu = false
-                            sectionMenu = false
-                            following = false
-                            followNewConversation = false
-                            menuScope.launch {
-                                jumpToReaderBlock(
-                                    listState = listState,
-                                    blockIndex = blockIndex,
-                                    unitRanges = unitRanges,
-                                    leadingItems = if (noticeRowShown) 1 else 0,
-                                    animate = true,
-                                )
-                                saveReaderPosition()
-                            }
-                        }
-                        item {
-                            Button(
-                                onClick = { jumpMenu = false },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    stringResource(R.string.chat_back),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        item {
-                            OutlinedButton(
-                                onClick = { performJump(0) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    stringResource(R.string.chat_jump_top),
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        items(outline.turns, key = { "jump-turn-${it.messageId}" }) { turn ->
-                            OutlinedButton(
-                                onClick = { performJump(turn.blockIndex) },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(
-                                        stringResource(R.string.chat_jump_turn, turn.turnNumber, turn.label),
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                        jumpMenuItems(
+                            historyBlocks = historyBlocks,
+                            messageById = messageById,
+                            youLabel = youLabel,
+                            answerLabel = answerLabel,
+                            onBack = { jumpMenu = false },
+                            onJumpToBlock = { blockIndex ->
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                jumpMenu = false
+                                sectionMenu = false
+                                following = false
+                                followNewConversation = false
+                                menuScope.launch {
+                                    jumpToReaderBlock(
+                                        listState = listState,
+                                        blockIndex = blockIndex,
+                                        unitRanges = unitRanges,
+                                        leadingItems = if (noticeRowShown) 1 else 0,
+                                        animate = true,
                                     )
-                                    if (turn.preview.isNotEmpty()) {
-                                        Text(
-                                            turn.preview,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    saveReaderPosition()
                                 }
-                            }
-                        }
-                        if (outline.headings.isNotEmpty()) {
-                            item {
-                                Text(
-                                    stringResource(R.string.chat_jump_outline),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 6.dp, bottom = 2.dp),
-                                )
-                            }
-                            items(outline.headings, key = { "jump-h-${it.blockIndex}" }) { heading ->
-                                OutlinedButton(
-                                    onClick = { performJump(heading.blockIndex) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        heading.title,
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier =
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = ((heading.level - 1) * 6).dp),
-                                    )
-                                }
-                            }
-                        }
+                            },
+                        )
                     } else if (sectionMenu) {
-                        if (notice.isNotEmpty()) {
-                            item {
-                                Text(
-                                    notice,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.testTag("menu_notice").fillMaxWidth(),
-                                )
-                            }
-                        }
-                        item {
-                            Button(enabled = !chatState.generating, onClick = {
-                                providerOpenModelPicker = false
+                        sectionMenuItems(
+                            notice = notice,
+                            generating = chatState.generating,
+                            unsaved = chatState.unsaved,
+                            hasProfiles = providerState.profiles.isNotEmpty(),
+                            renderLab = renderLab,
+                            hasHistoryBlocks = historyBlocks.isNotEmpty(),
+                            textSize = providerState.textSize,
+                            voiceLanguagePref = providerState.voiceLanguagePref,
+                            mathKeyboardEnabled = providerState.mathKeyboardEnabled,
+                            onOpenProviders = { openPicker ->
+                                if (openPicker) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                providerOpenModelPicker = openPicker
                                 providerScreen = true
                                 sectionMenu = false
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    stringResource(R.string.chat_menu_providers),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        if (providerState.profiles.isNotEmpty()) {
-                            item {
-                                OutlinedButton(
-                                    enabled = !chatState.generating,
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        providerOpenModelPicker = true
-                                        providerScreen = true
-                                        sectionMenu = false
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.chat_menu_switch_model),
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-                        }
-                        item {
-                            Button(onClick = {
+                            },
+                            onOpenHistory = {
                                 historyScreen = true
                                 sectionMenu = false
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    stringResource(R.string.chat_history),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        item {
-                            Button(enabled = !chatState.generating && !chatState.unsaved, onClick = {
+                            },
+                            onNewChat = {
                                 chat.newChat()
                                 renderLab = false
                                 sectionMenu = false
                                 following = true
                                 followNewConversation = false
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    stringResource(R.string.chat_new_chat),
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        if (!renderLab && historyBlocks.isNotEmpty()) {
-                            item {
-                                OutlinedButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        sectionMenu = false
-                                        jumpMenu = true
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.chat_jump_to),
-                                        fontSize = 13.sp,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-                        }
-                        item {
-                            val sizeName =
-                                stringResource(
-                                    when (providerState.textSize) {
-                                        ReaderTextSize.COMPACT -> R.string.chat_text_size_compact
-                                        ReaderTextSize.STANDARD -> R.string.chat_text_size_standard
-                                        ReaderTextSize.LARGE -> R.string.chat_text_size_large
-                                    },
-                                )
-                            OutlinedButton(
-                                onClick = {
-                                    val next = providerState.textSize.next()
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    menuScope.launch {
-                                        runCatching {
-                                            (screenContext.applicationContext as NiroApplication)
-                                                .settings
-                                                .setTextSize(next)
-                                        }
+                            },
+                            onOpenJumpMenu = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                sectionMenu = false
+                                jumpMenu = true
+                            },
+                            onCycleTextSize = {
+                                val next = providerState.textSize.next()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                menuScope.launch {
+                                    runCatching {
+                                        (screenContext.applicationContext as NiroApplication)
+                                            .settings
+                                            .setTextSize(next)
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    stringResource(R.string.chat_text_size, sizeName),
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        item {
-                            val voiceLangName =
-                                stringResource(
-                                    when (providerState.voiceLanguagePref) {
-                                        VoiceLanguagePref.AUTO -> R.string.chat_voice_lang_auto
-                                        VoiceLanguagePref.ENGLISH -> R.string.chat_voice_lang_english
-                                        VoiceLanguagePref.INDONESIAN -> R.string.chat_voice_lang_indonesian
-                                        VoiceLanguagePref.SYSTEM -> R.string.chat_voice_lang_system
-                                    },
-                                )
-                            OutlinedButton(
-                                onClick = {
-                                    val next = providerState.voiceLanguagePref.next()
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    chat.setVoiceLanguagePref(next)
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    stringResource(R.string.chat_menu_voice_language, voiceLangName),
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        item {
-                            val mathStatus =
-                                stringResource(
-                                    if (providerState.mathKeyboardEnabled) {
-                                        R.string.chat_math_on
-                                    } else {
-                                        R.string.chat_math_off
-                                    },
-                                )
-                            val mathToggleFailed = stringResource(R.string.chat_math_toggle_failed)
-                            OutlinedButton(
-                                onClick = {
-                                    val next = !providerState.mathKeyboardEnabled
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    menuScope.launch {
-                                        runCatching {
-                                            (screenContext.applicationContext as NiroApplication)
-                                                .settings
-                                                .setMathKeyboardEnabled(next)
-                                        }.onSuccess {
-                                            if (notice == mathToggleFailed) notice = ""
-                                        }.onFailure { error ->
-                                            if (error is CancellationException) throw error
-                                            notice = mathToggleFailed
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    stringResource(R.string.chat_menu_math_keyboard, mathStatus),
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        if (BuildConfig.DEBUG) {
-                            items(
-                                listOf("Full fixture", "Unicode", "Math", "Code", "Table", "Partial syntax"),
-                            ) { name ->
-                                Button(onClick = {
-                                    section = name
-                                    renderLab = true
-                                    sectionMenu = false
-                                }, modifier = Modifier.fillMaxWidth()) { Text(name) }
-                            }
-                            item {
-                                Button(onClick = {
-                                    renderLab = false
-                                    sectionMenu = false
-                                    following = true
-                                    chat.start("RenderLab streaming fixture", fixture)
-                                }, enabled = !chatState.generating, modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        "Stream fixture",
-                                    )
                                 }
-                            }
-                        }
+                            },
+                            onCycleVoiceLanguage = {
+                                val next = providerState.voiceLanguagePref.next()
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                chat.setVoiceLanguagePref(next)
+                            },
+                            onToggleMathKeyboard = {
+                                val next = !providerState.mathKeyboardEnabled
+                                val mathToggleFailed = errorResources.getString(R.string.chat_math_toggle_failed)
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                menuScope.launch {
+                                    runCatching {
+                                        (screenContext.applicationContext as NiroApplication)
+                                            .settings
+                                            .setMathKeyboardEnabled(next)
+                                    }.onSuccess {
+                                        if (notice == mathToggleFailed) notice = ""
+                                    }.onFailure { error ->
+                                        if (error is CancellationException) throw error
+                                        notice = mathToggleFailed
+                                    }
+                                }
+                            },
+                            onOpenRenderLabSection = { name ->
+                                section = name
+                                renderLab = true
+                                sectionMenu = false
+                            },
+                            onStreamFixture = {
+                                renderLab = false
+                                sectionMenu = false
+                                following = true
+                                chat.start("RenderLab streaming fixture", fixture)
+                            },
+                        )
                     } else {
                         if (noticeRowShown) {
                             item {
@@ -2934,788 +2710,6 @@ private fun ChatReader(
         }
     }
 }
-
-/**
- * History: recent conversations plus a search over every message ever stored.
- *
- * Search lives here rather than on a second screen because History already owns the round-screen
- * budget for a list, and a hit is just a conversation to open. It is a SQLite `LIKE` scan
- * (`likeTerms` escapes the wildcards), not FTS5: Android's bundled SQLite has no fts5 module, which
- * was measured on a Wear emulator as `no such module: fts5`.
- */
-@Composable
-private fun PinnedBadge(
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier.size(12.dp)) {
-        val w = size.width
-        val h = size.height
-        val path =
-            androidx.compose.ui.graphics.Path().apply {
-                moveTo(w * 0.25f, h * 0.12f)
-                lineTo(w * 0.75f, h * 0.12f)
-                lineTo(w * 0.68f, h * 0.55f)
-                lineTo(w * 0.85f, h * 0.65f)
-                lineTo(w * 0.54f, h * 0.65f)
-                lineTo(w * 0.5f, h * 0.94f)
-                lineTo(w * 0.46f, h * 0.65f)
-                lineTo(w * 0.15f, h * 0.65f)
-                lineTo(w * 0.32f, h * 0.55f)
-                close()
-            }
-        drawPath(path, color = tint)
-    }
-}
-
-private fun highlightSearchMatches(
-    text: String,
-    plainTerms: List<String>,
-    highlightBg: Color,
-    highlightFg: Color,
-): AnnotatedString {
-    val ranges = findSearchMatchRanges(text, plainTerms)
-    if (ranges.isEmpty()) return AnnotatedString(text)
-    return buildAnnotatedString {
-        var cursor = 0
-        for (range in ranges) {
-            val start = range.first.coerceIn(cursor, text.length)
-            val end = (range.last + 1).coerceIn(start, text.length)
-            if (start > cursor) append(text.substring(cursor, start))
-            if (end > start) {
-                withStyle(
-                    SpanStyle(
-                        color = highlightFg,
-                        background = highlightBg,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                ) {
-                    append(text.substring(start, end))
-                }
-            }
-            cursor = end
-        }
-        if (cursor < text.length) append(text.substring(cursor))
-    }
-}
-
-@Composable
-private fun HistoryScreen(
-    conversations: List<Conversation>,
-    deletingIds: Set<String> = emptySet(),
-    generating: Boolean,
-    // `open`/`newChat` refuse while an answer is unsaved. The list used to stay enabled anyway, so a
-    // tap closed History, changed nothing, and took the search text with it — a dead tap over a
-    // reader that never moved. The menu's own New chat button was fixed for exactly this.
-    unsaved: Boolean,
-    currentId: String?,
-    error: String?,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    onBack: () -> Unit,
-    onDismissError: () -> Unit,
-    onRename: (String, String) -> Unit,
-    onTogglePin: (String, Boolean) -> Unit,
-    onDelete: (String) -> Unit,
-    onSelect: (String?, Long?) -> Unit,
-) {
-    val context = LocalContext.current
-    val app = context.applicationContext as NiroApplication
-    val metrics = rememberWatchMetrics()
-    val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
-    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var searchLimit by rememberSaveable { mutableIntStateOf(SEARCH_LIMIT) }
-    var searchRetryNonce by remember { mutableIntStateOf(0) }
-    var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
-    var searched by remember { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-    var searchFailed by remember { mutableStateOf(false) }
-    var confirmDeleteId by remember { mutableStateOf<String?>(null) }
-    var lastFailedDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
-    var renameField by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    val renamingConversation = conversations.firstOrNull { it.id == renamingId }
-
-    BackHandler(renamingConversation != null) {
-        renamingId = null
-        renameField = TextFieldValue()
-    }
-    BackHandler(confirmDeleteId != null && renamingConversation == null) { confirmDeleteId = null }
-    LaunchedEffect(confirmDeleteId) {
-        if (confirmDeleteId != null) {
-            delay(5000L)
-            confirmDeleteId = null
-        }
-    }
-    LaunchedEffect(query.text) {
-        searchLimit = SEARCH_LIMIT
-    }
-    // Debounced so a fast typist does not issue one SQL query per keystroke on a watch.
-    LaunchedEffect(query.text, searchLimit, searchRetryNonce) {
-        val rawQuery = query.text
-        if (likeTerms(rawQuery).isEmpty()) {
-            hits = emptyList()
-            searched = ""
-            searching = false
-            searchFailed = false
-        } else {
-            // Drop the previous result set BEFORE the wait. It used to stay on screen for the whole
-            // debounce window, so the rows shown did not match the text in the field, and tapping
-            // one opened a conversation from the query the user had already replaced.
-            hits = emptyList()
-            searched = ""
-            searchFailed = false
-            searching = true
-            kotlinx.coroutines.delay(SEARCH_DEBOUNCE_MS)
-            val signal = CancellationSignal()
-            val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { signal.cancel() }
-            try {
-                val result =
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        app.database.searchMessagesChecked(rawQuery, searchLimit, signal)
-                    }
-                result
-                    .onSuccess { list ->
-                        hits = list
-                        searched = rawQuery
-                        searchFailed = false
-                    }.onFailure {
-                        hits = emptyList()
-                        searched = rawQuery
-                        searchFailed = true
-                    }
-            } finally {
-                searching = false
-                handle?.dispose()
-            }
-        }
-    }
-    if (renamingConversation != null) {
-        val renameFocusRequester = remember { FocusRequester() }
-        LaunchedEffect(renamingConversation.id) {
-            renameFocusRequester.requestFocus()
-            keyboardController?.show()
-        }
-        val canSaveRename = renameField.text.isNotBlank()
-        val submitRename = {
-            if (canSaveRename) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onRename(renamingConversation.id, renameField.text)
-                renamingId = null
-                renameField = TextFieldValue()
-                keyboardController?.hide()
-            }
-        }
-        val renameLabel = stringResource(R.string.chat_history_rename)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .imePadding()
-                .padding(horizontal = metrics.composerHorizontalDp, vertical = metrics.composerVerticalDp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                renameLabel,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
-            BasicTextField(
-                value = renameField,
-                onValueChange = { renameField = it },
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, Color(0xFF3A4450), RoundedCornerShape(10.dp))
-                        .background(Color(0xFF161B22))
-                        .padding(10.dp)
-                        .focusRequester(renameFocusRequester)
-                        .semantics { contentDescription = renameLabel },
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                cursorBrush =
-                    androidx.compose.ui.graphics
-                        .SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submitRename() }),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        renamingId = null
-                        renameField = TextFieldValue()
-                        keyboardController?.hide()
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.chat_cancel),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Button(
-                    enabled = canSaveRename,
-                    onClick = submitRename,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.chat_history_rename_save),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        return
-    }
-    BindSimpleRotaryScroll(listState)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        LazyColumn(
-            Modifier.fillMaxSize().imePadding(),
-            state = listState,
-            contentPadding =
-                PaddingValues(
-                    start = metrics.listHorizontalDp,
-                    end = metrics.listHorizontalDp,
-                    top = metrics.listVerticalDp,
-                    bottom = metrics.listVerticalDp + 44.dp,
-                ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            item {
-                Text(
-                    stringResource(R.string.chat_history),
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center,
-                    fontSize = 18.sp,
-                )
-            }
-            item {
-                Button(
-                    onClick = onBack,
-                    modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally),
-                ) {
-                    Text(stringResource(R.string.chat_back))
-                }
-            }
-            if (error == FailureToken.DELETE_FAILED) {
-                item {
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF241214))
-                                .border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
-                                    RoundedCornerShape(10.dp),
-                                ).padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.chat_error_delete_failed),
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            val retryTargetId = lastFailedDeleteId
-                            if (retryTargetId != null) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 40.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.18f))
-                                            .border(1.dp, MaterialTheme.colorScheme.error, RoundedCornerShape(999.dp))
-                                            .clickable(enabled = !generating && !unsaved, role = Role.Button) {
-                                                onDismissError()
-                                                onDelete(retryTargetId)
-                                            }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        stringResource(R.string.chat_retry),
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.error,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 40.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(999.dp))
-                                        .background(Color(0xFF161B22))
-                                        .clickable(role = Role.Button) {
-                                            lastFailedDeleteId = null
-                                            onDismissError()
-                                        }.padding(horizontal = 8.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    stringResource(R.string.chat_cancel),
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            } else if (error == FailureToken.HISTORY_UNREADABLE || error == FailureToken.HISTORY_RETRYING) {
-                item {
-                    Text(
-                        errorText(error) ?: stringResource(R.string.chat_history_load_failed),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-            }
-            item {
-                // The `semantics` lambda is not a composable scope.
-                val searchLabel = stringResource(R.string.chat_search_messages)
-                val clearSearchLabel = stringResource(R.string.chat_history_clear_search)
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .background(Color(0xFF161B22), RoundedCornerShape(10.dp))
-                            .border(1.dp, Color(0xFF3A4450), RoundedCornerShape(10.dp))
-                            .padding(start = 12.dp, end = if (query.text.isNotEmpty()) 4.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .padding(vertical = 12.dp)
-                                .semantics { contentDescription = searchLabel },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
-                        textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                        cursorBrush =
-                            androidx.compose.ui.graphics
-                                .SolidColor(Color.White),
-                        decorationBox = { field ->
-                            if (query.text.isEmpty()) {
-                                Text(
-                                    stringResource(R.string.chat_search_placeholder),
-                                    fontSize = 15.sp,
-                                    color = Color(0xFF8E939B),
-                                )
-                            }
-                            field()
-                        },
-                    )
-                    if (query.text.isNotEmpty()) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .semantics { contentDescription = clearSearchLabel }
-                                    .clickable(role = Role.Button) {
-                                        query = TextFieldValue()
-                                    },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                "×",
-                                fontSize = 18.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            item {
-                Button(
-                    enabled = !generating && !unsaved,
-                    onClick = { onSelect(null, null) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        stringResource(R.string.chat_new_chat),
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-            if (query.text.isNotBlank()) {
-                val plainTerms = unescapeLikeTerms(likeTerms(searched.ifBlank { query.text }))
-                if (searching) {
-                    item {
-                        Text(
-                            stringResource(R.string.chat_history_searching),
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                } else if (searchFailed) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                stringResource(R.string.chat_history_search_failed),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            OutlinedButton(
-                                onClick = { searchRetryNonce++ },
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(stringResource(R.string.chat_retry))
-                            }
-                        }
-                    }
-                } else if (hits.isEmpty() && searched.isNotBlank()) {
-                    item { Text(stringResource(R.string.chat_no_matches), fontSize = 14.sp) }
-                }
-                items(hits, key = { "hit-${it.messageId}" }) { hit ->
-                    val roleLabel =
-                        stringResource(if (hit.role == "USER") R.string.chat_you else R.string.chat_answer)
-                    val isDeleting = hit.conversationId in deletingIds
-                    val titleText = hit.conversationTitle.ifBlank { roleLabel }
-                    val ageText =
-                        if (hit.updatedAt > 0L) formatRelativeTime(resources, hit.updatedAt) else ""
-                    val snippetLabel = stringResource(R.string.chat_hit_label, roleLabel, hit.rawContent)
-                    val highlightBg = Color(0xFF1F4E46)
-                    val highlightFg = MaterialTheme.colorScheme.primary
-                    // Same guard as the conversation rows: opening during generation is refused by the
-                    // ViewModel, and closing History anyway looked like a dead tap that lost the search.
-                    OutlinedButton(
-                        enabled = !generating && !unsaved && !isDeleting,
-                        onClick = { onSelect(hit.conversationId, hit.messageId) },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    highlightSearchMatches(titleText, plainTerms, highlightBg, highlightFg),
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (ageText.isNotEmpty()) {
-                                    Text(
-                                        ageText,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Text(
-                                highlightSearchMatches(snippetLabel, plainTerms, highlightBg, highlightFg),
-                                fontSize = 12.sp,
-                                lineHeight = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                if (hits.size >= searchLimit) {
-                    item {
-                        OutlinedButton(
-                            onClick = { searchLimit += SEARCH_LIMIT },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                stringResource(R.string.chat_history_more_hits),
-                                fontSize = 12.sp,
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-            } else if (conversations.isEmpty()) {
-                item {
-                    Text(
-                        stringResource(R.string.chat_history_empty),
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            } else {
-                items(conversations, key = { it.id }) { conversation ->
-                    val isCurrent = conversation.id == currentId
-                    val isDeleting = conversation.id in deletingIds
-                    val isConfirmingDelete = confirmDeleteId == conversation.id && !isDeleting
-                    val ageText = formatRelativeTime(resources, conversation.updatedAt)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val rowContent: @Composable () -> Unit = {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                if (conversation.pinned) {
-                                    PinnedBadge(
-                                        tint =
-                                            if (isCurrent) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.primary
-                                            },
-                                    )
-                                }
-                                Text(
-                                    conversation.title,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontSize = 13.sp,
-                                    lineHeight = 16.sp,
-                                )
-                                Text(
-                                    ageText,
-                                    fontSize = 10.sp,
-                                    color =
-                                        if (isCurrent) {
-                                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                )
-                            }
-                        }
-                        val cardPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        if (isCurrent) {
-                            Button(
-                                enabled = !unsaved && !isDeleting,
-                                onClick = { onSelect(conversation.id, null) },
-                                contentPadding = cardPadding,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { rowContent() }
-                        } else {
-                            OutlinedButton(
-                                enabled = !generating && !unsaved && !isDeleting,
-                                onClick = { onSelect(conversation.id, null) },
-                                contentPadding = cardPadding,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { rowContent() }
-                        }
-                        AnimatedContent(
-                            targetState = isConfirmingDelete,
-                            transitionSpec = {
-                                (fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.94f)) togetherWith
-                                    (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.94f))
-                            },
-                            label = "historyDeleteState",
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { confirming ->
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                val actionsEnabled = !generating && !unsaved && !isDeleting
-                                if (confirming) {
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 40.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .border(
-                                                    1.dp,
-                                                    MaterialTheme.colorScheme.error,
-                                                    RoundedCornerShape(999.dp),
-                                                ).background(Color(0xFF3A1214))
-                                                .clickable(enabled = actionsEnabled, role = Role.Button) {
-                                                    confirmDeleteId = null
-                                                    lastFailedDeleteId = conversation.id
-                                                    onDelete(conversation.id)
-                                                }.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.chat_history_delete_confirm),
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.error,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 40.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .border(
-                                                    1.dp,
-                                                    MaterialTheme.colorScheme.outline,
-                                                    RoundedCornerShape(999.dp),
-                                                ).background(Color(0xFF161B22))
-                                                .clickable(enabled = actionsEnabled, role = Role.Button) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    confirmDeleteId = null
-                                                }.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.chat_cancel),
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                } else {
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 40.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .border(
-                                                    1.dp,
-                                                    if (conversation.pinned) {
-                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.outlineVariant
-                                                    },
-                                                    RoundedCornerShape(999.dp),
-                                                ).background(Color(0xFF10141A))
-                                                .clickable(enabled = !isDeleting, role = Role.Button) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onTogglePin(conversation.id, !conversation.pinned)
-                                                }.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            stringResource(
-                                                if (conversation.pinned) {
-                                                    R.string.chat_history_unpin
-                                                } else {
-                                                    R.string.chat_history_pin
-                                                },
-                                            ),
-                                            fontSize = 11.sp,
-                                            color =
-                                                if (conversation.pinned) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 40.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .border(
-                                                    1.dp,
-                                                    MaterialTheme.colorScheme.outlineVariant,
-                                                    RoundedCornerShape(999.dp),
-                                                ).background(Color(0xFF10141A))
-                                                .clickable(enabled = !isDeleting, role = Role.Button) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    renamingId = conversation.id
-                                                    renameField = fieldOf(conversation.title)
-                                                }.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.chat_history_rename),
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 40.dp)
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .border(
-                                                    1.dp,
-                                                    MaterialTheme.colorScheme.outlineVariant,
-                                                    RoundedCornerShape(999.dp),
-                                                ).background(Color(0xFF10141A))
-                                                .clickable(enabled = actionsEnabled, role = Role.Button) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    confirmDeleteId = conversation.id
-                                                }.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.chat_history_delete),
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = TextAlign.Center,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        WatchScrollIndicator(state = listState, isRound = metrics.isRound)
-    }
-}
-
-private fun formatRelativeTime(
-    resources: android.content.res.Resources,
-    updatedAtMs: Long,
-    nowMs: Long = System.currentTimeMillis(),
-): String {
-    val diffMs = (nowMs - updatedAtMs).coerceAtLeast(0L)
-    val mins = (diffMs / 60_000L).toInt()
-    if (mins < 1) return resources.getString(R.string.chat_time_now)
-    if (mins < 60) return resources.getString(R.string.chat_time_minutes, mins)
-    val hours = mins / 60
-    if (hours < 24) return resources.getString(R.string.chat_time_hours, hours)
-    val days = hours / 24
-    return resources.getString(R.string.chat_time_days, days)
-}
-
-private const val SEARCH_DEBOUNCE_MS = 250L
-
-/** ponytail: 40 hits; a watch list never shows more without another query. */
-private const val SEARCH_LIMIT = 40
 
 /**
  * Mark a clip sensitive so Android 13+ does not show a content preview of a conversation answer on

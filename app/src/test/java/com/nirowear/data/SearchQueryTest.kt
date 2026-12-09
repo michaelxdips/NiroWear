@@ -110,4 +110,26 @@ class SearchQueryTest {
         assertTrue(snippet.contains("eigenvalue"))
         assertTrue(snippet.startsWith("…") || snippet.endsWith("…"))
     }
+
+    @Test
+    fun unicodeCaseInsensitiveAndNfdNormalizedMatchingWork() {
+        assertTrue(hasNonAsciiTerm(listOf("café")))
+        assertTrue(hasNonAsciiTerm(listOf("quantum", "Σ")))
+        assertTrue(!hasNonAsciiTerm(listOf("eigenvalue", "matrix_2d")))
+
+        assertTrue(containsUnicodeIgnoreCase("Best CAFÉ in town", normalizeSearchNfc("café")))
+        assertTrue(containsUnicodeIgnoreCase("Best cafe\u0301 in town", normalizeSearchNfc("CAFÉ")))
+        assertTrue(containsUnicodeIgnoreCase("NAÏVE Bayes & ÜBER", normalizeSearchNfc("naïve")))
+        assertTrue(containsUnicodeIgnoreCase("Wavefunction ψ(x)", normalizeSearchNfc("Ψ")))
+        assertTrue(containsUnicodeIgnoreCase("Космос и москва", normalizeSearchNfc("Москва")))
+
+        val nfdInput = "Go to cafe\u0301 for NAÏVE tea"
+        val nfdRanges = findSearchMatchRanges(nfdInput, listOf("CAFÉ", "naïve"))
+        assertEquals(2, nfdRanges.size)
+        assertEquals("cafe\u0301", nfdInput.substring(nfdRanges[0].first, nfdRanges[0].last + 1))
+        assertEquals("NAÏVE", nfdInput.substring(nfdRanges[1].first, nfdRanges[1].last + 1))
+
+        val nfdSnippet = extractSearchSnippetPlain("Intro ".repeat(20) + "drink cafe\u0301 daily", listOf("CAFÉ"), maxChars = 40)
+        assertTrue("Expected NFD snippet hit, got: $nfdSnippet", nfdSnippet.contains("cafe\u0301"))
+    }
 }
