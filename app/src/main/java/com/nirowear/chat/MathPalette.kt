@@ -10,6 +10,8 @@ import com.nirowear.R
 import com.nirowear.renderer.MathDelimKind
 import com.nirowear.renderer.MathSpan
 import com.nirowear.renderer.MathSpanScanner
+import com.nirowear.renderer.NativeMathGuard
+import java.text.BreakIterator
 
 internal enum class MathCategory(
     @param:StringRes val labelRes: Int,
@@ -260,7 +262,7 @@ internal object MathPalette {
                         R.string.chat_math_key_var_x,
                         isRaw = true,
                         id = "var_x",
-                        secondary = MathKey("i", "i", R.string.chat_math_key_var_x, isRaw = true, id = "sec_var_i"),
+                        secondary = MathKey("i", "i", R.string.chat_math_key_var_i, isRaw = true, id = "sec_var_i"),
                     ),
                     MathKey(
                         "y",
@@ -268,7 +270,7 @@ internal object MathPalette {
                         R.string.chat_math_key_var_y,
                         isRaw = true,
                         id = "var_y",
-                        secondary = MathKey("j", "j", R.string.chat_math_key_var_y, isRaw = true, id = "sec_var_j"),
+                        secondary = MathKey("j", "j", R.string.chat_math_key_var_j, isRaw = true, id = "sec_var_j"),
                     ),
                     MathKey(
                         "n",
@@ -276,7 +278,7 @@ internal object MathPalette {
                         R.string.chat_math_key_var_n,
                         isRaw = true,
                         id = "var_n",
-                        secondary = MathKey("k", "k", R.string.chat_math_key_var_n, isRaw = true, id = "sec_var_k"),
+                        secondary = MathKey("k", "k", R.string.chat_math_key_var_k, isRaw = true, id = "sec_var_k"),
                     ),
                     MathKey(
                         "a",
@@ -284,7 +286,7 @@ internal object MathPalette {
                         R.string.chat_math_key_var_a,
                         isRaw = true,
                         id = "var_a",
-                        secondary = MathKey("q", "q", R.string.chat_math_key_var_a, isRaw = true, id = "sec_var_q"),
+                        secondary = MathKey("q", "q", R.string.chat_math_key_var_q, isRaw = true, id = "sec_var_q"),
                     ),
                     MathKey(
                         "b",
@@ -292,7 +294,7 @@ internal object MathPalette {
                         R.string.chat_math_key_var_b,
                         isRaw = true,
                         id = "var_b",
-                        secondary = MathKey("z", "z", R.string.chat_math_key_var_b, isRaw = true, id = "sec_var_z"),
+                        secondary = MathKey("z", "z", R.string.chat_math_key_var_z, isRaw = true, id = "sec_var_z"),
                     ),
                     // Rows 6-8: remaining F6 punctuation/delimiters
                     MathKey(".", ".", R.string.chat_math_key_dot, isRaw = true, id = "dot"),
@@ -305,7 +307,7 @@ internal object MathPalette {
                     MathKey("{", "\\{", R.string.chat_math_key_lbrace, unicodeInsert = "{", id = "lbrace"),
                     MathKey("}", "\\}", R.string.chat_math_key_rbrace, unicodeInsert = "}", id = "rbrace"),
                     MathKey(";", ";", R.string.chat_math_key_semicolon, isRaw = true, id = "semicolon"),
-                    MathKey("$", "$", R.string.chat_math_key_dollar, isRaw = true, id = "dollar"),
+                    MathKey("$", "\\$", R.string.chat_math_key_dollar, unicodeInsert = "$", id = "dollar"),
                     MathKey("%", "\\%", R.string.chat_math_key_percent, unicodeInsert = "%", id = "percent"),
                     MathKey("!", "!", R.string.chat_math_key_bang, isRaw = true, id = "bang"),
                 ),
@@ -325,7 +327,20 @@ internal object MathPalette {
                     MathKey("ϵ", "\\epsilon", R.string.chat_math_key_epsilon, unicodeInsert = "ϵ", id = "epsilon"),
                     MathKey("ζ", "\\zeta", R.string.chat_math_key_zeta, id = "zeta"),
                     MathKey("η", "\\eta", R.string.chat_math_key_eta, id = "eta"),
-                    MathKey("θ", "\\theta", R.string.chat_math_key_theta, id = "theta"),
+                    MathKey(
+                        "θ",
+                        "\\theta",
+                        R.string.chat_math_key_theta,
+                        id = "theta",
+                        secondary =
+                            MathKey(
+                                "ϑ",
+                                "\\vartheta",
+                                R.string.chat_math_key_vartheta,
+                                unicodeInsert = "ϑ",
+                                id = "sec_vartheta",
+                            ),
+                    ),
                     MathKey("ι", "\\iota", R.string.chat_math_key_iota, id = "iota"),
                     MathKey("κ", "\\kappa", R.string.chat_math_key_kappa, id = "kappa"),
                     MathKey("λ", "\\lambda", R.string.chat_math_key_lambda, id = "lambda"),
@@ -333,10 +348,25 @@ internal object MathPalette {
                     MathKey("ν", "\\nu", R.string.chat_math_key_nu, id = "nu"),
                     MathKey("ξ", "\\xi", R.string.chat_math_key_xi, id = "xi"),
                     MathKey("π", "\\pi", R.string.chat_math_key_pi, id = "pi"),
-                    MathKey("ρ", "\\rho", R.string.chat_math_key_rho, id = "rho"),
+                    MathKey(
+                        "ρ",
+                        "\\rho",
+                        R.string.chat_math_key_rho,
+                        id = "rho",
+                        secondary =
+                            MathKey(
+                                "ϱ",
+                                "\\varrho",
+                                R.string.chat_math_key_varrho,
+                                unicodeInsert = "ϱ",
+                                id = "sec_varrho",
+                            ),
+                    ),
                     MathKey("σ", "\\sigma", R.string.chat_math_key_sigma, id = "sigma"),
                     MathKey("τ", "\\tau", R.string.chat_math_key_tau, id = "tau"),
-                    MathKey("φ", "\\phi", R.string.chat_math_key_phi, id = "phi"),
+                    MathKey("υ", "\\upsilon", R.string.chat_math_key_upsilon, unicodeInsert = "υ", id = "upsilon"),
+                    MathKey("φ", "\\varphi", R.string.chat_math_key_varphi, unicodeInsert = "φ", id = "varphi"),
+                    MathKey("ϕ", "\\phi", R.string.chat_math_key_phi, unicodeInsert = "ϕ", id = "phi"),
                     MathKey("χ", "\\chi", R.string.chat_math_key_chi, id = "chi"),
                     MathKey("ψ", "\\psi", R.string.chat_math_key_psi, id = "psi"),
                     MathKey("ω", "\\omega", R.string.chat_math_key_omega, id = "omega"),
@@ -344,6 +374,7 @@ internal object MathPalette {
                     MathKey("Δ", "\\Delta", R.string.chat_math_key_cap_delta, id = "cap_delta"),
                     MathKey("Θ", "\\Theta", R.string.chat_math_key_cap_theta, id = "cap_theta"),
                     MathKey("Λ", "\\Lambda", R.string.chat_math_key_cap_lambda, id = "cap_lambda"),
+                    MathKey("Ξ", "\\Xi", R.string.chat_math_key_cap_xi, unicodeInsert = "Ξ", id = "cap_xi"),
                     MathKey("Π", "\\Pi", R.string.chat_math_key_cap_pi, id = "cap_pi"),
                     MathKey("Σ", "\\Sigma", R.string.chat_math_key_cap_sigma, id = "cap_sigma"),
                     MathKey("Φ", "\\Phi", R.string.chat_math_key_cap_phi, id = "cap_phi"),
@@ -363,6 +394,15 @@ internal object MathPalette {
                     MathKey("∇", "\\nabla", R.string.chat_math_key_nabla, id = "nabla"),
                     MathKey("∗", "\\ast", R.string.chat_math_key_ast, unicodeInsert = "*", id = "ast"),
                     MathKey("⋆", "\\star", R.string.chat_math_key_star_op, unicodeInsert = "⋆", id = "star_op"),
+                    MathKey("°", "^\\circ", R.string.chat_math_key_degree, unicodeInsert = "°", id = "degree"),
+                    MathKey("ℏ", "\\hbar", R.string.chat_math_key_hbar, unicodeInsert = "ℏ", id = "hbar"),
+                    MathKey("⊕", "\\oplus", R.string.chat_math_key_oplus, unicodeInsert = "⊕", id = "oplus"),
+                    MathKey("⊗", "\\otimes", R.string.chat_math_key_otimes, unicodeInsert = "⊗", id = "otimes"),
+                    MathKey("⊖", "\\ominus", R.string.chat_math_key_ominus, unicodeInsert = "⊖", id = "ominus"),
+                    MathKey("†", "\\dagger", R.string.chat_math_key_dagger, unicodeInsert = "†", id = "dagger"),
+                    MathKey("⊥", "\\perp", R.string.chat_math_key_perp, unicodeInsert = "⊥", id = "perp"),
+                    MathKey("⊤", "\\top", R.string.chat_math_key_top, unicodeInsert = "⊤", id = "top"),
+                    MathKey("∥", "\\parallel", R.string.chat_math_key_parallel, unicodeInsert = "∥", id = "parallel"),
                 ),
             MathCategory.RELATIONS to
                 listOf(
@@ -375,22 +415,49 @@ internal object MathPalette {
                     MathKey("≫", "\\gg", R.string.chat_math_key_gg, id = "gg"),
                     MathKey("∝", "\\propto", R.string.chat_math_key_propto, id = "propto"),
                     MathKey("∼", "\\sim", R.string.chat_math_key_sim, id = "sim"),
+                    MathKey("≃", "\\simeq", R.string.chat_math_key_simeq, unicodeInsert = "≃", id = "simeq"),
+                    MathKey("≅", "\\cong", R.string.chat_math_key_cong, unicodeInsert = "≅", id = "cong"),
+                    MathKey("⪯", "\\preceq", R.string.chat_math_key_preceq, unicodeInsert = "⪯", id = "preceq"),
+                    MathKey("⪰", "\\succeq", R.string.chat_math_key_succeq, unicodeInsert = "⪰", id = "succeq"),
+                    MathKey(
+                        "≢",
+                        "\\not\\equiv",
+                        R.string.chat_math_key_not_equiv,
+                        unicodeInsert = "≢",
+                        id = "not_equiv",
+                    ),
+                    MathKey("∣", "\\mid", R.string.chat_math_key_mid, unicodeInsert = "∣", id = "mid"),
                 ),
             MathCategory.LOGIC_SETS to
                 listOf(
                     MathKey("∈", "\\in", R.string.chat_math_key_in, id = "in"),
                     MathKey("∉", "\\notin", R.string.chat_math_key_notin, id = "notin"),
+                    MathKey("∋", "\\ni", R.string.chat_math_key_ni, unicodeInsert = "∋", id = "ni"),
                     MathKey("⊂", "\\subset", R.string.chat_math_key_subset, id = "subset"),
                     MathKey("⊆", "\\subseteq", R.string.chat_math_key_subseteq, id = "subseteq"),
+                    MathKey("⊃", "\\supset", R.string.chat_math_key_supset, unicodeInsert = "⊃", id = "supset"),
+                    MathKey("⊇", "\\supseteq", R.string.chat_math_key_supseteq, unicodeInsert = "⊇", id = "supseteq"),
                     MathKey("∪", "\\cup", R.string.chat_math_key_cup, id = "cup"),
                     MathKey("∩", "\\cap", R.string.chat_math_key_cap, id = "cap"),
+                    MathKey("⋃", "\\bigcup", R.string.chat_math_key_bigcup, unicodeInsert = "⋃", id = "bigcup"),
+                    MathKey("⋂", "\\bigcap", R.string.chat_math_key_bigcap, unicodeInsert = "⋂", id = "bigcap"),
                     MathKey("∅", "\\emptyset", R.string.chat_math_key_emptyset, id = "emptyset"),
                     MathKey("∀", "\\forall", R.string.chat_math_key_forall, id = "forall"),
                     MathKey("∃", "\\exists", R.string.chat_math_key_exists, id = "exists"),
+                    MathKey(
+                        "∃!",
+                        "\\exists!",
+                        R.string.chat_math_key_exists_unique,
+                        unicodeInsert = "∃!",
+                        id = "exists_unique",
+                    ),
                     MathKey("¬", "\\neg", R.string.chat_math_key_neg, id = "neg"),
                     MathKey("∧", "\\land", R.string.chat_math_key_land, id = "land"),
                     MathKey("∨", "\\lor", R.string.chat_math_key_lor, id = "lor"),
+                    MathKey("⋀", "\\bigwedge", R.string.chat_math_key_bigwedge, unicodeInsert = "⋀", id = "bigwedge"),
+                    MathKey("⋁", "\\bigvee", R.string.chat_math_key_bigvee, unicodeInsert = "⋁", id = "bigvee"),
                     MathKey("∴", "\\therefore", R.string.chat_math_key_therefore, id = "therefore"),
+                    MathKey("∵", "\\because", R.string.chat_math_key_because, unicodeInsert = "∵", id = "because"),
                     MathKey("⊢", "\\vdash", R.string.chat_math_key_vdash, id = "vdash"),
                     MathKey("⊨", "\\models", R.string.chat_math_key_models, id = "models"),
                     MathKey("∖", "\\setminus", R.string.chat_math_key_setminus, id = "setminus"),
@@ -406,23 +473,114 @@ internal object MathPalette {
                     MathKey("↦", "\\mapsto", R.string.chat_math_key_mapsto, id = "mapsto"),
                     MathKey("↑", "\\uparrow", R.string.chat_math_key_uparrow, id = "uparrow"),
                     MathKey("↓", "\\downarrow", R.string.chat_math_key_downarrow, id = "downarrow"),
+                    MathKey(
+                        "⟹",
+                        "\\Longrightarrow",
+                        R.string.chat_math_key_long_implies,
+                        unicodeInsert = "⟹",
+                        id = "long_implies",
+                    ),
+                    MathKey(
+                        "⟺",
+                        "\\Longleftrightarrow",
+                        R.string.chat_math_key_long_iff,
+                        unicodeInsert = "⟺",
+                        id = "long_iff",
+                    ),
+                    MathKey(
+                        "↪",
+                        "\\hookrightarrow",
+                        R.string.chat_math_key_hookrightarrow,
+                        unicodeInsert = "↪",
+                        id = "hookrightarrow",
+                    ),
+                    MathKey(
+                        "→{}",
+                        "\\xrightarrow{}",
+                        R.string.chat_math_key_xrightarrow,
+                        unicodeInsert = "→",
+                        forceMathWrap = true,
+                        id = "xrightarrow",
+                    ),
+                    MathKey(
+                        "←{}",
+                        "\\xleftarrow{}",
+                        R.string.chat_math_key_xleftarrow,
+                        unicodeInsert = "←",
+                        forceMathWrap = true,
+                        id = "xleftarrow",
+                    ),
+                    MathKey(
+                        "⇑",
+                        "\\Uparrow",
+                        R.string.chat_math_key_cap_uparrow,
+                        unicodeInsert = "⇑",
+                        id = "cap_uparrow",
+                    ),
+                    MathKey(
+                        "⇓",
+                        "\\Downarrow",
+                        R.string.chat_math_key_cap_downarrow,
+                        unicodeInsert = "⇓",
+                        id = "cap_downarrow",
+                    ),
                 ),
             MathCategory.STRUCTURES to
                 listOf(
                     MathKey("a/b", "\\frac{}{}", R.string.chat_math_key_frac, forceMathWrap = true, id = "frac"),
                     MathKey("√x", "\\sqrt{}", R.string.chat_math_key_sqrt, forceMathWrap = true, id = "sqrt"),
+                    MathKey("ⁿ√x", "\\sqrt[]{}", R.string.chat_math_key_nroot, forceMathWrap = true, id = "nroot"),
                     MathKey("xⁿ", "^{}", R.string.chat_math_key_sup, forceMathWrap = true, id = "sup"),
                     MathKey("xₙ", "_{}", R.string.chat_math_key_sub, forceMathWrap = true, id = "sub"),
                     MathKey("|x|", "\\left|\\right|", R.string.chat_math_key_abs, forceMathWrap = true, id = "abs"),
+                    MathKey(
+                        "‖x‖",
+                        "\\left\\|\\right\\|",
+                        R.string.chat_math_key_norm,
+                        forceMathWrap = true,
+                        id = "norm",
+                    ),
+                    MathKey(
+                        "⟨x⟩",
+                        "\\langle \\rangle",
+                        R.string.chat_math_key_langle_rangle,
+                        forceMathWrap = true,
+                        id = "langle_rangle",
+                    ),
+                    MathKey(
+                        "⌊x⌋",
+                        "\\lfloor \\rfloor",
+                        R.string.chat_math_key_floor,
+                        forceMathWrap = true,
+                        id = "floor",
+                    ),
+                    MathKey("⌈x⌉", "\\lceil \\rceil", R.string.chat_math_key_ceil, forceMathWrap = true, id = "ceil"),
+                    MathKey("txt", "\\text{}", R.string.chat_math_key_text, forceMathWrap = true, id = "text_box"),
                     MathKey("∑", "\\sum_{}^{}", R.string.chat_math_key_sum, forceMathWrap = true, id = "sum"),
                     MathKey("∏", "\\prod_{}^{}", R.string.chat_math_key_prod, forceMathWrap = true, id = "prod"),
                     MathKey("∫", "\\int_{}^{}", R.string.chat_math_key_int, forceMathWrap = true, id = "int"),
+                    MathKey(
+                        "∬",
+                        "\\iint",
+                        R.string.chat_math_key_iint,
+                        unicodeInsert = "∬",
+                        forceMathWrap = true,
+                        id = "iint",
+                    ),
                     MathKey("∮", "\\oint_{}", R.string.chat_math_key_oint, forceMathWrap = true, id = "oint"),
                     MathKey("lim", "\\lim_{}", R.string.chat_math_key_lim, forceMathWrap = true, id = "lim"),
                     MathKey("nCr", "\\binom{}{}", R.string.chat_math_key_binom, forceMathWrap = true, id = "binom"),
                     MathKey("vec", "\\vec{}", R.string.chat_math_key_vec, forceMathWrap = true, id = "vec"),
                     MathKey("x̄", "\\bar{}", R.string.chat_math_key_bar, forceMathWrap = true, id = "bar"),
                     MathKey("x̂", "\\hat{}", R.string.chat_math_key_hat, forceMathWrap = true, id = "hat"),
+                    MathKey("ẋ", "\\dot{}", R.string.chat_math_key_dot_acc, forceMathWrap = true, id = "dot_acc"),
+                    MathKey(
+                        "x̃",
+                        "\\tilde{}",
+                        R.string.chat_math_key_tilde_acc,
+                        forceMathWrap = true,
+                        id = "tilde_acc",
+                    ),
                     MathKey(
                         "x̅",
                         "\\overline{}",
@@ -431,6 +589,14 @@ internal object MathPalette {
                         id = "overline",
                     ),
                     MathKey(
+                        "x̲",
+                        "\\underline{}",
+                        R.string.chat_math_key_underline,
+                        forceMathWrap = true,
+                        id = "underline",
+                    ),
+                    MathKey("bf", "\\mathbf{}", R.string.chat_math_key_mathbf, forceMathWrap = true, id = "mathbf"),
+                    MathKey(
                         "[M]",
                         "\\begin{pmatrix} & \\\\ & \\end{pmatrix}",
                         R.string.chat_math_key_matrix,
@@ -438,8 +604,22 @@ internal object MathPalette {
                         id = "matrix",
                     ),
                     MathKey(
+                        "[B]",
+                        "\\begin{bmatrix} & \\\\ & \\end{bmatrix}",
+                        R.string.chat_math_key_bmatrix,
+                        forceMathWrap = true,
+                        id = "bmatrix",
+                    ),
+                    MathKey(
+                        "|M|",
+                        "\\begin{vmatrix} & \\\\ & \\end{vmatrix}",
+                        R.string.chat_math_key_vmatrix,
+                        forceMathWrap = true,
+                        id = "vmatrix",
+                    ),
+                    MathKey(
                         "{..",
-                        "\\begin{cases} \\\\ \\end{cases}",
+                        "\\begin{cases} & \\\\ & \\end{cases}",
                         R.string.chat_math_key_cases,
                         forceMathWrap = true,
                         id = "cases",
@@ -453,46 +633,516 @@ internal object MathPalette {
                     ),
                     MathKey("⋯", "\\cdots", R.string.chat_math_key_cdots, id = "cdots"),
                     MathKey("…", "\\ldots", R.string.chat_math_key_ldots, id = "ldots"),
+                    MathKey("⋮", "\\vdots", R.string.chat_math_key_vdots, unicodeInsert = "⋮", id = "vdots"),
+                    MathKey("⋱", "\\ddots", R.string.chat_math_key_ddots, unicodeInsert = "⋱", id = "ddots"),
                     MathKey("∠", "\\angle", R.string.chat_math_key_angle, id = "angle"),
                 ),
             MathCategory.FUNCTIONS to
                 listOf(
-                    MathKey("sin", "\\sin", R.string.chat_math_key_sin, unicodeInsert = "sin(", id = "sin"),
-                    MathKey("cos", "\\cos", R.string.chat_math_key_cos, unicodeInsert = "cos(", id = "cos"),
-                    MathKey("tan", "\\tan", R.string.chat_math_key_tan, unicodeInsert = "tan(", id = "tan"),
+                    MathKey(
+                        "sin",
+                        "\\sin",
+                        R.string.chat_math_key_sin,
+                        unicodeInsert = "sin(",
+                        id = "sin",
+                        secondary =
+                            MathKey(
+                                "asin",
+                                "\\arcsin",
+                                R.string.chat_math_key_arcsin,
+                                unicodeInsert = "arcsin(",
+                                id = "sec_arcsin",
+                            ),
+                    ),
+                    MathKey(
+                        "cos",
+                        "\\cos",
+                        R.string.chat_math_key_cos,
+                        unicodeInsert = "cos(",
+                        id = "cos",
+                        secondary =
+                            MathKey(
+                                "acos",
+                                "\\arccos",
+                                R.string.chat_math_key_arccos,
+                                unicodeInsert = "arccos(",
+                                id = "sec_arccos",
+                            ),
+                    ),
+                    MathKey(
+                        "tan",
+                        "\\tan",
+                        R.string.chat_math_key_tan,
+                        unicodeInsert = "tan(",
+                        id = "tan",
+                        secondary =
+                            MathKey(
+                                "atan",
+                                "\\arctan",
+                                R.string.chat_math_key_arctan,
+                                unicodeInsert = "arctan(",
+                                id = "sec_arctan",
+                            ),
+                    ),
                     MathKey("log", "\\log", R.string.chat_math_key_log, unicodeInsert = "log(", id = "log"),
+                    MathKey("log₂", "\\log_{2}", R.string.chat_math_key_log2, unicodeInsert = "log₂(", id = "log2"),
                     MathKey("ln", "\\ln", R.string.chat_math_key_ln, unicodeInsert = "ln(", id = "ln"),
                     MathKey("exp", "\\exp", R.string.chat_math_key_exp, unicodeInsert = "exp(", id = "exp"),
+                    MathKey("max", "\\max", R.string.chat_math_key_max, unicodeInsert = "max(", id = "max"),
+                    MathKey("min", "\\min", R.string.chat_math_key_min, unicodeInsert = "min(", id = "min"),
                     MathKey("ℝ", "\\mathbb{R}", R.string.chat_math_key_reals, unicodeInsert = "ℝ", id = "reals"),
                     MathKey("ℤ", "\\mathbb{Z}", R.string.chat_math_key_integers, unicodeInsert = "ℤ", id = "integers"),
                     MathKey("ℕ", "\\mathbb{N}", R.string.chat_math_key_naturals, unicodeInsert = "ℕ", id = "naturals"),
+                    MathKey("ℂ", "\\mathbb{C}", R.string.chat_math_key_complex, unicodeInsert = "ℂ", id = "complex"),
+                    MathKey(
+                        "ℚ",
+                        "\\mathbb{Q}",
+                        R.string.chat_math_key_rationals,
+                        unicodeInsert = "ℚ",
+                        id = "rationals",
+                    ),
+                    MathKey(
+                        "𝔼",
+                        "\\mathbb{E}",
+                        R.string.chat_math_key_expectation,
+                        unicodeInsert = "𝔼",
+                        id = "expectation",
+                    ),
+                    MathKey(
+                        "ℙ",
+                        "\\mathbb{P}",
+                        R.string.chat_math_key_probability,
+                        unicodeInsert = "ℙ",
+                        id = "probability",
+                    ),
+                    MathKey("𝒪", "\\mathcal{O}", R.string.chat_math_key_big_o, unicodeInsert = "O(", id = "big_o"),
+                    MathKey("det", "\\det", R.string.chat_math_key_det, unicodeInsert = "det(", id = "det"),
+                    MathKey("tr", "\\mathrm{tr}", R.string.chat_math_key_trace, unicodeInsert = "tr(", id = "trace"),
+                    MathKey("gcd", "\\gcd", R.string.chat_math_key_gcd, unicodeInsert = "gcd(", id = "gcd"),
+                    MathKey("mod", "\\bmod", R.string.chat_math_key_bmod, unicodeInsert = " mod ", id = "bmod"),
                 ),
         )
 
     val allKeys: List<MathKey> by lazy { keysByCategory.values.flatten() }
+
+    val allKeysWithSecondaries: List<MathKey> by lazy {
+        buildList {
+            for (key in allKeys) {
+                add(key)
+                key.secondary?.let { add(it) }
+            }
+        }
+    }
+
+    private val keysById: Map<String, MathKey> by lazy {
+        buildMap {
+            for (key in allKeys) {
+                putIfAbsent(key.id, key)
+                key.secondary?.let { putIfAbsent(it.id, it) }
+            }
+        }
+    }
+
+    fun findKeyById(id: String): MathKey? = keysById[id]
+}
+
+internal data class EditResult(
+    val text: String,
+    val selection: TextRange,
+    val undoKind: UndoEditKind = UndoEditKind.MACRO,
+) {
+    fun toTextFieldValue(): TextFieldValue = TextFieldValue(text, selection)
+}
+
+internal enum class UndoEditKind {
+    TYPING,
+    WHITESPACE,
+    NEWLINE,
+    DELETE,
+    MACRO,
+    SHORTHAND,
+    EXTERNAL,
+}
+
+internal data class LatexMacroEntry(
+    val command: String,
+    val insert: String,
+    val cursorOffset: Int,
+    val label: String,
+    val hint: String = command,
+    val forceMathWrap: Boolean = false,
+)
+
+internal data class ActiveMacroMatch(
+    val prefixStart: Int,
+    val prefixEnd: Int,
+    val query: String,
+    val insideMath: Boolean,
+    val matches: List<LatexMacroEntry>,
+)
+
+internal sealed interface ShorthandOutcome {
+    val result: TextFieldValue
+
+    data class Plain(
+        override val result: TextFieldValue,
+    ) : ShorthandOutcome
+
+    data class Expanded(
+        override val result: TextFieldValue,
+        val preExpansionLiteral: TextFieldValue,
+        val trigger: String,
+        val replacement: String,
+    ) : ShorthandOutcome
+}
+
+internal data class ActiveMathEnv(
+    val envName: String,
+    val beginStart: Int,
+    val bodyStart: Int,
+    val bodyEnd: Int,
+    val endEnd: Int,
+)
+
+internal object LatexMacroIndex {
+    private val commandHeadRegex = Regex("""^\\[a-zA-Z]+""")
+
+    private fun entry(
+        command: String,
+        insert: String = command,
+        label: String = command.removePrefix("\\"),
+        hint: String = command,
+        forceMathWrap: Boolean = insert.contains("{}") || insert.contains("\\begin{") || insert.contains("\\left"),
+    ): LatexMacroEntry =
+        LatexMacroEntry(
+            command = command,
+            insert = insert,
+            cursorOffset = MathPaletteEditor.computeTemplateCaretOffset(insert),
+            label = label,
+            hint = hint,
+            forceMathWrap = forceMathWrap,
+        )
+
+    val entries: List<LatexMacroEntry> by lazy {
+        val list = mutableListOf<LatexMacroEntry>()
+        val seen = mutableSetOf<Pair<String, String>>()
+
+        fun add(item: LatexMacroEntry) {
+            if (item.insert.contains('\n')) return
+            if (!NativeMathGuard.isSafe(item.insert)) return
+            if (seen.add(item.command to item.insert)) {
+                list += item
+            }
+        }
+
+        for (key in MathPalette.allKeysWithSecondaries) {
+            if (key.isRaw) continue
+            val insert = key.insert
+            if (!insert.startsWith("\\")) continue
+            val cmd =
+                when {
+                    insert.startsWith("\\begin{") -> {
+                        val close = insert.indexOf('}')
+                        if (close > 0) insert.substring(0, close + 1) else insert
+                    }
+
+                    insert.startsWith(
+                        "\\mathbb{",
+                    ) || insert.startsWith("\\mathcal{") || insert.startsWith("\\mathrm{") -> {
+                        val close = insert.indexOf('}')
+                        if (close > 0) insert.substring(0, close + 1) else insert
+                    }
+
+                    insert == "\\not\\equiv" -> {
+                        "\\not\\equiv"
+                    }
+
+                    else -> {
+                        commandHeadRegex.find(insert)?.value ?: continue
+                    }
+                }
+            add(
+                entry(
+                    command = cmd,
+                    insert = insert,
+                    label = key.label,
+                    hint = insert,
+                    forceMathWrap = key.forceMathWrap,
+                ),
+            )
+        }
+
+        val extras =
+            listOf(
+                entry("\\le", label = "≤"),
+                entry("\\ge", label = "≥"),
+                entry("\\ne", label = "≠"),
+                entry("\\sinh", label = "sinh"),
+                entry("\\cosh", label = "cosh"),
+                entry("\\tanh", label = "tanh"),
+                entry("\\sec", label = "sec"),
+                entry("\\csc", label = "csc"),
+                entry("\\cot", label = "cot"),
+                entry("\\inf", label = "inf"),
+                entry("\\sup", label = "sup"),
+                entry("\\ker", label = "ker"),
+                entry("\\dim", label = "dim"),
+                entry("\\deg", label = "deg"),
+                entry("\\arg", label = "arg"),
+                entry("\\mathcal", "\\mathcal{}", label = "cal", forceMathWrap = true),
+                entry("\\mathrm", "\\mathrm{}", label = "rm", forceMathWrap = true),
+                entry("\\mathit", "\\mathit{}", label = "it", forceMathWrap = true),
+                entry("\\mathsf", "\\mathsf{}", label = "sf", forceMathWrap = true),
+                entry("\\texttt", "\\texttt{}", label = "tt", forceMathWrap = true),
+                entry("\\boldsymbol", "\\boldsymbol{}", label = "bsym", forceMathWrap = true),
+                entry("\\pmod", "\\pmod{}", label = "pmod", forceMathWrap = true),
+                entry("\\begin{matrix}", "\\begin{matrix} & \\\\ & \\end{matrix}", label = "mat", forceMathWrap = true),
+                entry(
+                    "\\begin{align}",
+                    "\\begin{align} &= \\\\ &= \\end{align}",
+                    label = "align",
+                    forceMathWrap = true,
+                ),
+                entry("\\begin{gather}", "\\begin{gather} \\\\ \\end{gather}", label = "gath", forceMathWrap = true),
+            )
+        for (extra in extras) add(extra)
+        list
+    }
+
+    val knownCommandHeads: Set<String> by lazy {
+        entries.mapNotNull { commandHeadRegex.find(it.command)?.value }.toSet()
+    }
+
+    fun search(
+        query: String,
+        limit: Int = 8,
+    ): List<LatexMacroEntry> {
+        if (!query.startsWith("\\") || query.length < 2) return emptyList()
+        val qLower = query.lowercase()
+        val exact = mutableListOf<LatexMacroEntry>()
+        val prefix = mutableListOf<LatexMacroEntry>()
+        val contains = mutableListOf<LatexMacroEntry>()
+        for (item in entries) {
+            val cmdLower = item.command.lowercase()
+            when {
+                cmdLower == qLower -> exact += item
+                cmdLower.startsWith(qLower) -> prefix += item
+                cmdLower.contains(qLower.removePrefix("\\")) -> contains += item
+            }
+        }
+        prefix.sortWith(compareBy({ it.command.length }, { it.command }))
+        contains.sortWith(compareBy({ it.command.length }, { it.command }))
+        return (exact + prefix + contains).take(limit.coerceAtLeast(1))
+    }
+
+    fun activeLatexMacroPrefix(
+        text: String,
+        selection: TextRange,
+    ): ActiveMacroMatch? {
+        if (!selection.collapsed) return null
+        val pos = selection.min.coerceIn(0, text.length)
+        if (pos < 2) return null
+        var idx = pos - 1
+        while (idx >= 0 && (text[idx].isLetter() || text[idx] == '{' || text[idx] == '*')) {
+            idx--
+        }
+        if (idx < 0 || text[idx] != '\\') return null
+        if (!MathSpanScanner.isUnescapedAt(text, idx)) return null
+        val query = text.substring(idx, pos)
+        if (query.length < 2 || !query[1].isLetter()) return null
+        val insideMath = MathPaletteEditor.isInsideMath(text, pos)
+        val matches = search(query)
+        if (matches.isEmpty()) return null
+        return ActiveMacroMatch(
+            prefixStart = idx,
+            prefixEnd = pos,
+            query = query,
+            insideMath = insideMath,
+            matches = matches,
+        )
+    }
+
+    fun applyLatexMacroCompletion(
+        text: String,
+        selection: TextRange,
+        entry: LatexMacroEntry,
+    ): EditResult {
+        val active = activeLatexMacroPrefix(text, selection)
+        val replaceStart = active?.prefixStart ?: selection.min.coerceIn(0, text.length)
+        val replaceEnd = active?.prefixEnd ?: selection.max.coerceIn(replaceStart, text.length)
+        val insideMath = MathPaletteEditor.isInsideMath(text, replaceStart)
+        val prefix = text.substring(0, replaceStart)
+        val suffix = text.substring(replaceEnd)
+        val wrap = !insideMath
+        val leadSpace =
+            if (insideMath &&
+                MathPaletteEditor.endsWithLatexCommandPublic(prefix) &&
+                (entry.insert.firstOrNull()?.isLetter() == true || entry.insert.startsWith("\\"))
+            ) {
+                " "
+            } else {
+                ""
+            }
+        val trailSpace =
+            if (insideMath &&
+                entry.cursorOffset == entry.insert.length &&
+                entry.insert.startsWith("\\") &&
+                entry.insert.lastOrNull()?.isLetter() == true &&
+                suffix.firstOrNull()?.isLetter() == true
+            ) {
+                " "
+            } else {
+                ""
+            }
+        val digitSafeTrailingSpace =
+            if (wrap && suffix.firstOrNull()?.isDigit() == true) " " else ""
+        val core = if (wrap) "$${entry.insert}$$digitSafeTrailingSpace" else "$leadSpace${entry.insert}$trailSpace"
+        val caretShift = if (wrap) 1 else leadSpace.length
+        val updated = prefix + core + suffix
+        val newCaret = (replaceStart + caretShift + entry.cursorOffset).coerceIn(0, updated.length)
+        return EditResult(updated, TextRange(newCaret), UndoEditKind.MACRO)
+    }
+}
+
+internal object MathMruCatalog {
+    val defaultFallbackIds: List<String> = listOf("frac", "sqrt", "sup", "sub", "sum")
+
+    /**
+     * Resolves MRU key IDs into at most [maxCount] distinct [MathKey] entries in recency order,
+     * ignoring unknown or duplicate IDs. When [padWithDefaults] is true, fills remaining slots
+     * up to [maxCount] with timeless STEM defaults (`frac`, `sqrt`, `sup`, `sub`, `sum`).
+     */
+    fun resolveMruKeys(
+        mruIds: List<String>,
+        maxCount: Int = 5,
+        padWithDefaults: Boolean = true,
+    ): List<MathKey> {
+        val limit = maxCount.coerceAtLeast(0)
+        if (limit == 0) return emptyList()
+        val resolved = ArrayList<MathKey>(limit)
+        val seenIds = HashSet<String>(limit * 2)
+        for (id in mruIds) {
+            if (resolved.size >= limit) break
+            val key = MathPalette.findKeyById(id) ?: continue
+            if (seenIds.add(key.id)) {
+                resolved += key
+            }
+        }
+        if (padWithDefaults && resolved.size < limit) {
+            for (fallbackId in defaultFallbackIds) {
+                if (resolved.size >= limit) break
+                val key = MathPalette.findKeyById(fallbackId) ?: continue
+                if (seenIds.add(key.id)) {
+                    resolved += key
+                }
+            }
+        }
+        return resolved
+    }
+
+    fun recordUsage(
+        existingIds: List<String>,
+        keyId: String,
+        maxStored: Int = 12,
+    ): List<String> {
+        if (MathPalette.findKeyById(keyId) == null) return existingIds.take(maxStored.coerceAtLeast(0))
+        val limit = maxStored.coerceAtLeast(1)
+        val out = ArrayList<String>(limit)
+        out += keyId
+        for (id in existingIds) {
+            if (out.size >= limit) break
+            if (id != keyId && MathPalette.findKeyById(id) != null) {
+                out += id
+            }
+        }
+        return out
+    }
 }
 
 internal object MathPaletteEditor {
     private val envStartRegex = Regex("""\\begin\{[^}]+\}\s*""")
     private val commandNameRegex = Regex("""^\\[a-zA-Z]+""")
+    private val activeEnvNames =
+        setOf(
+            "bmatrix",
+            "pmatrix",
+            "vmatrix",
+            "matrix",
+            "cases",
+            "aligned",
+            "align",
+            "align*",
+            "gather",
+            "gathered",
+            "Bmatrix",
+            "Vmatrix",
+            "smallmatrix",
+        )
+    private val envBeginTagRegex = Regex("""\\begin\{([a-zA-Z]+\*?)\}""")
+    private val envEndTagRegex = Regex("""\\end\{([a-zA-Z]+\*?)\}""")
+
     private val knownLatexCommands: Set<String> by lazy {
-        (MathPalette.allKeys + MathPalette.allKeys.mapNotNull { it.secondary })
-            .mapNotNull { commandNameRegex.find(it.insert)?.value }
-            .toSet()
+        val catalogCommands =
+            MathPalette.allKeysWithSecondaries
+                .mapNotNull { commandNameRegex.find(it.insert)?.value }
+        (catalogCommands + LatexMacroIndex.knownCommandHeads).toSet()
+    }
+
+    private fun fencedMathBodyBounds(
+        text: String,
+        span: MathSpan,
+    ): Pair<Int, Int>? {
+        if (span.kind != MathDelimKind.FENCED_MATH) return null
+        val openBreak = text.indexOfAny(charArrayOf('\n', '\r'), span.outerStart)
+        if (openBreak < 0 || openBreak >= span.outerEnd) return null
+        val bodyLineStart =
+            if (openBreak + 1 < text.length && text[openBreak] == '\r' && text[openBreak + 1] == '\n') {
+                openBreak + 2
+            } else {
+                openBreak + 1
+            }
+        var endPos = span.outerEnd
+        while (endPos > bodyLineStart && (text[endPos - 1] == '\n' || text[endPos - 1] == '\r')) {
+            endPos--
+        }
+        val closeBreak =
+            maxOf(
+                text.lastIndexOf('\n', (endPos - 1).coerceAtLeast(0)),
+                text.lastIndexOf('\r', (endPos - 1).coerceAtLeast(0)),
+            )
+        if (closeBreak < openBreak) return null
+        val closingLineStart = closeBreak + 1
+        return bodyLineStart to closingLineStart
+    }
+
+    private fun findEditorSpan(
+        text: String,
+        caret: Int,
+    ): MathSpan? {
+        val pos = caret.coerceIn(0, text.length)
+        MathSpanScanner.findActiveSpan(text, pos, editingMode = true)?.let { return it }
+        return MathSpanScanner
+            .scanSpans(text, editingCaret = pos)
+            .firstOrNull { span ->
+                val bounds = fencedMathBodyBounds(text, span) ?: return@firstOrNull false
+                pos in bounds.first until bounds.second
+            }
     }
 
     fun isInsideMath(
         text: String,
         caret: Int,
-    ): Boolean = MathSpanScanner.isInsideMath(text, caret, editingMode = true)
+    ): Boolean = findEditorSpan(text, caret) != null
 
     fun activeMathSpan(
         text: String,
         caret: Int,
     ): String? {
-        val span = MathSpanScanner.findActiveSpan(text, caret, editingMode = true) ?: return null
+        val span = findEditorSpan(text, caret) ?: return null
         return text.substring(span.innerStart, span.innerEnd).trim().ifEmpty { null }
     }
+
+    internal fun endsWithLatexCommandPublic(prefix: String): Boolean = endsWithLatexCommand(prefix)
 
     private fun endsWithLatexCommand(prefix: String): Boolean {
         if (prefix.isEmpty() || !prefix.last().isLetter()) return false
@@ -514,10 +1164,18 @@ internal object MathPaletteEditor {
         return idx
     }
 
+    internal fun computeTemplateCaretOffset(body: String): Int = templateCaretOffset(body)
+
     private fun templateCaretOffset(body: String): Int {
+        val brackets = body.indexOf("[]")
+        if (brackets >= 0) return brackets + 1
         val braces = body.indexOf("{}")
         if (braces >= 0) return braces + 1
         if (body == "\\left|\\right|") return "\\left|".length
+        if (body == "\\left\\|\\right\\|") return "\\left\\|".length
+        if (body == "\\langle \\rangle") return "\\langle ".length
+        if (body == "\\lfloor \\rfloor") return "\\lfloor ".length
+        if (body == "\\lceil \\rceil") return "\\lceil ".length
         val envMatch = envStartRegex.find(body)
         if (envMatch != null && envMatch.range.first == 0) {
             return envMatch.range.last + 1
@@ -526,12 +1184,20 @@ internal object MathPaletteEditor {
     }
 
     private fun spanContainingDelimiterCaret(
+        text: String,
         spans: List<MathSpan>,
         caret: Int,
     ): Pair<MathSpan, Boolean>? {
         for (span in spans) {
-            if (caret in (span.outerStart + 1) until span.innerStart) return span to true
-            if (caret in (span.innerEnd + 1) until span.outerEnd) return span to false
+            val fencedBounds = fencedMathBodyBounds(text, span)
+            if (fencedBounds != null) {
+                val (bodyStart, closingLineStart) = fencedBounds
+                if (caret in (span.outerStart + 1) until bodyStart) return span to true
+                if (caret in closingLineStart until span.outerEnd) return span to false
+            } else {
+                if (caret in (span.outerStart + 1) until span.innerStart) return span to true
+                if (caret in (span.innerEnd + 1) until span.outerEnd) return span to false
+            }
         }
         return null
     }
@@ -558,6 +1224,57 @@ internal object MathPaletteEditor {
         return if (backslashes % 2 == 1) "$text{}" else text
     }
 
+    private fun needsSpaceAfterClosedDollar(
+        text: String,
+        start: Int,
+        inserted: String,
+        insideMath: Boolean,
+    ): Boolean =
+        !insideMath &&
+            inserted.firstOrNull()?.isDigit() == true &&
+            start > 0 &&
+            text[start - 1] == '$' &&
+            MathSpanScanner.scanSpans(text, editingCaret = null).any {
+                it.kind == MathDelimKind.INLINE_DOLLAR && it.outerEnd == start
+            }
+
+    private fun needsSpaceAfterCommand(
+        text: String,
+        start: Int,
+        inserted: String,
+        insideMath: Boolean,
+    ): Boolean {
+        if (!insideMath || inserted.length != 1 || !inserted[0].isLetter()) return false
+        val prefixText = text.take(start)
+        val cmdStart = latexCommandStart(prefixText) ?: return false
+        val cmd = prefixText.substring(cmdStart, start)
+        val extended = cmd + inserted
+        return cmd in knownLatexCommands && knownLatexCommands.none { it.startsWith(extended) }
+    }
+
+    private fun isInsideTextCommand(
+        text: String,
+        caret: Int,
+    ): Boolean {
+        val searchStart = (caret - 128).coerceAtLeast(0)
+        var i = caret - 1
+        var depth = 0
+        while (i >= searchStart) {
+            val ch = text[i]
+            if (ch == '}' && MathSpanScanner.isUnescapedAt(text, i)) {
+                depth++
+            } else if (ch == '{' && MathSpanScanner.isUnescapedAt(text, i)) {
+                if (depth == 0) {
+                    val before = text.substring(0, i)
+                    return before.endsWith("\\text") && endsWithLatexCommand(before)
+                }
+                depth--
+            }
+            i--
+        }
+        return false
+    }
+
     fun insertKey(
         value: TextFieldValue,
         key: MathKey,
@@ -566,7 +1283,7 @@ internal object MathPaletteEditor {
         var end = value.selection.max.coerceIn(start, value.text.length)
         val initialSpans = MathSpanScanner.scanSpans(value.text, start)
         if (start == end) {
-            val delimHit = spanContainingDelimiterCaret(initialSpans, start)
+            val delimHit = spanContainingDelimiterCaret(value.text, initialSpans, start)
             if (delimHit != null) {
                 val (span, isOpening) = delimHit
                 val snapped = if (isOpening) span.innerStart else span.outerEnd
@@ -589,30 +1306,10 @@ internal object MathPaletteEditor {
         val insideMath = isInsideMath(value.text, start)
 
         if (key.isRaw) {
-            val needsSpaceAfterClosedDollar =
-                !insideMath &&
-                    key.insert.firstOrNull()?.isDigit() == true &&
-                    start > 0 &&
-                    value.text[start - 1] == '$' &&
-                    MathSpanScanner.scanSpans(value.text, editingCaret = null).any {
-                        it.kind == MathDelimKind.INLINE_DOLLAR && it.outerEnd == start
-                    }
-            val needsSpaceAfterCommand =
-                if (insideMath && key.insert.length == 1 && key.insert[0].isLetter()) {
-                    val prefixText = value.text.take(start)
-                    val cmdStart = latexCommandStart(prefixText)
-                    if (cmdStart != null) {
-                        val cmd = prefixText.substring(cmdStart, start)
-                        val extended = cmd + key.insert
-                        cmd in knownLatexCommands && knownLatexCommands.none { it.startsWith(extended) }
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            val insertion =
-                if (needsSpaceAfterClosedDollar || needsSpaceAfterCommand) " ${key.insert}" else key.insert
+            val addSpace =
+                needsSpaceAfterClosedDollar(value.text, start, key.insert, insideMath) ||
+                    needsSpaceAfterCommand(value.text, start, key.insert, insideMath)
+            val insertion = if (addSpace) " ${key.insert}" else key.insert
             val updated = value.text.take(start) + insertion + value.text.substring(end)
             return TextFieldValue(updated, TextRange(start + insertion.length))
         }
@@ -629,6 +1326,11 @@ internal object MathPaletteEditor {
                     raw == "^{}" || raw == "_{}" -> {
                         val filled = "$selected$raw"
                         filled to (selected.length + 2)
+                    }
+
+                    raw == "\\sqrt[]{}" -> {
+                        val filled = "\\sqrt[]{$selected}"
+                        filled to "\\sqrt[".length
                     }
 
                     raw.indexOf("{}") >= 0 -> {
@@ -649,6 +1351,26 @@ internal object MathPaletteEditor {
 
                     raw == "\\left|\\right|" -> {
                         val wrapped = "\\left|$selected\\right|"
+                        wrapped to wrapped.length
+                    }
+
+                    raw == "\\left\\|\\right\\|" -> {
+                        val wrapped = "\\left\\|$selected\\right\\|"
+                        wrapped to wrapped.length
+                    }
+
+                    raw == "\\langle \\rangle" -> {
+                        val wrapped = "\\langle $selected\\rangle"
+                        wrapped to wrapped.length
+                    }
+
+                    raw == "\\lfloor \\rfloor" -> {
+                        val wrapped = "\\lfloor $selected\\rfloor"
+                        wrapped to wrapped.length
+                    }
+
+                    raw == "\\lceil \\rceil" -> {
+                        val wrapped = "\\lceil $selected\\rceil"
                         wrapped to wrapped.length
                     }
 
@@ -691,8 +1413,10 @@ internal object MathPaletteEditor {
             } else {
                 ""
             }
+        val digitSafeAfterWrap =
+            if (wrap && suffix.firstOrNull()?.isDigit() == true) " " else ""
 
-        val core = if (wrap) "$$body$" else "$leadSpace$body$trailSpace"
+        val core = if (wrap) "$$body$$digitSafeAfterWrap" else "$leadSpace$body$trailSpace"
         val caretShift = if (wrap) 1 else leadSpace.length
         val updated = prefix + core + suffix
         return TextFieldValue(updated, TextRange(start + caretShift + caretInBody))
@@ -745,20 +1469,21 @@ internal object MathPaletteEditor {
                     else -> ""
                 }
             val charAfterClose = if (trailWs.isEmpty()) text.getOrNull(end) else null
-            val postSep = if (charAfterClose == '$') " " else ""
+            val postSep =
+                if (charAfterClose == '$' || (!multiline && charAfterClose?.isDigit() == true)) " " else ""
             val wrapped = "$leadWs$preSep$delim$core$delim$postSep$trailWs"
             val updated = text.take(start) + wrapped + text.substring(end)
             val endPos = start + leadWs.length + preSep.length + delim.length * 2 + core.length
             return TextFieldValue(updated, TextRange(endPos))
         }
 
-        // Guard 2-char delimiters (\( \)), \[ \], $$) so toggling cannot split them.
-        val delimHit = spanContainingDelimiterCaret(spans, start)
+        // Guard 2-char delimiters (\( \)), \[ \], $$, fenced headers) so toggling cannot split them.
+        val delimHit = spanContainingDelimiterCaret(text, spans, start)
         if (delimHit != null) {
             return value.copy(selection = TextRange(delimHit.first.outerEnd.coerceIn(0, text.length)))
         }
 
-        val span = spans.firstOrNull { start in it.innerStart..it.innerEnd }
+        val span = findEditorSpan(text, start)
         if (span != null) {
             if (span.innerStart == span.innerEnd && span.outerEnd > span.innerEnd) {
                 val updated = text.take(span.outerStart) + text.substring(span.outerEnd)
@@ -767,7 +1492,7 @@ internal object MathPaletteEditor {
             return value.copy(selection = TextRange(span.outerEnd.coerceIn(0, text.length)))
         }
         val leadSpace = if (start > 0 && text[start - 1] == '$') " " else ""
-        val trailSpace = if (end < text.length && text[end] == '$') " " else ""
+        val trailSpace = if (end < text.length && (text[end] == '$' || text[end].isDigit())) " " else ""
         val updated = text.take(start) + leadSpace + "$$" + trailSpace + text.substring(end)
         return TextFieldValue(updated, TextRange(start + leadSpace.length + 1))
     }
@@ -797,6 +1522,34 @@ internal object MathPaletteEditor {
         return out.toString()
     }
 
+    private fun graphemePreceding(
+        text: String,
+        offset: Int,
+    ): Int {
+        val clamped = offset.coerceIn(0, text.length)
+        if (clamped == 0) return 0
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(text)
+        val prev = bi.preceding(clamped)
+        return if (prev == BreakIterator.DONE) 0 else prev
+    }
+
+    private fun graphemeFollowing(
+        text: String,
+        offset: Int,
+    ): Int {
+        val clamped = offset.coerceIn(0, text.length)
+        if (clamped >= text.length) return text.length
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(text)
+        val next = bi.following(clamped)
+        return if (next == BreakIterator.DONE) text.length else next
+    }
+
+    fun moveLeft(value: TextFieldValue): TextFieldValue = moveCaret(value, -1)
+
+    fun moveRight(value: TextFieldValue): TextFieldValue = moveCaret(value, 1)
+
     fun moveCaret(
         value: TextFieldValue,
         delta: Int,
@@ -811,18 +1564,17 @@ internal object MathPaletteEditor {
                 }
             return value.copy(selection = TextRange(collapsed))
         }
-        val cur = value.selection.end.coerceIn(0, text.length)
-        val target =
-            if (delta < 0 && cur > 0) {
-                val prevCp = Character.codePointBefore(text, cur)
-                (cur - Character.charCount(prevCp)).coerceAtLeast(0)
-            } else if (delta > 0 && cur < text.length) {
-                val nextCp = Character.codePointAt(text, cur)
-                (cur + Character.charCount(nextCp)).coerceAtMost(text.length)
-            } else {
-                cur
+        var target = value.selection.end.coerceIn(0, text.length)
+        if (delta < 0) {
+            repeat(-delta) {
+                if (target > 0) target = graphemePreceding(text, target)
             }
-        return value.copy(selection = TextRange(target))
+        } else if (delta > 0) {
+            repeat(delta) {
+                if (target < text.length) target = graphemeFollowing(text, target)
+            }
+        }
+        return value.copy(selection = TextRange(target.coerceIn(0, text.length)))
     }
 
     private fun isEnvControlBrace(
@@ -859,7 +1611,7 @@ internal object MathPaletteEditor {
     fun jumpNextSlot(value: TextFieldValue): TextFieldValue {
         val text = value.text
         val cur = value.selection.min.coerceIn(0, text.length)
-        val span = MathSpanScanner.findActiveSpan(text, cur, editingMode = true) ?: return value
+        val span = findEditorSpan(text, cur) ?: return value
         val limit = span.innerEnd
         val candidates = mutableListOf<Pair<Int, Int>>()
 
@@ -882,13 +1634,36 @@ internal object MathPaletteEditor {
             closeSearch = closeIdx + 1
         }
 
-        val rightIdx = text.indexOf("\\right|", cur)
-        if (rightIdx in cur until limit) {
-            var pos = rightIdx + "\\right|".length
-            if (pos == span.innerEnd && span.outerEnd > span.innerEnd) {
-                pos = span.outerEnd
+        // `\sqrt[n]{x}` index `]` -> jump straight into `{x}`
+        var bracketSearch = cur
+        while (bracketSearch < limit) {
+            val bracketIdx = text.indexOf(']', bracketSearch)
+            if (bracketIdx < 0 || bracketIdx >= limit) break
+            if (MathSpanScanner.isUnescapedAt(text, bracketIdx) &&
+                bracketIdx + 1 < limit &&
+                text[bracketIdx + 1] == '{'
+            ) {
+                candidates += bracketIdx to (bracketIdx + 2)
+                break
             }
-            candidates += rightIdx to pos
+            bracketSearch = bracketIdx + 1
+        }
+
+        for (closingDelim in arrayOf("\\right\\|", "\\right|", "\\rangle", "\\rfloor", "\\rceil")) {
+            var delimSearch = cur
+            while (delimSearch < limit) {
+                val delimIdx = text.indexOf(closingDelim, delimSearch)
+                if (delimIdx < 0 || delimIdx >= limit) break
+                if (MathSpanScanner.isUnescapedAt(text, delimIdx)) {
+                    var pos = delimIdx + closingDelim.length
+                    if (pos == span.innerEnd && span.outerEnd > span.innerEnd) {
+                        pos = span.outerEnd
+                    }
+                    candidates += delimIdx to pos
+                    break
+                }
+                delimSearch = delimIdx + 1
+            }
         }
 
         var ampSearch = cur
@@ -905,11 +1680,17 @@ internal object MathPaletteEditor {
             ampSearch = ampIdx + 1
         }
 
-        val rowBreakIdx = text.indexOf("\\\\", cur)
-        if (rowBreakIdx in cur until limit) {
-            var pos = rowBreakIdx + 2
-            if (pos < limit && text[pos] == ' ') pos++
-            candidates += rowBreakIdx to pos
+        var rowSearch = cur
+        while (rowSearch < limit) {
+            val rowBreakIdx = text.indexOf("\\\\", rowSearch)
+            if (rowBreakIdx < 0 || rowBreakIdx >= limit) break
+            if (MathSpanScanner.isUnescapedAt(text, rowBreakIdx)) {
+                var pos = rowBreakIdx + 2
+                if (pos < limit && text[pos] == ' ') pos++
+                candidates += rowBreakIdx to pos
+                break
+            }
+            rowSearch = rowBreakIdx + 1
         }
 
         var openSearch = cur
@@ -932,6 +1713,197 @@ internal object MathPaletteEditor {
         return value.copy(selection = TextRange(target.coerceIn(0, text.length)))
     }
 
+    private fun matchingOpenBrace(
+        text: String,
+        closeIdx: Int,
+    ): Int {
+        if (closeIdx < 0 || closeIdx >= text.length || text[closeIdx] != '}') return -1
+        var depth = 0
+        var i = closeIdx
+        while (i >= 0) {
+            if (text[i] == '}' && MathSpanScanner.isUnescapedAt(text, i)) {
+                depth++
+            } else if (text[i] == '{' && MathSpanScanner.isUnescapedAt(text, i)) {
+                depth--
+                if (depth == 0) return i
+            }
+            i--
+        }
+        return -1
+    }
+
+    private fun tryEmptyTemplateBackspace(
+        text: String,
+        start: Int,
+    ): TextFieldValue? {
+        if (start <= 0 || start > text.length) return null
+
+        // Empty delimiter templates: \left|\right|, \left\|\right\|, \langle \rangle, \lfloor \rfloor, \lceil \rceil
+        val delimPairs =
+            listOf(
+                "\\left\\|" to "\\right\\|",
+                "\\left|" to "\\right|",
+                "\\langle " to "\\rangle",
+                "\\lfloor " to "\\rfloor",
+                "\\lceil " to "\\rceil",
+            )
+        for ((open, close) in delimPairs) {
+            if (start >= open.length &&
+                text.regionMatches(start - open.length, open, 0, open.length) &&
+                MathSpanScanner.isUnescapedAt(text, start - open.length) &&
+                text.startsWith(close, start)
+            ) {
+                val delFrom = start - open.length
+                val delTo = start + close.length
+                return TextFieldValue(text.take(delFrom) + text.substring(delTo), TextRange(delFrom))
+            }
+        }
+
+        // Empty `^{|}` or `_{|}` (including `\cmd_{}^{}` two-slot forms)
+        if (start >= 2 &&
+            (text[start - 2] == '^' || text[start - 2] == '_') &&
+            text[start - 1] == '{' &&
+            start < text.length &&
+            text[start] == '}' &&
+            MathSpanScanner.isUnescapedAt(text, start - 2)
+        ) {
+            val beforeSub = text.substring(0, start - 2)
+            val cmdStart = latexCommandStart(beforeSub)
+            if (text[start - 2] == '_' &&
+                cmdStart != null &&
+                text.startsWith("}^{}", start)
+            ) {
+                val delTo = start + "}^{}".length
+                return TextFieldValue(text.take(cmdStart) + text.substring(delTo), TextRange(cmdStart))
+            }
+            if (text[start - 2] == '^' &&
+                beforeSub.endsWith("}") &&
+                MathSpanScanner.isUnescapedAt(beforeSub, beforeSub.length - 1)
+            ) {
+                val subCloseIdx = beforeSub.length - 1
+                val subOpenIdx = matchingOpenBrace(beforeSub, subCloseIdx)
+                if (subOpenIdx > 0 &&
+                    beforeSub[subOpenIdx - 1] == '_' &&
+                    MathSpanScanner.isUnescapedAt(beforeSub, subOpenIdx - 1)
+                ) {
+                    val prefixBeforeSub = beforeSub.substring(0, subOpenIdx - 1)
+                    val subCmdStart = latexCommandStart(prefixBeforeSub)
+                    if (subCmdStart != null) {
+                        val subContent = beforeSub.substring(subOpenIdx + 1, subCloseIdx)
+                        if (subContent.isEmpty()) {
+                            return TextFieldValue(
+                                text.take(subCmdStart) + text.substring(start + 1),
+                                TextRange(subCmdStart),
+                            )
+                        }
+                        // Step back into non-empty subscript slot `_{content|}^{}`
+                        return TextFieldValue(text, TextRange(subCloseIdx))
+                    }
+                }
+            }
+            return TextFieldValue(text.take(start - 2) + text.substring(start + 1), TextRange(start - 2))
+        }
+
+        // Empty `\sqrt[|]{}` or `\sqrt[n]{|}`
+        if (start >= "\\sqrt[".length &&
+            text.regionMatches(start - "\\sqrt[".length, "\\sqrt[", 0, "\\sqrt[".length) &&
+            MathSpanScanner.isUnescapedAt(text, start - "\\sqrt[".length) &&
+            text.startsWith("]{}", start)
+        ) {
+            val delFrom = start - "\\sqrt[".length
+            val delTo = start + "]{}".length
+            return TextFieldValue(text.take(delFrom) + text.substring(delTo), TextRange(delFrom))
+        }
+        if (start >= 2 &&
+            text[start - 1] == '{' &&
+            text[start - 2] == ']' &&
+            start < text.length &&
+            text[start] == '}'
+        ) {
+            val openIdx = text.lastIndexOf("\\sqrt[", start - 2)
+            if (openIdx >= 0 && MathSpanScanner.isUnescapedAt(text, openIdx)) {
+                val idxContent = text.substring(openIdx + "\\sqrt[".length, start - 2)
+                if (!idxContent.contains(']') && !idxContent.contains('\n')) {
+                    return if (idxContent.isEmpty()) {
+                        TextFieldValue(text.take(openIdx) + text.substring(start + 1), TextRange(openIdx))
+                    } else {
+                        TextFieldValue(text, TextRange(start - 2))
+                    }
+                }
+            }
+        }
+
+        // Empty `\cmd{|}` or `\cmd{|}{}` or `\cmd{a}{|}`
+        if (start >= 1 &&
+            text[start - 1] == '{' &&
+            MathSpanScanner.isUnescapedAt(text, start - 1) &&
+            start < text.length &&
+            text[start] == '}'
+        ) {
+            val beforeBrace = text.substring(0, start - 1)
+            val cmdStart = latexCommandStart(beforeBrace)
+            if (cmdStart != null && MathSpanScanner.isUnescapedAt(text, cmdStart)) {
+                return if (text.startsWith("}{}", start)) {
+                    TextFieldValue(text.take(cmdStart) + text.substring(start + 3), TextRange(cmdStart))
+                } else {
+                    TextFieldValue(text.take(cmdStart) + text.substring(start + 1), TextRange(cmdStart))
+                }
+            }
+            if (beforeBrace.endsWith("}") && MathSpanScanner.isUnescapedAt(beforeBrace, beforeBrace.length - 1)) {
+                val firstClose = beforeBrace.length - 1
+                val firstOpen = matchingOpenBrace(beforeBrace, firstClose)
+                if (firstOpen > 0) {
+                    val cmdBeforeFirst = beforeBrace.substring(0, firstOpen)
+                    val twoArgCmdStart = latexCommandStart(cmdBeforeFirst)
+                    if (twoArgCmdStart != null && MathSpanScanner.isUnescapedAt(text, twoArgCmdStart)) {
+                        val firstContent = beforeBrace.substring(firstOpen + 1, firstClose)
+                        return if (firstContent.isEmpty()) {
+                            TextFieldValue(
+                                text.take(twoArgCmdStart) + text.substring(start + 1),
+                                TextRange(twoArgCmdStart),
+                            )
+                        } else {
+                            TextFieldValue(text, TextRange(firstClose))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty `\begin{env}...\end{env}` with no content besides whitespace, `&`, `=`, `\\`
+        val env = activeMathEnv(text, TextRange(start))
+        if (env != null) {
+            val body = text.substring(env.bodyStart, env.bodyEnd)
+            val hasPayload =
+                body
+                    .replace("\\\\", "")
+                    .any { !it.isWhitespace() && it != '&' && it != '=' }
+            if (!hasPayload && start <= env.bodyStart + 1) {
+                return TextFieldValue(text.take(env.beginStart) + text.substring(env.endEnd), TextRange(env.beginStart))
+            }
+        }
+
+        return null
+    }
+
+    fun backspaceSmartPair(value: TextFieldValue): TextFieldValue {
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(start, text.length)
+        if (start != end || start <= 0 || start >= text.length) return backspace(value)
+        val prev = text[start - 1]
+        val next = text[start]
+        val isEmptyPair =
+            (prev == '(' && next == ')') ||
+                (prev == '[' && next == ']') ||
+                (prev == '{' && next == '}') ||
+                (prev == '"' && next == '"')
+        if (isEmptyPair && MathSpanScanner.isUnescapedAt(text, start - 1)) {
+            return TextFieldValue(text.take(start - 1) + text.substring(start + 1), TextRange(start - 1))
+        }
+        return backspace(value)
+    }
+
     fun backspace(value: TextFieldValue): TextFieldValue {
         val text = value.text
         val start = value.selection.min.coerceIn(0, text.length)
@@ -940,23 +1912,50 @@ internal object MathPaletteEditor {
             return TextFieldValue(text.take(start) + text.substring(end), TextRange(start))
         }
         if (start == 0) return value
-        // If caret landed inside a surrogate pair, remove the whole code point cleanly.
-        if (start < text.length &&
-            Character.isHighSurrogate(text[start - 1]) &&
-            Character.isLowSurrogate(text[start])
+
+        // If caret landed inside a grapheme cluster or surrogate pair, remove the whole cluster cleanly.
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(text)
+        if (!bi.isBoundary(start)) {
+            val clusterStart = graphemePreceding(text, start)
+            val clusterEnd = graphemeFollowing(text, clusterStart)
+            return TextFieldValue(text.take(clusterStart) + text.substring(clusterEnd), TextRange(clusterStart))
+        }
+
+        val activeSpan = findEditorSpan(text, start)
+        val insideMath = activeSpan != null
+
+        // Empty `$$|$$` display math deletes all four `$` atomically.
+        if (activeSpan != null &&
+            activeSpan.kind == MathDelimKind.DISPLAY_DOLLAR &&
+            activeSpan.innerStart == start &&
+            activeSpan.innerEnd == start &&
+            activeSpan.outerEnd - activeSpan.outerStart == 4
+        ) {
+            return TextFieldValue(
+                text.take(activeSpan.outerStart) + text.substring(activeSpan.outerEnd),
+                TextRange(activeSpan.outerStart),
+            )
+        }
+
+        // Empty `$|$` pair inside math deletes both delimiters atomically (checking unescaped `$`).
+        if (insideMath &&
+            start < text.length &&
+            text[start - 1] == '$' &&
+            text[start] == '$' &&
+            MathSpanScanner.isUnescapedAt(text, start - 1)
         ) {
             return TextFieldValue(text.take(start - 1) + text.substring(start + 1), TextRange(start - 1))
         }
-        val insideMath = isInsideMath(text, start)
-        // Empty `$|$`, `\(|\)`, or `\[|\]` pair inside math deletes both delimiters atomically.
-        if (insideMath && start < text.length && text[start - 1] == '$' && text[start] == '$') {
-            return TextFieldValue(text.take(start - 1) + text.substring(start + 1), TextRange(start - 1))
-        }
+
+        // Empty `\(|\)` or `\[|\]` pair inside math deletes both delimiters atomically (checking unescaped `\`).
         if (insideMath &&
             start >= 2 &&
             start + 2 <= text.length &&
             text[start - 2] == '\\' &&
             text[start] == '\\' &&
+            MathSpanScanner.isUnescapedAt(text, start - 2) &&
+            MathSpanScanner.isUnescapedAt(text, start) &&
             (
                 (text[start - 1] == '(' && text[start + 1] == ')') ||
                     (text[start - 1] == '[' && text[start + 1] == ']')
@@ -964,6 +1963,25 @@ internal object MathPaletteEditor {
         ) {
             return TextFieldValue(text.take(start - 2) + text.substring(start + 2), TextRange(start - 2))
         }
+
+        // Empty template slots (`\frac{}{}`, `\sqrt{}`, `\sqrt[]{}`, `\text{}`, `\left\|\right\|`, `^{}`, etc.).
+        if (insideMath) {
+            tryEmptyTemplateBackspace(text, start)?.let { return it }
+        }
+
+        // Empty smart pairs `(|)`, `[|]`, `{|}`, `"|"` delete both characters cleanly.
+        if (start < text.length && MathSpanScanner.isUnescapedAt(text, start - 1)) {
+            val prev = text[start - 1]
+            val next = text[start]
+            if ((prev == '(' && next == ')') ||
+                (prev == '[' && next == ']') ||
+                (prev == '{' && next == '}') ||
+                (prev == '"' && next == '"')
+            ) {
+                return TextFieldValue(text.take(start - 1) + text.substring(start + 1), TextRange(start - 1))
+            }
+        }
+
         // Inside math, remove 2-char escaped non-letter symbols (`\{`, `\}`, `\%`, `\$`, `\\`) and
         // trailing LaTeX commands (`\alpha`) atomically so partial backspaces cannot break escapes.
         if (insideMath) {
@@ -979,10 +1997,372 @@ internal object MathPaletteEditor {
                 return TextFieldValue(text.take(cmdStart) + text.substring(start), TextRange(cmdStart))
             }
         }
-        val prevCp = Character.codePointBefore(text, start)
-        val deleteFrom = (start - Character.charCount(prevCp)).coerceAtLeast(0)
+
+        val deleteFrom = graphemePreceding(text, start)
         return TextFieldValue(text.take(deleteFrom) + text.substring(start), TextRange(deleteFrom))
     }
+
+    fun insertNewline(value: TextFieldValue): TextFieldValue = insertNewline(value.text, value.selection)
+
+    fun insertNewline(
+        text: String,
+        selection: TextRange,
+    ): TextFieldValue {
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        val span = findEditorSpan(text, start)
+        if (span != null &&
+            activeMathEnv(text, TextRange(start)) != null &&
+            (span.kind == MathDelimKind.INLINE_DOLLAR || span.kind == MathDelimKind.PAREN)
+        ) {
+            // Inline `$...$` / `\(...\)` cannot span newlines; promote to display delimiters so the env stays valid.
+            val openReplacement = "$$"
+            val closeReplacement = "$$"
+            val prefixBeforeSpan = text.substring(0, span.outerStart)
+            val innerBefore = text.substring(span.innerStart, start)
+            val innerAfter = text.substring(end, span.innerEnd)
+            val suffixAfterSpan = text.substring(span.outerEnd)
+            val updated = "$prefixBeforeSpan$openReplacement$innerBefore\n$innerAfter$closeReplacement$suffixAfterSpan"
+            val caretOffset = prefixBeforeSpan.length + openReplacement.length + innerBefore.length + 1
+            return TextFieldValue(updated, TextRange(caretOffset))
+        }
+        val updated = text.take(start) + "\n" + text.substring(end)
+        return TextFieldValue(updated, TextRange(start + 1))
+    }
+
+    fun insertSmartPunctuation(
+        value: TextFieldValue,
+        punct: String,
+    ): TextFieldValue = insertSmartPunctuation(value.text, value.selection, punct)
+
+    fun insertSmartPunctuation(
+        text: String,
+        selection: TextRange,
+        punct: Char,
+    ): TextFieldValue = insertSmartPunctuation(text, selection, punct.toString())
+
+    fun insertSmartPunctuation(
+        text: String,
+        selection: TextRange,
+        punct: String,
+    ): TextFieldValue {
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        if (start != end || punct.length != 1 || punct[0] !in charArrayOf('.', ',', '?', '!', ':', ';')) {
+            val updated = text.take(start) + punct + text.substring(end)
+            return TextFieldValue(updated, TextRange(start + punct.length))
+        }
+        if (isInsideMath(text, start) || isInsideInlineBacktickCode(text, start)) {
+            val updated = text.take(start) + punct + text.substring(end)
+            return TextFieldValue(updated, TextRange(start + 1))
+        }
+        if (start >= 2 && text[start - 1] == ' ' && !text[start - 2].isWhitespace()) {
+            val beforeSpace = text.substring(0, start - 1)
+            val prevChar = text[start - 2]
+            val afterMacro = endsWithLatexCommand(beforeSpace) || beforeSpace.endsWith("\\begin")
+            val validPrev =
+                prevChar.isLetterOrDigit() ||
+                    prevChar in charArrayOf(')', ']', '}', '"', '\'', '$')
+            if (!afterMacro && validPrev) {
+                val afterCursor = text.substring(end)
+                val trailingSpace = if (afterCursor.startsWith(" ")) "" else " "
+                val updated = beforeSpace + punct + trailingSpace + afterCursor
+                val caretOffset = beforeSpace.length + 1 + trailingSpace.length
+                return TextFieldValue(updated, TextRange(caretOffset))
+            }
+        }
+        val updated = text.take(start) + punct + text.substring(end)
+        return TextFieldValue(updated, TextRange(start + 1))
+    }
+
+    private fun isInsideInlineBacktickCode(
+        text: String,
+        caret: Int,
+    ): Boolean {
+        val lineStart =
+            maxOf(
+                text.lastIndexOf('\n', (caret - 1).coerceAtLeast(0)),
+                text.lastIndexOf('\r', (caret - 1).coerceAtLeast(0)),
+            ) + 1
+        var i = lineStart
+        var openTickLen = 0
+        while (i < caret) {
+            if (text[i] == '`' && MathSpanScanner.isUnescapedAt(text, i)) {
+                var len = 0
+                while (i + len < caret && text[i + len] == '`') len++
+                openTickLen =
+                    if (openTickLen == 0) {
+                        len
+                    } else if (len == openTickLen) {
+                        0
+                    } else {
+                        openTickLen
+                    }
+                i += len
+            } else {
+                i++
+            }
+        }
+        return openTickLen > 0
+    }
+
+    fun insertSmartPair(
+        value: TextFieldValue,
+        ch: Char,
+    ): TextFieldValue = insertSmartPair(value.text, value.selection, ch)
+
+    fun insertSmartPair(
+        text: String,
+        selection: TextRange,
+        ch: Char,
+    ): TextFieldValue {
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        val closeForOpen =
+            when (ch) {
+                '(' -> ')'
+                '[' -> ']'
+                '{' -> '}'
+                '"' -> '"'
+                else -> null
+            }
+
+        if (start != end) {
+            if (closeForOpen != null) {
+                val selected = text.substring(start, end)
+                val wrapped = "$ch$selected$closeForOpen"
+                val updated = text.take(start) + wrapped + text.substring(end)
+                return TextFieldValue(updated, TextRange(start + wrapped.length))
+            }
+            val updated = text.take(start) + ch + text.substring(end)
+            return TextFieldValue(updated, TextRange(start + 1))
+        }
+
+        val lineStart =
+            maxOf(
+                text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)),
+                text.lastIndexOf('\r', (start - 1).coerceAtLeast(0)),
+            ) + 1
+        var unescapedQuotesBefore = 0
+        for (i in lineStart until start) {
+            if (text[i] == '"' && MathSpanScanner.isUnescapedAt(text, i)) unescapedQuotesBefore++
+        }
+
+        // Overtype-skip when typing a closing delimiter right before the matching closing char.
+        if (ch in charArrayOf(')', ']', '}', '"') &&
+            start < text.length &&
+            text[start] == ch &&
+            MathSpanScanner.isUnescapedAt(text, start) &&
+            (ch != '"' || unescapedQuotesBefore % 2 == 1)
+        ) {
+            return TextFieldValue(text, TextRange(start + 1))
+        }
+
+        if (closeForOpen != null) {
+            val precededByBackslash =
+                start > 0 && text[start - 1] == '\\' && MathSpanScanner.isUnescapedAt(text, start - 1)
+            if (precededByBackslash) {
+                val updated = text.take(start) + ch + text.substring(end)
+                return TextFieldValue(updated, TextRange(start + 1))
+            }
+            if (ch == '"') {
+                val prevIsWordOrDigit = start > 0 && text[start - 1].isLetterOrDigit()
+                val nextBlocksAutoClose =
+                    start < text.length &&
+                        !text[start].isWhitespace() &&
+                        text[start] !in charArrayOf(')', ']', '}', ',', '.', ';', ':', '$')
+                if (unescapedQuotesBefore % 2 == 1 || prevIsWordOrDigit || nextBlocksAutoClose) {
+                    val updated = text.take(start) + ch + text.substring(end)
+                    return TextFieldValue(updated, TextRange(start + 1))
+                }
+            } else {
+                val nextAllowsAutoClose =
+                    start == text.length ||
+                        text[start].isWhitespace() ||
+                        text[start] in charArrayOf(')', ']', '}', '$', ',', '.', ';', ':')
+                if (!nextAllowsAutoClose) {
+                    val updated = text.take(start) + ch + text.substring(end)
+                    return TextFieldValue(updated, TextRange(start + 1))
+                }
+            }
+            val updated = text.take(start) + ch + closeForOpen + text.substring(end)
+            return TextFieldValue(updated, TextRange(start + 1))
+        }
+
+        val updated = text.take(start) + ch + text.substring(end)
+        return TextFieldValue(updated, TextRange(start + 1))
+    }
+
+    private val mathShorthands: List<Pair<String, String>> =
+        listOf(
+            "..." to "\\ldots ",
+            "->" to "\\to ",
+            "=>" to "\\Rightarrow ",
+            "<=" to "\\leq ",
+            ">=" to "\\geq ",
+            "!=" to "\\neq ",
+            "+-" to "\\pm ",
+            "-+" to "\\mp ",
+            "~=" to "\\approx ",
+            "<<" to "\\ll ",
+            ">>" to "\\gg ",
+        )
+
+    fun insertRawWithShorthand(
+        value: TextFieldValue,
+        raw: String,
+    ): ShorthandOutcome = insertRawWithShorthand(value.text, value.selection, raw)
+
+    fun insertRawWithShorthand(
+        text: String,
+        selection: TextRange,
+        raw: String,
+    ): ShorthandOutcome {
+        if (raw.isEmpty()) return ShorthandOutcome.Plain(TextFieldValue(text, selection))
+        var start = selection.min.coerceIn(0, text.length)
+        var end = selection.max.coerceIn(start, text.length)
+        if (start == end) {
+            val initialSpans = MathSpanScanner.scanSpans(text, start)
+            spanContainingDelimiterCaret(text, initialSpans, start)?.let { (span, isOpening) ->
+                val snapped = if (isOpening) span.innerStart else span.outerEnd
+                start = snapped
+                end = snapped
+            }
+        }
+        val insideMath = isInsideMath(text, start)
+        val addSpace =
+            needsSpaceAfterClosedDollar(text, start, raw, insideMath) ||
+                needsSpaceAfterCommand(text, start, raw, insideMath)
+        val insertion = if (addSpace) " $raw" else raw
+        val literalText = text.take(start) + insertion + text.substring(end)
+        val literalCaret = start + insertion.length
+        val literalState = TextFieldValue(literalText, TextRange(literalCaret))
+
+        if (!insideMath || start != end || addSpace || isInsideTextCommand(text, start)) {
+            return ShorthandOutcome.Plain(literalState)
+        }
+
+        for ((trigger, replacement) in mathShorthands) {
+            val trigStart = literalCaret - trigger.length
+            if (trigStart < 0) continue
+            if (!literalText.regionMatches(trigStart, trigger, 0, trigger.length)) continue
+            if (trigStart > 0 &&
+                literalText[trigStart - 1] == '\\' &&
+                MathSpanScanner.isUnescapedAt(literalText, trigStart - 1)
+            ) {
+                continue
+            }
+            val expandedText = literalText.take(trigStart) + replacement + literalText.substring(literalCaret)
+            val expandedCaret = trigStart + replacement.length
+            return ShorthandOutcome.Expanded(
+                result = TextFieldValue(expandedText, TextRange(expandedCaret)),
+                preExpansionLiteral = literalState,
+                trigger = trigger,
+                replacement = replacement,
+            )
+        }
+        return ShorthandOutcome.Plain(literalState)
+    }
+
+    fun activeMathEnv(
+        text: String,
+        caret: Int,
+    ): ActiveMathEnv? = activeMathEnv(text, TextRange(caret))
+
+    fun activeMathEnv(
+        text: String,
+        selection: TextRange,
+    ): ActiveMathEnv? {
+        val pos = selection.min.coerceIn(0, text.length)
+        val span = findEditorSpan(text, pos) ?: return null
+        val stack = ArrayList<Triple<String, Int, Int>>()
+        var i = span.innerStart
+        var best: ActiveMathEnv? = null
+        while (i < span.innerEnd) {
+            if (text[i] == '\\' && MathSpanScanner.isUnescapedAt(text, i)) {
+                if (text.startsWith("\\begin{", i)) {
+                    val m = envBeginTagRegex.matchAt(text, i)
+                    if (m != null) {
+                        val name = m.groupValues[1]
+                        val bodyStart = m.range.last + 1
+                        stack += Triple(name, i, bodyStart)
+                        i = bodyStart
+                        continue
+                    }
+                } else if (text.startsWith("\\end{", i)) {
+                    val m = envEndTagRegex.matchAt(text, i)
+                    if (m != null) {
+                        val name = m.groupValues[1]
+                        val endEnd = m.range.last + 1
+                        val matchIdx = stack.indexOfLast { it.first == name }
+                        if (matchIdx >= 0) {
+                            val (envName, beginStart, bodyStart) = stack.removeAt(matchIdx)
+                            if (envName in activeEnvNames && pos in bodyStart..i) {
+                                best =
+                                    ActiveMathEnv(
+                                        envName = envName,
+                                        beginStart = beginStart,
+                                        bodyStart = bodyStart,
+                                        bodyEnd = i,
+                                        endEnd = endEnd,
+                                    )
+                                break
+                            }
+                        }
+                        i = endEnd
+                        continue
+                    }
+                }
+            }
+            i++
+        }
+        if (best != null) return best
+        // Support unclosed `\begin{env} ...` while actively editing inside a math span
+        for (idx in stack.lastIndex downTo 0) {
+            val (envName, beginStart, bodyStart) = stack[idx]
+            if (envName in activeEnvNames && pos in bodyStart..span.innerEnd) {
+                return ActiveMathEnv(
+                    envName = envName,
+                    beginStart = beginStart,
+                    bodyStart = bodyStart,
+                    bodyEnd = span.innerEnd,
+                    endEnd = span.innerEnd,
+                )
+            }
+        }
+        return null
+    }
+
+    private fun insertEnvSeparator(
+        text: String,
+        selection: TextRange,
+        token: String,
+    ): TextFieldValue {
+        if (activeMathEnv(text, selection) == null) {
+            return TextFieldValue(text, selection)
+        }
+        val start = selection.min.coerceIn(0, text.length)
+        val end = selection.max.coerceIn(start, text.length)
+        val leadSpace = if (start > 0 && text[start - 1] == ' ') "" else " "
+        val trailSpace = if (end < text.length && text[end] == ' ') "" else " "
+        val insertion = "$leadSpace$token$trailSpace"
+        val updated = text.take(start) + insertion + text.substring(end)
+        return TextFieldValue(updated, TextRange(start + leadSpace.length + token.length + trailSpace.length))
+    }
+
+    fun insertEnvCell(value: TextFieldValue): TextFieldValue = insertEnvCell(value.text, value.selection)
+
+    fun insertEnvCell(
+        text: String,
+        selection: TextRange,
+    ): TextFieldValue = insertEnvSeparator(text, selection, "&")
+
+    fun insertEnvRow(value: TextFieldValue): TextFieldValue = insertEnvRow(value.text, value.selection)
+
+    fun insertEnvRow(
+        text: String,
+        selection: TextRange,
+    ): TextFieldValue = insertEnvSeparator(text, selection, "\\\\")
 
     fun insertSpaceOrPeriod(
         value: TextFieldValue,
@@ -1012,15 +2392,33 @@ internal object MathPaletteEditor {
         return TextFieldValue(updated, TextRange(start + 1)) to false
     }
 
+    private fun isWordContinuationCodePoint(cp: Int): Boolean {
+        if (Character.isLetterOrDigit(cp) || cp == '\''.code || cp == '_'.code) return true
+        return when (Character.getType(cp)) {
+            Character.NON_SPACING_MARK.toInt(),
+            Character.COMBINING_SPACING_MARK.toInt(),
+            Character.ENCLOSING_MARK.toInt(),
+            -> true
+
+            else -> false
+        }
+    }
+
     fun deleteWordBackward(value: TextFieldValue): TextFieldValue {
         val text = value.text
-        val start = value.selection.min.coerceIn(0, text.length)
+        var start = value.selection.min.coerceIn(0, text.length)
         val end = value.selection.max.coerceIn(start, text.length)
         if (start != end) {
             return TextFieldValue(text.take(start) + text.substring(end), TextRange(start))
         }
-        if (start == 0 || isInsideMath(text, start)) {
-            return backspace(value)
+        if (start == 0) return value
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(text)
+        if (!bi.isBoundary(start)) {
+            start = graphemeFollowing(text, start)
+        }
+        if (isInsideMath(text, start)) {
+            return backspace(TextFieldValue(text, TextRange(start)))
         }
         val stopBoundary =
             MathSpanScanner
@@ -1038,17 +2436,17 @@ internal object MathPaletteEditor {
         if (pos == stopBoundary) {
             return TextFieldValue(text.take(pos) + text.substring(start), TextRange(pos))
         }
+        val prevCp = Character.codePointBefore(text, pos)
         val deleteFrom =
-            if (text[pos - 1].isLetterOrDigit() || text[pos - 1] == '\'' || text[pos - 1] == '_') {
-                while (pos > stopBoundary &&
-                    (text[pos - 1].isLetterOrDigit() || text[pos - 1] == '\'' || text[pos - 1] == '_')
-                ) {
-                    pos--
+            if (isWordContinuationCodePoint(prevCp)) {
+                while (pos > stopBoundary) {
+                    val cp = Character.codePointBefore(text, pos)
+                    if (!isWordContinuationCodePoint(cp)) break
+                    pos = (pos - Character.charCount(cp)).coerceAtLeast(stopBoundary)
                 }
                 pos
             } else {
-                val prevCp = Character.codePointBefore(text, pos)
-                (pos - Character.charCount(prevCp)).coerceAtLeast(stopBoundary)
+                graphemePreceding(text, pos).coerceAtLeast(stopBoundary)
             }
         return TextFieldValue(text.take(deleteFrom) + text.substring(start), TextRange(deleteFrom))
     }
@@ -1141,31 +2539,136 @@ internal object MathPaletteEditor {
 }
 
 internal class MathUndoStack(
-    private val maxDepth: Int = 20,
+    private val maxDepth: Int = 40,
 ) {
     private val history = ArrayDeque<TextFieldValue>()
+    private val redoHistory = ArrayDeque<TextFieldValue>()
     private var sizeState by mutableIntStateOf(0)
+    private var redoSizeState by mutableIntStateOf(0)
+    private var lastEditKind: UndoEditKind? = null
+    private var lastEditTimestampMs: Long = 0L
 
     val canUndo: Boolean get() = sizeState > 0
+    val canRedo: Boolean get() = redoSizeState > 0
 
     fun push(snapshot: TextFieldValue) {
+        clearRedo()
+        lastEditKind = null
         if (history.lastOrNull() == snapshot) return
         if (history.size >= maxDepth) history.removeFirst()
         history.addLast(snapshot)
         sizeState = history.size
     }
 
+    fun pushEdit(
+        snapshot: TextFieldValue,
+        kind: UndoEditKind = UndoEditKind.EXTERNAL,
+        timestampMs: Long = 0L,
+    ) {
+        clearRedo()
+        val withinBurst =
+            timestampMs == 0L ||
+                lastEditTimestampMs == 0L ||
+                (timestampMs - lastEditTimestampMs) <= 2_000L
+        if (kind == UndoEditKind.TYPING &&
+            lastEditKind == UndoEditKind.TYPING &&
+            withinBurst &&
+            history.isNotEmpty()
+        ) {
+            // Coalesce consecutive typing steps into a single word-level undo snapshot.
+            lastEditTimestampMs = timestampMs
+            return
+        }
+        lastEditKind = kind
+        lastEditTimestampMs = timestampMs
+        if (history.lastOrNull() == snapshot) return
+        if (history.size >= maxDepth) history.removeFirst()
+        history.addLast(snapshot)
+        sizeState = history.size
+    }
+
+    fun applyShorthand(
+        before: TextFieldValue,
+        outcome: ShorthandOutcome,
+        timestampMs: Long = 0L,
+    ): TextFieldValue {
+        when (outcome) {
+            is ShorthandOutcome.Plain -> {
+                if (outcome.result != before) {
+                    val kind =
+                        if (outcome.result.text.length - before.text.length == 1 &&
+                            outcome.result.text.getOrNull(before.selection.min.coerceIn(0, before.text.length)) == ' '
+                        ) {
+                            UndoEditKind.WHITESPACE
+                        } else {
+                            UndoEditKind.TYPING
+                        }
+                    pushEdit(before, kind, timestampMs)
+                }
+            }
+
+            is ShorthandOutcome.Expanded -> {
+                pushEdit(before, UndoEditKind.TYPING, timestampMs)
+                pushEdit(outcome.preExpansionLiteral, UndoEditKind.SHORTHAND, timestampMs)
+            }
+        }
+        return outcome.result
+    }
+
     fun peek(): TextFieldValue? = history.lastOrNull()
+
+    fun peekRedo(): TextFieldValue? = redoHistory.lastOrNull()
 
     fun pop(): TextFieldValue? {
         if (history.isEmpty()) return null
         val popped = history.removeLast()
         sizeState = history.size
+        lastEditKind = null
         return popped
+    }
+
+    fun undo(current: TextFieldValue): TextFieldValue? {
+        val restored = pop() ?: return null
+        if (redoHistory.lastOrNull() != current) {
+            if (redoHistory.size >= maxDepth) redoHistory.removeFirst()
+            redoHistory.addLast(current)
+            redoSizeState = redoHistory.size
+        }
+        return restored
+    }
+
+    fun redo(current: TextFieldValue): TextFieldValue? {
+        if (redoHistory.isEmpty()) return null
+        val restored = redoHistory.removeLast()
+        redoSizeState = redoHistory.size
+        lastEditKind = null
+        if (history.lastOrNull() != current) {
+            if (history.size >= maxDepth) history.removeFirst()
+            history.addLast(current)
+            sizeState = history.size
+        }
+        return restored
+    }
+
+    fun pushRedo(current: TextFieldValue) {
+        if (redoHistory.lastOrNull() == current) return
+        if (redoHistory.size >= maxDepth) redoHistory.removeFirst()
+        redoHistory.addLast(current)
+        redoSizeState = redoHistory.size
+    }
+
+    private fun clearRedo() {
+        if (redoHistory.isNotEmpty()) {
+            redoHistory.clear()
+            redoSizeState = 0
+        }
     }
 
     fun clear() {
         history.clear()
         sizeState = 0
+        lastEditKind = null
+        lastEditTimestampMs = 0L
+        clearRedo()
     }
 }

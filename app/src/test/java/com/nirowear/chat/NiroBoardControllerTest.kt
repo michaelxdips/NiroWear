@@ -228,4 +228,145 @@ class NiroBoardControllerTest {
         assertEquals("\\in", NiroBoardController.mathSecondaryFor('n')?.insert)
         assertEquals("\\varepsilon", NiroBoardController.mathSecondaryFor('m')?.insert)
     }
+
+    @Test
+    fun punctuationRowsHaveZeroDuplicatesAndExposeAllRequiredProgrammingTokens() {
+        val allPunct = NiroBoardController.punctRow1 + NiroBoardController.punctRow2 + NiroBoardController.punctRow3
+        val seenIds = mutableSetOf<String>()
+        val seenTokens = mutableSetOf<String>()
+        for (key in allPunct) {
+            assertTrue("duplicate punct id: ${key.id}", seenIds.add(key.id))
+            assertTrue("duplicate punct primary insert: ${key.insert}", seenTokens.add(key.insert))
+            key.secondary?.let { sec ->
+                assertTrue("duplicate punct secondary token: $sec", seenTokens.add(sec))
+            }
+        }
+        val enterKey = allPunct.single { it.id == "p_enter" }
+        assertTrue(enterKey.isNewline)
+        assertEquals("↵", enterKey.label)
+
+        for (required in listOf("`", "```", "\n", "\\", "&", "'", "<", ">", "{", "}", "°")) {
+            assertTrue("missing required token '$required' in punctRow1..3", required in seenTokens)
+        }
+
+        val mathA = NiroBoardController.mathSecondaryByChar.getValue('a')
+        assertEquals("^{}", mathA.insert)
+        assertTrue(mathA.forceMathWrap)
+        val mathS = NiroBoardController.mathSecondaryByChar.getValue('s')
+        assertEquals("_{}", mathS.insert)
+        assertTrue(mathS.forceMathWrap)
+    }
+
+    @Test
+    fun autoCapitalizeAndShiftLockTransitionsHandleNewlinesQuotesAndEdits() {
+        // After newline and after fenced code block + newline
+        assertTrue(NiroBoardController.shouldAutoCapitalize("hello\n", 6))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("hello\n  ", 8))
+        val afterFence = "```kotlin\nval x = 1\n```\n"
+        assertTrue(NiroBoardController.shouldAutoCapitalize(afterFence, afterFence.length))
+
+        // After opening quote/apostrophe at start or after sentence end + space
+        assertTrue(NiroBoardController.shouldAutoCapitalize("\"", 1))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("'", 1))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("Hi. \"", 5))
+        assertTrue(NiroBoardController.shouldAutoCapitalize("Wait! '", 7))
+        assertFalse(NiroBoardController.shouldAutoCapitalize("don'", 4))
+        assertFalse(NiroBoardController.shouldAutoCapitalize("Hi \"", 4))
+
+        // toggleShift state transitions including double-tap lock and nextShiftAfterEdit
+        assertEquals(ShiftMode.ONCE, NiroBoardController.toggleShift(ShiftMode.OFF, ShiftMode.OFF, lock = false))
+        assertEquals(ShiftMode.SUPPRESSED, NiroBoardController.toggleShift(ShiftMode.OFF, ShiftMode.ONCE, lock = false))
+        assertEquals(
+            ShiftMode.SUPPRESSED,
+            NiroBoardController.toggleShift(ShiftMode.ONCE, ShiftMode.ONCE, lock = false),
+        )
+        assertEquals(ShiftMode.LOCKED, NiroBoardController.toggleShift(ShiftMode.OFF, ShiftMode.OFF, lock = true))
+        assertEquals(ShiftMode.LOCKED, NiroBoardController.toggleShift(ShiftMode.ONCE, ShiftMode.ONCE, lock = true))
+        assertEquals(ShiftMode.OFF, NiroBoardController.toggleShift(ShiftMode.LOCKED, ShiftMode.LOCKED, lock = true))
+        assertEquals(ShiftMode.OFF, NiroBoardController.toggleShift(ShiftMode.LOCKED, ShiftMode.LOCKED, lock = false))
+
+        assertEquals(ShiftMode.OFF, NiroBoardController.nextShiftAfterEdit(ShiftMode.SUPPRESSED))
+        assertEquals(ShiftMode.LOCKED, NiroBoardController.nextShiftAfterEdit(ShiftMode.LOCKED))
+        assertEquals(ShiftMode.ONCE, NiroBoardController.nextShiftAfterEdit(ShiftMode.ONCE))
+        assertEquals(ShiftMode.OFF, NiroBoardController.nextShiftAfterEdit(ShiftMode.OFF))
+    }
+
+    @Test
+    fun punctuationLayerAutoReturnsOnSpaceAndDeferredPageSwitchHoldsUntilSettle() {
+        val punctState = NiroBoardPageState(page = NiroBoardPage.Alphabet, punctuationLayer = true)
+
+        // Non-space punctuation keeps ?123 open
+        val afterComma =
+            NiroBoardController.reducePage(
+                punctState,
+                NiroBoardEvent.AlphabetTextInserted(",", "hi", 2, "hi,", 3),
+            )
+        assertTrue(afterComma.punctuationLayer)
+
+        // Space and double-space-period auto-return from ?123 to letters
+        val afterSpace =
+            NiroBoardController.reducePage(
+                punctState,
+                NiroBoardEvent.AlphabetTextInserted(" ", "hi,", 3, "hi, ", 4),
+            )
+        assertFalse(afterSpace.punctuationLayer)
+        assertEquals(NiroBoardPage.Alphabet, afterSpace.page)
+
+        val afterPeriodSpace =
+            NiroBoardController.reducePage(
+                punctState,
+                NiroBoardEvent.AlphabetTextInserted(". ", "hi ", 3, "hi. ", 4),
+            )
+        assertFalse(afterPeriodSpace.punctuationLayer)
+
+        // BeginDeferredPageSwitch + continuous CaretMoved / Deleted gestures do not flip page mid-gesture
+        var gestureState =
+            NiroBoardPageState(
+                page = NiroBoardPage.Math(MathCategory.KEYPAD),
+                lastMathCategory = MathCategory.KEYPAD,
+            )
+        gestureState = NiroBoardController.reducePage(gestureState, NiroBoardEvent.BeginDeferredPageSwitch)
+        assertTrue(gestureState.deferPageSwitch)
+
+        gestureState =
+            NiroBoardController.reducePage(
+                gestureState,
+                NiroBoardEvent.CaretMoved("hi \$x\$", caret = 1, fromContinuousGesture = true),
+            )
+        assertEquals(NiroBoardPage.Math(MathCategory.KEYPAD), gestureState.page)
+        assertTrue(gestureState.deferPageSwitch)
+
+        gestureState =
+            NiroBoardController.reducePage(
+                gestureState,
+                NiroBoardEvent.Deleted("hi \$x\$", 4, "hi ", 3, fromContinuousGesture = true),
+            )
+        assertEquals(NiroBoardPage.Math(MathCategory.KEYPAD), gestureState.page)
+        assertTrue(gestureState.deferPageSwitch)
+
+        // SettleDeferredPageSwitch clears defer flag and syncs page to final caret position
+        val settledOutside =
+            NiroBoardController.reducePage(
+                gestureState,
+                NiroBoardEvent.SettleDeferredPageSwitch("hi \$x\$", caret = 1),
+            )
+        assertFalse(settledOutside.deferPageSwitch)
+        assertEquals(NiroBoardPage.Alphabet, settledOutside.page)
+
+        // Continuous gesture directly from Alphabet into math also defers until Settle
+        val fromAlphaContinuous =
+            NiroBoardController.reducePage(
+                NiroBoardPageState(page = NiroBoardPage.Alphabet, lastMathCategory = MathCategory.GREEK),
+                NiroBoardEvent.CaretMoved("hi \$x\$", caret = 4, fromContinuousGesture = true),
+            )
+        assertEquals(NiroBoardPage.Alphabet, fromAlphaContinuous.page)
+        assertTrue(fromAlphaContinuous.deferPageSwitch)
+        val settledInside =
+            NiroBoardController.reducePage(
+                fromAlphaContinuous,
+                NiroBoardEvent.SettleDeferredPageSwitch("hi \$x\$", caret = 4),
+            )
+        assertFalse(settledInside.deferPageSwitch)
+        assertEquals(NiroBoardPage.Math(MathCategory.GREEK), settledInside.page)
+    }
 }

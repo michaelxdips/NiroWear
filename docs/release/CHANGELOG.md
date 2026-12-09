@@ -3,6 +3,22 @@
 Notable changes to NiroWear. Versions follow the published APK releases at
 [NiroWear releases](https://github.com/michaelxdips/NiroWear/releases).
 
+## 0.5.0 — 2026-12-09
+
+- **Smart typing, touch physics & dial adaptability (`MathPaletteScreen`, `NiroBoardController`, `MathPalette`):**
+  - Added container-level `AlphabetGridTouchArbiter` across QWERTY & `?123` grids (zero dead gaps, `-2.dp` vertical thumb bias, `12.dp` horizontal edge absorption, slide-to-correct preview popup, `18.dp` vertical cancel, `360 ms` stationary secondary trigger), `ScrubbableSpacebarKey` horizontal caret scrubbing + `420 ms` newline hold `↵`, `RepeatableUtilityKey` `20.dp` slop + deferred mid-hold page lock + `arrowRepeatStep` word-jump acceleration, and `NiroBoardHaptics`.
+  - Added double-tap Shift → Caps Lock, empty-draft shift reset, `?123` Space auto-return, `insertSmartPunctuation` space-sliding, `insertSmartPair` / `backspaceSmartPair` for `()[]{}""`, `180×180 dp` ultra-compact metrics (`minKeyHeight = 22`), unified `KeyPreviewPopupOverlay` compact threshold, `rawFontScale` handling under `KeycapDensity`, and `down.isConsumed` fling-stop guarding.
+- **STEM workflows, MRU & complete JLaTeXMath 0.2.0 catalog (`MathPalette`, `ProviderSettings`, `MathPaletteScreen`):**
+  - Added `LatexMacroIndex` Band 2 `\macro` autocomplete strip (`0 dp` extra height), Hold `$/TeX` (`\` inside math switching straight to Alphabet from Math, `$$$$` outside), reversible ASCII-to-LaTeX math shorthands (`->`, `=>`, `<=`, `>=`, `!=`, `+-`, `-+`, `~=`, `<<`, `>>`, `...`) with `MathUndoStack` v2 word grouping (`maxDepth = 40`), 2-step shorthand undo, and long-press `↶` → Redo.
+  - Added `[&]` / `[↵]` (and Hold `⇥`) Band 2 matrix/cases/aligned chips, automatic inline-to-display `$$...$$` newline promotion in environments, persisted `mathMruIds` (`ProviderSettings`) + Row 3 Category Picker MRU 5-chip strip (`MathMruCatalog`), and new JLaTeXMath-verified Greek, operator, relation, set/logic, arrow, delimiter/matrix (`bmatrix`, `vmatrix`, `‖x‖`, `⟨x⟩`, `⌊x⌋`, `⌈x⌉`, `\sqrt[]{}`, `\text{}`), CS/linear-algebra (`ℂ`, `ℚ`, `𝔼`, `ℙ`, `𝒪`, `det`, `tr`, `gcd`, `mod`), inverse trig secondaries, `` ` ``, ```` ``` ````, `↵`, `KEYPAD $ -> \$`, `cases &`, and `sec_var_i/j/k/q/z`.
+- **Draft Review, Composer lifecycle & parser hardening (`MainActivity`, `MathSpanScanner`, `MathPaletteEditor`):**
+  - Added `DraftReviewOverlay` `PREVIEW ↔ SOURCE` toggle, `1:1` `drawWithContent` caret, tap-to-move-caret, double-tap-to-edit, `[⇤]`/`[⇥]` navigation, `2500 ms` 2-tap `Clear?` confirmation, `TextMeasurer` pixel-windowed `DraftPreviewBox` (CJK/emoji safe + teal `↵`), `\n -> ↵` `VisualTransformation` (`singleLine = true` preserved), and `110 ms` `AnimatedContent` exit latching (`ComposerExitSnapshot` / `ComposerSessionTracker`).
+  - Fixed 5 `MathSpanScanner` bugs (single-`$` `trailingSpaceOk` vs `validCloseFollower`, editing leading space `$ |$`, `inTableRow` refresh after multiline backticks/math, table-row `$$...$$` / `\[...\]` scan caps & `activeEmpty`, blockquote `>` fence stripping) plus `FENCED_MATH`, `$\$$`/`\\(\\)`/`$$$$`/`\sinz`, two-stage `⇥` exit across `\sqrt[]{}` & `\right\|`, and `BreakIterator` grapheme/surrogate safety.
+- **Notices, baseline profile & verification (`versionCode 26` / `versionName 0.5.0`):**
+  - Expanded `baseline-prof.txt` (`MathPalette`, `MathUndoStack`, `LatexMacroIndex`, `MathMruCatalog`).
+  - Host: `:app:ktlintCheck` `0`, `:app:lintDebug` `0` errors / `0` source warnings (`GradleDependency:5`), EN/`in-ID` parity `451` / `451`, `:app:testDebugUnitTest --rerun-tasks` `427` tests / `61` suites (`426` passed, `1` skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`, `0` failures), `app-release-unsigned.apk` `4,619,665 B` (`baseline.prof = 8,565 B`, `baseline.profm = 1,043 B`, `mapping.txt = 49,361,488 B`, `RENDER_TORTURE_FIXTURE.md` absent).
+  - Disposable API 34 `466×466` Wear OS emulator (`nirowear-a`): post-final-edit NiroBoard/JLaTeXMath `22/22` (`en-US`, `50.452s`) + `id-ID` `MathPaletteUiTest` `1/1` (`14.006s`), full `androidTest` suite (`HostDrivenGate` excluded, immediately prior to final `paneTitle` tweak) `110/110` (`1,334.431s`), R8 smoke `COLD 797 ms` + 7-screen bezel visual verification with `0` `AndroidRuntime:E`.
+
 ## 0.4.2 — 2026-12-06
 
 - **Math rendering pipeline overhaul (`NativeMathRenderer`, `NativeMathGuard`, `MathSpanScanner`, `ResponseParser`, `DocumentBlock`, `MathContent`):**

@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -60,7 +62,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -76,6 +81,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -83,6 +89,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -106,16 +114,46 @@ import androidx.wear.compose.material3.Text
 import com.nirowear.BindSimpleRotaryScroll
 import com.nirowear.R
 import com.nirowear.renderer.DocumentBlock
+import com.nirowear.renderer.MathSpanScanner
 import com.nirowear.renderer.NativeMathRenderer
 import com.nirowear.renderer.ResponseParser
 import com.nirowear.ui.WatchMetrics
 import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.chordWidthDp
 import com.nirowear.ui.rememberWatchMetrics
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.BreakIterator
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+
+private object NiroBoardHaptics {
+    fun tap(haptics: HapticFeedback) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun secondary(haptics: HapticFeedback) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun repeatStep(haptics: HapticFeedback) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun scrubStep(haptics: HapticFeedback) {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+
+    fun toggleLock(haptics: HapticFeedback) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    fun destructive(haptics: HapticFeedback) {
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+}
 
 private val KeyBgNormal = Color(0xFF161E27)
 private val KeyBgUtility = Color(0xFF11171F)
@@ -209,7 +247,7 @@ internal fun computeMathPaletteMetrics(metrics: WatchMetrics): MathPaletteMetric
     val abcMinWidthDp = if (compact) 42.dp else 50.dp
     val sendMinWidthDp = if (compact) 50.dp else 62.dp
     val actionGapDp = if (compact) 4.dp else 6.dp
-    val actionHorizontalPaddingDp = if (compact) 8.dp else 10.dp
+    val actionHorizontalPaddingDp = if (compact) 6.dp else 10.dp
     val previewFontSp = if (compact) 10.5f else 12f
 
     if (!isRound) {
@@ -304,15 +342,32 @@ internal fun computeAlphabetBoardMetrics(metrics: WatchMetrics): AlphabetBoardMe
             utilityHeightDp.value +
             actionHeightDp.value +
             rowGapDp.value * 5f
+    val ultraCompact = metrics.heightDp <= 185
+    val minKeyHeight = if (ultraCompact) 22 else 26
     val keyHeightDp =
         floor(((metrics.heightDp.toFloat() - fixedHeight) / 3f).toDouble())
             .toInt()
-            .coerceIn(26, 35)
+            .coerceIn(minKeyHeight, 35)
             .dp
-    val sigmaWidthDp = if (compact) 28.dp else 34.dp
-    val spaceMinWidthDp = if (compact) 32.dp else 38.dp
-    val sendMinWidthDp = if (compact) 42.dp else 50.dp
-    val actionGapDp = 4.dp
+    val sigmaWidthDp =
+        when {
+            ultraCompact -> 26.dp
+            compact -> 28.dp
+            else -> 34.dp
+        }
+    val spaceMinWidthDp =
+        when {
+            ultraCompact -> 30.dp
+            compact -> 32.dp
+            else -> 38.dp
+        }
+    val sendMinWidthDp =
+        when {
+            ultraCompact -> 40.dp
+            compact -> 42.dp
+            else -> 50.dp
+        }
+    val actionGapDp = if (ultraCompact) 3.dp else 4.dp
 
     if (!isRound) {
         val actionMaxWidthDp = (metrics.widthDp - 12).coerceAtLeast(108).dp
@@ -423,6 +478,12 @@ private data class PressedKeyPreview(
     val showingSecondary: Boolean,
 )
 
+private data class MathPreviewState(
+    val spanStart: Int,
+    val latex: String,
+    val drawable: Drawable,
+)
+
 private class ShiftHolder(
     var mode: ShiftMode = ShiftMode.OFF,
 )
@@ -453,6 +514,8 @@ internal fun MathPaletteScreen(
     onSwitchToSystemKeyboard: () -> Unit,
     onSend: () -> Unit,
     onDismissNotice: () -> Unit = {},
+    mruIds: List<String> = emptyList(),
+    onRecordMru: (String) -> Unit = {},
 ) {
     val metrics = rememberWatchMetrics()
     val paletteMetrics = remember(metrics) { computeMathPaletteMetrics(metrics) }
@@ -464,6 +527,7 @@ internal fun MathPaletteScreen(
     var shiftMode by remember { mutableStateOf(ShiftMode.OFF) }
     val shiftHolder = remember { ShiftHolder(ShiftMode.OFF) }
     var lastSpaceTapMs by remember { mutableLongStateOf(0L) }
+    var lastShiftTapMs by remember { mutableLongStateOf(0L) }
     val gridState = rememberLazyListState()
     if (!showDraftReview && pageState.page is NiroBoardPage.Math && !showCategoryPicker) {
         BindSimpleRotaryScroll(gridState)
@@ -484,7 +548,12 @@ internal fun MathPaletteScreen(
         if (pageState.page is NiroBoardPage.Alphabet) showCategoryPicker = false
     }
     LaunchedEffect(value.text.isEmpty()) {
-        if (value.text.isEmpty()) showDraftReview = false
+        if (value.text.isEmpty()) {
+            showDraftReview = false
+            shiftHolder.mode = ShiftMode.OFF
+            shiftMode = ShiftMode.OFF
+            lastShiftTapMs = 0L
+        }
     }
     BackHandler(pageState.page is NiroBoardPage.Alphabet && pageState.punctuationLayer) {
         lastSpaceTapMs = 0L
@@ -499,74 +568,175 @@ internal fun MathPaletteScreen(
     val caret = value.selection.min.coerceIn(0, value.text.length)
     val inMathMode = remember(value.text, caret) { MathPaletteEditor.isInsideMath(value.text, caret) }
     val activeLatex = remember(value.text, caret) { MathPaletteEditor.activeMathSpan(value.text, caret) }
+    val activeSpanStart =
+        remember(value.text, caret) {
+            MathSpanScanner.findActiveSpan(value.text, caret, editingMode = true)?.outerStart
+                ?: MathSpanScanner
+                    .scanSpans(value.text, editingCaret = caret)
+                    .firstOrNull { caret in it.innerStart..it.innerEnd }
+                    ?.outerStart
+        }
+    val activeEnv =
+        remember(value.text, value.selection) {
+            MathPaletteEditor.activeMathEnv(value.text, value.selection)
+        }
+    val macroMatch =
+        remember(value.text, value.selection) {
+            LatexMacroIndex.activeLatexMacroPrefix(value.text, value.selection)
+        }
     val previewPx = with(density) { paletteMetrics.previewFontSp.sp.toPx() }
-    var previewState by remember { mutableStateOf<Pair<String, Drawable>?>(null) }
-    LaunchedEffect(activeLatex, previewPx) {
-        if (activeLatex == null) {
+    var previewState by remember { mutableStateOf<MathPreviewState?>(null) }
+    LaunchedEffect(activeSpanStart, activeLatex, previewPx) {
+        if (activeLatex == null || activeSpanStart == null) {
             previewState = null
         } else {
-            NativeMathRenderer.renderPreview(activeLatex, previewPx)?.let {
-                previewState = activeLatex to it
+            val currentPreview = previewState
+            if (currentPreview != null && currentPreview.spanStart != activeSpanStart) {
+                previewState = null
+            }
+            val rendered = NativeMathRenderer.renderPreview(activeLatex, previewPx)
+            if (rendered != null) {
+                previewState = MathPreviewState(activeSpanStart, activeLatex, rendered)
+            } else if (previewState?.spanStart != activeSpanStart) {
+                previewState = null
             }
         }
     }
 
     fun applyTransform(
-        recordUndo: Boolean,
+        undoKind: UndoEditKind?,
+        emitHaptic: Boolean = true,
         eventFactory: ((before: TextFieldValue, after: TextFieldValue) -> NiroBoardEvent)? = null,
         transform: (TextFieldValue) -> TextFieldValue,
     ) {
         if (isBusy) return
         lastSpaceTapMs = 0L
-        val (before, after) = onTransformField(recordUndo, transform) ?: return
+        lastShiftTapMs = 0L
+        val (before, after) = onTransformField(false, transform) ?: return
         if (currentNotice.isNotEmpty()) onDismissNotice()
         if (after != before) {
+            if (undoKind != null) {
+                undoStack.pushEdit(before, undoKind, SystemClock.uptimeMillis())
+            }
             if (eventFactory != null) {
                 onPageStateChange(NiroBoardController.reducePage(currentPageState, eventFactory(before, after)))
             }
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (emitHaptic) {
+                NiroBoardHaptics.tap(haptics)
+            }
         }
     }
 
-    fun performBackspace(recordUndo: Boolean) {
+    fun applyRawWithShorthand(
+        usedShift: ShiftMode,
+        isLetter: Boolean,
+        rawText: String,
+        switchToAlphabetAfter: Boolean = false,
+    ) {
+        if (isBusy) return
+        lastSpaceTapMs = 0L
+        lastShiftTapMs = 0L
+        var capturedOutcome: ShorthandOutcome? = null
+        var insertedString = rawText
+        val pair =
+            onTransformField(false) { cur ->
+                val curCaret = cur.selection.min.coerceIn(0, cur.text.length)
+                val token =
+                    if (isLetter && rawText.length == 1) {
+                        val eff = NiroBoardController.effectiveShiftForDisplay(usedShift, cur.text, curCaret)
+                        NiroBoardController.applyShift(rawText[0], eff).toString()
+                    } else {
+                        rawText
+                    }
+                insertedString = token
+                val outcome = MathPaletteEditor.insertRawWithShorthand(cur, token)
+                capturedOutcome = outcome
+                outcome.result
+            } ?: return
+        val (before, after) = pair
+        if (currentNotice.isNotEmpty()) onDismissNotice()
+        if (after != before) {
+            val now = SystemClock.uptimeMillis()
+            val outcome = capturedOutcome
+            if (outcome is ShorthandOutcome.Expanded) {
+                undoStack.applyShorthand(before, outcome, now)
+            } else {
+                undoStack.pushEdit(before, UndoEditKind.TYPING, now)
+            }
+            val reduced =
+                NiroBoardController.reducePage(
+                    currentPageState,
+                    NiroBoardEvent.AlphabetTextInserted(
+                        inserted = insertedString,
+                        beforeText = before.text,
+                        beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                        afterText = after.text,
+                        afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                    ),
+                )
+            val afterCaret = after.selection.min.coerceIn(0, after.text.length)
+            val finalState =
+                if (switchToAlphabetAfter && reduced.page is NiroBoardPage.Math) {
+                    NiroBoardController.reducePage(
+                        reduced,
+                        NiroBoardEvent.ManualToAlphabet(after.text, afterCaret),
+                    )
+                } else {
+                    reduced
+                }
+            onPageStateChange(finalState)
+            NiroBoardHaptics.tap(haptics)
+        }
+    }
+
+    fun performBackspace(
+        recordUndo: Boolean,
+        fromContinuousGesture: Boolean = false,
+    ) {
         shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
         shiftMode = shiftHolder.mode
         applyTransform(
-            recordUndo = recordUndo,
+            undoKind = if (recordUndo) UndoEditKind.DELETE else null,
+            emitHaptic = !fromContinuousGesture,
             eventFactory = { before, after ->
                 NiroBoardEvent.Deleted(
                     beforeText = before.text,
                     beforeCaret = before.selection.min.coerceIn(0, before.text.length),
                     afterText = after.text,
                     afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                    fromContinuousGesture = fromContinuousGesture,
                 )
             },
-        ) { cur -> MathPaletteEditor.backspace(cur) }
+        ) { cur -> MathPaletteEditor.backspaceSmartPair(cur) }
+        if (fromContinuousGesture) NiroBoardHaptics.repeatStep(haptics)
     }
 
     fun performWordDelete() {
         shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
         shiftMode = shiftHolder.mode
         applyTransform(
-            recordUndo = false,
+            undoKind = null,
+            emitHaptic = false,
             eventFactory = { before, after ->
                 NiroBoardEvent.Deleted(
                     beforeText = before.text,
                     beforeCaret = before.selection.min.coerceIn(0, before.text.length),
                     afterText = after.text,
                     afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                    fromContinuousGesture = true,
                 )
             },
         ) { cur -> MathPaletteEditor.deleteWordBackward(cur) }
+        NiroBoardHaptics.repeatStep(haptics)
     }
 
     fun backspaceRepeatStep(repeatIndex: Int): Long {
         if (repeatIndex == 0) {
-            performBackspace(recordUndo = true)
+            performBackspace(recordUndo = true, fromContinuousGesture = true)
             return 65L
         }
         if (repeatIndex in 1..5) {
-            performBackspace(recordUndo = false)
+            performBackspace(recordUndo = false, fromContinuousGesture = true)
             return 65L
         }
         val cur = currentValue
@@ -575,9 +745,67 @@ internal fun MathPaletteScreen(
             performWordDelete()
             140L
         } else {
-            performBackspace(recordUndo = false)
+            performBackspace(recordUndo = false, fromContinuousGesture = true)
             65L
         }
+    }
+
+    fun moveCaretStep(
+        delta: Int,
+        fromContinuousGesture: Boolean = false,
+        wordJump: Boolean = false,
+    ) {
+        shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
+        shiftMode = shiftHolder.mode
+        applyTransform(
+            undoKind = null,
+            emitHaptic = !fromContinuousGesture,
+            eventFactory = { _, after ->
+                NiroBoardEvent.CaretMoved(
+                    text = after.text,
+                    caret = after.selection.min.coerceIn(0, after.text.length),
+                    fromContinuousGesture = fromContinuousGesture,
+                )
+            },
+        ) { cur ->
+            when {
+                wordJump && delta < 0 -> moveWordLeft(cur)
+                wordJump && delta > 0 -> moveWordRight(cur)
+                else -> MathPaletteEditor.moveCaret(cur, delta)
+            }
+        }
+        if (fromContinuousGesture) {
+            NiroBoardHaptics.repeatStep(haptics)
+        }
+    }
+
+    fun arrowRepeatStep(
+        dir: Int,
+        repeatIndex: Int,
+    ): Long =
+        if (repeatIndex < 4) {
+            moveCaretStep(dir, fromContinuousGesture = true, wordJump = false)
+            65L
+        } else {
+            moveCaretStep(dir, fromContinuousGesture = true, wordJump = true)
+            130L
+        }
+
+    fun beginDeferredPageSwitch() {
+        onPageStateChange(
+            NiroBoardController.reducePage(currentPageState, NiroBoardEvent.BeginDeferredPageSwitch),
+        )
+    }
+
+    fun settleDeferredPageSwitch() {
+        val latest = currentValue
+        val latestCaret = latest.selection.min.coerceIn(0, latest.text.length)
+        onPageStateChange(
+            NiroBoardController.reducePage(
+                currentPageState,
+                NiroBoardEvent.SettleDeferredPageSwitch(latest.text, latestCaret),
+            ),
+        )
     }
 
     fun stepCategory(delta: Int) {
@@ -587,15 +815,15 @@ internal fun MathPaletteScreen(
             NiroBoardController.reducePage(currentPageState, NiroBoardEvent.SelectCategory(all[idx])),
         )
         showCategoryPicker = false
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        NiroBoardHaptics.tap(haptics)
     }
 
     fun performUndo() {
         if (isBusy) return
         lastSpaceTapMs = 0L
-        val restored = undoStack.peek() ?: return
+        lastShiftTapMs = 0L
+        val restored = undoStack.undo(currentValue) ?: return
         val (before, applied) = onTransformField(false) { restored } ?: return
-        undoStack.pop()
         if (currentNotice.isNotEmpty()) onDismissNotice()
         shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
         shiftMode = shiftHolder.mode
@@ -611,7 +839,161 @@ internal fun MathPaletteScreen(
             ),
         )
         if (applied != before) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            NiroBoardHaptics.tap(haptics)
+        }
+    }
+
+    fun performRedo() {
+        if (isBusy) return
+        lastSpaceTapMs = 0L
+        lastShiftTapMs = 0L
+        val restored = undoStack.redo(currentValue) ?: return
+        val (before, applied) = onTransformField(false) { restored } ?: return
+        if (currentNotice.isNotEmpty()) onDismissNotice()
+        shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
+        shiftMode = shiftHolder.mode
+        onPageStateChange(
+            NiroBoardController.reducePage(
+                currentPageState,
+                NiroBoardEvent.Deleted(
+                    beforeText = before.text,
+                    beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                    afterText = applied.text,
+                    afterCaret = applied.selection.min.coerceIn(0, applied.text.length),
+                ),
+            ),
+        )
+        if (applied != before) {
+            NiroBoardHaptics.secondary(haptics)
+        }
+    }
+
+    fun insertMacroCompletion(entry: LatexMacroEntry) {
+        applyTransform(
+            undoKind = UndoEditKind.MACRO,
+            eventFactory = { before, after ->
+                val completedKey =
+                    MathKey(
+                        label = entry.label,
+                        insert = entry.insert,
+                        descriptionRes = R.string.chat_math_key_frac,
+                        forceMathWrap = entry.forceMathWrap,
+                        id = entry.command,
+                    )
+                NiroBoardEvent.MathKeyInserted(
+                    key = completedKey,
+                    beforeText = before.text,
+                    beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                    afterText = after.text,
+                    afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                )
+            },
+        ) { cur ->
+            LatexMacroIndex.applyLatexMacroCompletion(cur.text, cur.selection, entry).toTextFieldValue()
+        }
+        MathPalette.allKeysWithSecondaries
+            .firstOrNull { !it.isRaw && it.insert == entry.insert }
+            ?.let { onRecordMru(it.id) }
+    }
+
+    fun insertEnvCell() {
+        applyTransform(undoKind = UndoEditKind.MACRO) { cur ->
+            MathPaletteEditor.insertEnvCell(cur)
+        }
+    }
+
+    fun insertEnvRow() {
+        applyTransform(undoKind = UndoEditKind.MACRO) { cur ->
+            MathPaletteEditor.insertEnvRow(cur)
+        }
+    }
+
+    fun insertNewline() {
+        val usedShift = shiftHolder.mode
+        applyTransform(
+            undoKind = UndoEditKind.NEWLINE,
+            eventFactory = { before, after ->
+                NiroBoardEvent.AlphabetTextInserted(
+                    inserted = "\n",
+                    beforeText = before.text,
+                    beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                    afterText = after.text,
+                    afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                )
+            },
+        ) { cur -> MathPaletteEditor.insertNewline(cur) }
+        shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(usedShift)
+        shiftMode = shiftHolder.mode
+    }
+
+    fun toggleMathModeTap() {
+        applyTransform(
+            undoKind = UndoEditKind.MACRO,
+            eventFactory = { _, after ->
+                NiroBoardEvent.DelimToggled(
+                    after.text,
+                    after.selection.min.coerceIn(0, after.text.length),
+                )
+            },
+        ) { cur -> MathPaletteEditor.toggleMathDelimiters(cur) }
+    }
+
+    fun toggleMathModeLongPress() {
+        val cur = currentValue
+        val curCaret = cur.selection.min.coerceIn(0, cur.text.length)
+        if (MathPaletteEditor.isInsideMath(cur.text, curCaret)) {
+            applyRawWithShorthand(
+                usedShift = shiftHolder.mode,
+                isLetter = false,
+                rawText = "\\",
+                switchToAlphabetAfter = currentPageState.page is NiroBoardPage.Math,
+            )
+            NiroBoardHaptics.secondary(haptics)
+        } else {
+            applyTransform(
+                undoKind = UndoEditKind.MACRO,
+                emitHaptic = false,
+                eventFactory = { _, after ->
+                    NiroBoardEvent.DelimToggled(
+                        after.text,
+                        after.selection.min.coerceIn(0, after.text.length),
+                    )
+                },
+            ) { v ->
+                val start = v.selection.min.coerceIn(0, v.text.length)
+                val end = v.selection.max.coerceIn(start, v.text.length)
+                val leadSpace = if (start > 0 && v.text[start - 1] == '$') " " else ""
+                val trailSpace = if (end < v.text.length && (v.text[end] == '$' || v.text[end].isDigit())) " " else ""
+                val updated = v.text.take(start) + leadSpace + "$$$$" + trailSpace + v.text.substring(end)
+                TextFieldValue(updated, TextRange(start + leadSpace.length + 2))
+            }
+            NiroBoardHaptics.secondary(haptics)
+        }
+    }
+
+    fun jumpNextSlotOrEnvRow(longPress: Boolean) {
+        if (longPress) {
+            val cur = currentValue
+            if (MathPaletteEditor.activeMathEnv(cur.text, cur.selection) != null) {
+                insertEnvRow()
+            } else {
+                insertNewline()
+            }
+            NiroBoardHaptics.secondary(haptics)
+        } else {
+            shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
+            shiftMode = shiftHolder.mode
+            applyTransform(
+                undoKind = null,
+                eventFactory = { before, after ->
+                    NiroBoardEvent.SlotJumped(
+                        beforeText = before.text,
+                        beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                        afterText = after.text,
+                        afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                    )
+                },
+            ) { cur -> MathPaletteEditor.jumpNextSlot(cur) }
         }
     }
 
@@ -626,11 +1008,26 @@ internal fun MathPaletteScreen(
                 watchMetrics = metrics,
                 paletteMetrics = paletteMetrics,
                 draftText = value.text,
+                caret = caret,
                 notice = notice,
                 canSend = canSend,
                 isEditing = isEditing,
                 isBusy = isBusy,
                 onDismissNotice = onDismissNotice,
+                onMoveCaret = { targetOffset ->
+                    applyTransform(
+                        undoKind = null,
+                        emitHaptic = false,
+                        eventFactory = { _, after ->
+                            NiroBoardEvent.CaretMoved(
+                                text = after.text,
+                                caret = after.selection.min.coerceIn(0, after.text.length),
+                            )
+                        },
+                    ) { cur ->
+                        TextFieldValue(cur.text, TextRange(targetOffset.coerceIn(0, cur.text.length)))
+                    }
+                },
                 onEdit = {
                     lastSpaceTapMs = 0L
                     showDraftReview = false
@@ -640,7 +1037,7 @@ internal fun MathPaletteScreen(
                     shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
                     shiftMode = shiftHolder.mode
                     applyTransform(
-                        recordUndo = true,
+                        undoKind = UndoEditKind.DELETE,
                         eventFactory = { before, after ->
                             NiroBoardEvent.Deleted(
                                 beforeText = before.text,
@@ -665,66 +1062,81 @@ internal fun MathPaletteScreen(
                     draftCaret = caret,
                     notice = notice,
                     inMathMode = inMathMode,
+                    activeEnv = activeEnv,
+                    macroMatch = macroMatch,
                     punctuationLayer = pageState.punctuationLayer,
                     effectiveShift = effectiveShift,
                     lockedShift = shiftMode == ShiftMode.LOCKED,
                     canUndo = undoStack.canUndo && !isBusy,
+                    canRedo = undoStack.canRedo && !isBusy,
                     canSend = canSend,
                     isEditing = isEditing,
                     isBusy = isBusy,
                     onLetterPress = { letter ->
                         val usedShift = shiftHolder.mode
-                        applyTransform(
-                            recordUndo = true,
-                            eventFactory = { before, after ->
-                                val inserted =
-                                    NiroBoardController
-                                        .applyShift(
-                                            letter,
-                                            NiroBoardController.effectiveShiftForDisplay(
-                                                usedShift,
-                                                before.text,
-                                                before.selection.min.coerceIn(0, before.text.length),
-                                            ),
-                                        ).toString()
-                                NiroBoardEvent.AlphabetTextInserted(
-                                    inserted = inserted,
-                                    beforeText = before.text,
-                                    beforeCaret = before.selection.min.coerceIn(0, before.text.length),
-                                    afterText = after.text,
-                                    afterCaret = after.selection.min.coerceIn(0, after.text.length),
-                                )
-                            },
-                        ) { cur ->
-                            val curCaret = cur.selection.min.coerceIn(0, cur.text.length)
-                            val eff = NiroBoardController.effectiveShiftForDisplay(usedShift, cur.text, curCaret)
-                            val ch = NiroBoardController.applyShift(letter, eff).toString()
-                            MathPaletteEditor.insertKey(
-                                cur,
-                                MathKey(ch, ch, R.string.chat_math_key_1, isRaw = true, id = ch),
-                            )
-                        }
+                        applyRawWithShorthand(
+                            usedShift = usedShift,
+                            isLetter = true,
+                            rawText = letter.toString(),
+                        )
                         shiftHolder.mode = NiroBoardController.nextShiftAfterLetter(usedShift)
                         shiftMode = shiftHolder.mode
                     },
                     onRawPress = { inserted ->
                         val usedShift = shiftHolder.mode
-                        applyTransform(
-                            recordUndo = true,
-                            eventFactory = { before, after ->
-                                NiroBoardEvent.AlphabetTextInserted(
-                                    inserted = inserted,
-                                    beforeText = before.text,
-                                    beforeCaret = before.selection.min.coerceIn(0, before.text.length),
-                                    afterText = after.text,
-                                    afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                        when {
+                            inserted == "\n" -> {
+                                insertNewline()
+                            }
+
+                            inserted.length == 1 &&
+                                inserted[0] in charArrayOf('(', '[', '{', '"', ')', ']', '}') -> {
+                                applyTransform(
+                                    undoKind = UndoEditKind.TYPING,
+                                    eventFactory = { before, after ->
+                                        NiroBoardEvent.AlphabetTextInserted(
+                                            inserted = inserted,
+                                            beforeText = before.text,
+                                            beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                                            afterText = after.text,
+                                            afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                                        )
+                                    },
+                                ) { cur -> MathPaletteEditor.insertSmartPair(cur, inserted[0]) }
+                            }
+
+                            inserted in setOf(".", ",", "?", "!", ":", ";") -> {
+                                val cur = currentValue
+                                val curCaret = cur.selection.min.coerceIn(0, cur.text.length)
+                                if (MathPaletteEditor.isInsideMath(cur.text, curCaret)) {
+                                    applyRawWithShorthand(
+                                        usedShift = usedShift,
+                                        isLetter = false,
+                                        rawText = inserted,
+                                    )
+                                } else {
+                                    applyTransform(
+                                        undoKind = UndoEditKind.TYPING,
+                                        eventFactory = { before, after ->
+                                            NiroBoardEvent.AlphabetTextInserted(
+                                                inserted = inserted,
+                                                beforeText = before.text,
+                                                beforeCaret = before.selection.min.coerceIn(0, before.text.length),
+                                                afterText = after.text,
+                                                afterCaret = after.selection.min.coerceIn(0, after.text.length),
+                                            )
+                                        },
+                                    ) { v -> MathPaletteEditor.insertSmartPunctuation(v, inserted) }
+                                }
+                            }
+
+                            else -> {
+                                applyRawWithShorthand(
+                                    usedShift = usedShift,
+                                    isLetter = false,
+                                    rawText = inserted,
                                 )
-                            },
-                        ) { cur ->
-                            MathPaletteEditor.insertKey(
-                                cur,
-                                MathKey(inserted, inserted, R.string.chat_math_key_1, isRaw = true, id = inserted),
-                            )
+                            }
                         }
                         if (inserted.length == 1 && inserted[0].isLetter()) {
                             shiftHolder.mode = NiroBoardController.nextShiftAfterLetter(usedShift)
@@ -739,7 +1151,7 @@ internal fun MathPaletteScreen(
                         val usedShift = shiftHolder.mode
                         var converted = false
                         applyTransform(
-                            recordUndo = true,
+                            undoKind = UndoEditKind.WHITESPACE,
                             eventFactory = { before, after ->
                                 NiroBoardEvent.AlphabetTextInserted(
                                     inserted = if (converted) ". " else " ",
@@ -758,50 +1170,55 @@ internal fun MathPaletteScreen(
                         shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(usedShift)
                         shiftMode = shiftHolder.mode
                     },
+                    onNewlinePress = ::insertNewline,
+                    onScrubCaret = { delta ->
+                        moveCaretStep(delta, fromContinuousGesture = true, wordJump = false)
+                    },
+                    onScrubStart = ::beginDeferredPageSwitch,
+                    onScrubEnd = ::settleDeferredPageSwitch,
                     onToggleShift = { lock ->
                         lastSpaceTapMs = 0L
+                        val now = SystemClock.uptimeMillis()
+                        val isDoubleTap =
+                            !lock &&
+                                shiftHolder.mode != ShiftMode.LOCKED &&
+                                lastShiftTapMs != 0L &&
+                                (now - lastShiftTapMs) <= 360L
+                        val effectiveLock = lock || isDoubleTap
+                        lastShiftTapMs = if (effectiveLock) 0L else now
                         val latest = currentValue
                         val latestCaret = latest.selection.min.coerceIn(0, latest.text.length)
                         val curEffective =
                             NiroBoardController.effectiveShiftForDisplay(shiftHolder.mode, latest.text, latestCaret)
-                        shiftHolder.mode = NiroBoardController.toggleShift(shiftHolder.mode, curEffective, lock)
+                        shiftHolder.mode =
+                            NiroBoardController.toggleShift(shiftHolder.mode, curEffective, effectiveLock)
                         shiftMode = shiftHolder.mode
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (effectiveLock) {
+                            NiroBoardHaptics.toggleLock(haptics)
+                        } else {
+                            NiroBoardHaptics.tap(haptics)
+                        }
                     },
-                    onMoveCaret = { delta ->
-                        shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
-                        shiftMode = shiftHolder.mode
-                        applyTransform(
-                            recordUndo = false,
-                            eventFactory = { _, after ->
-                                NiroBoardEvent.CaretMoved(
-                                    after.text,
-                                    after.selection.min.coerceIn(0, after.text.length),
-                                )
-                            },
-                        ) { cur -> MathPaletteEditor.moveCaret(cur, delta) }
-                    },
+                    onMoveCaret = { delta -> moveCaretStep(delta) },
+                    onRepeatCaretStep = ::arrowRepeatStep,
+                    onRepeatGestureStart = ::beginDeferredPageSwitch,
+                    onRepeatGestureEnd = ::settleDeferredPageSwitch,
                     onBackspace = { performBackspace(recordUndo = true) },
                     onRepeatBackspaceStep = ::backspaceRepeatStep,
                     onUndo = ::performUndo,
+                    onRedo = ::performRedo,
                     onTogglePunctuation = {
                         lastSpaceTapMs = 0L
                         onPageStateChange(
                             NiroBoardController.reducePage(currentPageState, NiroBoardEvent.TogglePunctuation),
                         )
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        NiroBoardHaptics.tap(haptics)
                     },
-                    onToggleMath = {
-                        applyTransform(
-                            recordUndo = true,
-                            eventFactory = { _, after ->
-                                NiroBoardEvent.DelimToggled(
-                                    after.text,
-                                    after.selection.min.coerceIn(0, after.text.length),
-                                )
-                            },
-                        ) { cur -> MathPaletteEditor.toggleMathDelimiters(cur) }
-                    },
+                    onToggleMath = ::toggleMathModeTap,
+                    onToggleMathLongPress = ::toggleMathModeLongPress,
+                    onSelectMacro = ::insertMacroCompletion,
+                    onInsertEnvCell = ::insertEnvCell,
+                    onInsertEnvRow = ::insertEnvRow,
                     onOpenMathPage = {
                         lastSpaceTapMs = 0L
                         showCategoryPicker = false
@@ -813,7 +1230,7 @@ internal fun MathPaletteScreen(
                                 NiroBoardEvent.ManualToMath(latest.text, latestCaret),
                             ),
                         )
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        NiroBoardHaptics.tap(haptics)
                     },
                     onOpenMathPicker = {
                         lastSpaceTapMs = 0L
@@ -826,12 +1243,12 @@ internal fun MathPaletteScreen(
                             ),
                         )
                         showCategoryPicker = true
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        NiroBoardHaptics.secondary(haptics)
                     },
                     onMathSecondaryPress = { key ->
                         val usedShift = shiftHolder.mode
                         applyTransform(
-                            recordUndo = true,
+                            undoKind = UndoEditKind.MACRO,
                             eventFactory = { before, after ->
                                 NiroBoardEvent.AlphabetTextInserted(
                                     inserted = key.insert,
@@ -842,30 +1259,18 @@ internal fun MathPaletteScreen(
                                 )
                             },
                         ) { cur -> MathPaletteEditor.insertKey(cur, key) }
+                        onRecordMru(key.id)
                         shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(usedShift)
                         shiftMode = shiftHolder.mode
                     },
-                    onJumpNextSlot = {
-                        shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(shiftHolder.mode)
-                        shiftMode = shiftHolder.mode
-                        applyTransform(
-                            recordUndo = false,
-                            eventFactory = { before, after ->
-                                NiroBoardEvent.SlotJumped(
-                                    beforeText = before.text,
-                                    beforeCaret = before.selection.min.coerceIn(0, before.text.length),
-                                    afterText = after.text,
-                                    afterCaret = after.selection.min.coerceIn(0, after.text.length),
-                                )
-                            },
-                        ) { cur -> MathPaletteEditor.jumpNextSlot(cur) }
-                    },
+                    onJumpNextSlot = { jumpNextSlotOrEnvRow(longPress = false) },
+                    onJumpNextSlotLongPress = { jumpNextSlotOrEnvRow(longPress = true) },
                     onSwitchToSystemKeyboard = onSwitchToSystemKeyboard,
                     onReviewDraft = {
                         if (currentValue.text.isNotEmpty() && currentNotice.isEmpty()) {
                             lastSpaceTapMs = 0L
                             showDraftReview = true
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            NiroBoardHaptics.tap(haptics)
                         }
                     },
                     onDismissNotice = onDismissNotice,
@@ -899,7 +1304,7 @@ internal fun MathPaletteScreen(
 
             fun insertMathKey(key: MathKey) {
                 applyTransform(
-                    recordUndo = true,
+                    undoKind = UndoEditKind.MACRO,
                     eventFactory = { before, after ->
                         val bCaret = before.selection.min.coerceIn(0, before.text.length)
                         val aCaret = after.selection.min.coerceIn(0, after.text.length)
@@ -912,6 +1317,7 @@ internal fun MathPaletteScreen(
                         )
                     },
                 ) { cur -> MathPaletteEditor.insertKey(cur, key) }
+                onRecordMru(key.id)
             }
 
             KeycapDensity {
@@ -969,22 +1375,14 @@ internal fun MathPaletteScreen(
                                             1.dp,
                                             if (inMathMode || modePressed) KeyBorderPressed else KeyBorderChrome,
                                             modeShape,
-                                        ).clickable(
+                                        ).combinedClickable(
                                             enabled = !isBusy,
                                             interactionSource = modeInteraction,
                                             indication = null,
                                             role = Role.Button,
-                                        ) {
-                                            applyTransform(
-                                                recordUndo = true,
-                                                eventFactory = { _, after ->
-                                                    NiroBoardEvent.DelimToggled(
-                                                        after.text,
-                                                        after.selection.min.coerceIn(0, after.text.length),
-                                                    )
-                                                },
-                                            ) { cur -> MathPaletteEditor.toggleMathDelimiters(cur) }
-                                        }.semantics {
+                                            onClick = ::toggleMathModeTap,
+                                            onLongClick = ::toggleMathModeLongPress,
+                                        ).semantics {
                                             contentDescription = toggleDesc
                                             stateDescription = modeStateDesc
                                         }.padding(horizontal = if (metrics.compactChrome) 6.dp else 8.dp),
@@ -1020,7 +1418,7 @@ internal fun MathPaletteScreen(
                                     if (currentValue.text.isNotEmpty() && currentNotice.isEmpty()) {
                                         lastSpaceTapMs = 0L
                                         showDraftReview = true
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NiroBoardHaptics.tap(haptics)
                                     }
                                 },
                                 rawDensity = density,
@@ -1032,7 +1430,7 @@ internal fun MathPaletteScreen(
                             )
                         }
 
-                        // Band 2 (Fixed height): Category stepper OR compact picker pill + scaled MathCanvas preview
+                        // Band 2 (Fixed height): Macro autocomplete OR Category stepper OR picker + preview + env chips
                         val prevDesc = stringResource(R.string.chat_math_prev_cat)
                         val nextDesc = stringResource(R.string.chat_math_next_cat)
                         val pickDesc = stringResource(R.string.chat_math_pick_cat)
@@ -1046,7 +1444,15 @@ internal fun MathPaletteScreen(
                                 },
                             )
                         val catShape = RoundedCornerShape(paletteMetrics.band2HeightDp / 2)
-                        if (activeLatex != null && !showCategoryPicker) {
+                        if (macroMatch != null && !showCategoryPicker) {
+                            LatexMacroAutocompleteRow(
+                                matches = macroMatch.matches,
+                                heightDp = paletteMetrics.band2HeightDp,
+                                horizontalPaddingDp = catHorizontal,
+                                enabled = !isBusy,
+                                onSelect = ::insertMacroCompletion,
+                            )
+                        } else if (activeLatex != null && !showCategoryPicker) {
                             Row(
                                 modifier =
                                     Modifier
@@ -1075,7 +1481,7 @@ internal fun MathPaletteScreen(
                                                 role = Role.Button,
                                             ) {
                                                 showCategoryPicker = true
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                NiroBoardHaptics.tap(haptics)
                                             }.semantics {
                                                 contentDescription = "$pickDesc, $catName"
                                                 stateDescription = pickerStateDesc
@@ -1113,24 +1519,42 @@ internal fun MathPaletteScreen(
                                             .padding(horizontal = 4.dp),
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
-                                    LaunchedEffect(previewState?.first, previewScrollState.maxValue) {
-                                        if (previewState != null) {
+                                    val shown = previewState?.takeIf { it.spanStart == activeSpanStart }
+                                    LaunchedEffect(shown?.latex, previewScrollState.maxValue) {
+                                        if (shown != null) {
                                             previewScrollState.scrollTo(previewScrollState.maxValue)
                                         }
                                     }
-                                    val shown = previewState
                                     if (shown != null) {
                                         val maxHeightPx =
                                             with(density) { (maxHeight - 2.dp).toPx().coerceAtLeast(1f) }
-                                        val stale = shown.first != activeLatex
+                                        val stale = shown.latex != activeLatex
                                         Box(Modifier.alpha(if (stale) 0.5f else 1f)) {
                                             ScaledMathCanvas(
-                                                drawable = shown.second,
-                                                source = shown.first,
+                                                drawable = shown.drawable,
+                                                source = shown.latex,
                                                 maxHeightPx = maxHeightPx,
                                             )
                                         }
                                     }
+                                }
+                                if (activeEnv != null) {
+                                    EnvActionChip(
+                                        symbol = "&",
+                                        desc = stringResource(R.string.chat_math_env_cell),
+                                        tag = "niroboard_env_cell",
+                                        heightDp = paletteMetrics.band2HeightDp,
+                                        enabled = !isBusy,
+                                        onClick = ::insertEnvCell,
+                                    )
+                                    EnvActionChip(
+                                        symbol = "↵",
+                                        desc = stringResource(R.string.chat_math_env_row),
+                                        tag = "niroboard_env_row",
+                                        heightDp = paletteMetrics.band2HeightDp,
+                                        enabled = !isBusy,
+                                        onClick = ::insertEnvRow,
+                                    )
                                 }
                             }
                         } else {
@@ -1199,7 +1623,7 @@ internal fun MathPaletteScreen(
                                                 role = Role.Button,
                                             ) {
                                                 showCategoryPicker = !showCategoryPicker
-                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                NiroBoardHaptics.tap(haptics)
                                             }.semantics {
                                                 contentDescription = "$pickDesc, $catName"
                                                 stateDescription = pickerStateDesc
@@ -1255,7 +1679,7 @@ internal fun MathPaletteScreen(
                             }
                         }
 
-                        // Band 3: 2x4 Category Picker OR Complete-Row Symbol Grid (zero partial row peek)
+                        // Band 3: 2x4 Category Picker (+ Row 3 MRU chips) OR Complete-Row Symbol Grid
                         Box(
                             modifier =
                                 Modifier
@@ -1264,13 +1688,14 @@ internal fun MathPaletteScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             if (showCategoryPicker) {
+                                val recentDesc = stringResource(R.string.chat_math_recent)
                                 Column(
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
                                             .height(paletteMetrics.gridHeightDp)
                                             .padding(horizontal = gridHorizontal),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                                    verticalArrangement = Arrangement.Center,
                                 ) {
                                     for (catRow in MathCategory.entries.chunked(4)) {
                                         Row(modifier = Modifier.fillMaxWidth()) {
@@ -1297,9 +1722,7 @@ internal fun MathPaletteScreen(
                                                                     ),
                                                                 )
                                                                 showCategoryPicker = false
-                                                                haptics.performHapticFeedback(
-                                                                    HapticFeedbackType.TextHandleMove,
-                                                                )
+                                                                NiroBoardHaptics.tap(haptics)
                                                             }.semantics { this.selected = selected }
                                                             .padding(1.5.dp)
                                                             .clip(RoundedCornerShape(10.dp))
@@ -1347,12 +1770,70 @@ internal fun MathPaletteScreen(
                                             }
                                         }
                                     }
+                                    if (paletteMetrics.visibleGridRows >= 3) {
+                                        val mruKeys =
+                                            remember(mruIds) {
+                                                MathMruCatalog.resolveMruKeys(
+                                                    mruIds,
+                                                    maxCount = 5,
+                                                    padWithDefaults = true,
+                                                )
+                                            }
+                                        Row(modifier = Modifier.fillMaxWidth()) {
+                                            for (mruKey in mruKeys) {
+                                                val mruDesc = "$recentDesc, ${stringResource(mruKey.descriptionRes)}"
+                                                val mruInteraction = remember { MutableInteractionSource() }
+                                                val mruPressed by mruInteraction.collectIsPressedAsState()
+                                                Box(
+                                                    modifier =
+                                                        Modifier
+                                                            .testTag("niroboard_mru_${mruKey.id}")
+                                                            .weight(1f)
+                                                            .height(paletteMetrics.keyHeightDp)
+                                                            .clickable(
+                                                                enabled = !isBusy,
+                                                                interactionSource = mruInteraction,
+                                                                indication = null,
+                                                                role = Role.Button,
+                                                            ) {
+                                                                insertMathKey(mruKey)
+                                                                showCategoryPicker = false
+                                                                NiroBoardHaptics.tap(haptics)
+                                                            }.semantics { contentDescription = mruDesc }
+                                                            .padding(1.5.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(
+                                                                if (mruPressed) KeyBgPressed else Color(0xFF14272B),
+                                                            ).border(
+                                                                1.dp,
+                                                                if (mruPressed) KeyBorderPressed else Color(0xFF2D7F6F),
+                                                                RoundedCornerShape(10.dp),
+                                                            ).padding(horizontal = 2.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Text(
+                                                        text = mruKey.label,
+                                                        style =
+                                                            centeredTextStyle(
+                                                                fontSize =
+                                                                    if (mruKey.label.length <= 2) 13.sp else 10.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = Color(0xFF7EE6CC),
+                                                            ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             } else {
                                 LazyColumn(
                                     state = gridState,
                                     modifier =
                                         Modifier
+                                            .testTag("niroboard_grid")
                                             .fillMaxWidth()
                                             .height(paletteMetrics.gridHeightDp)
                                             .padding(horizontal = gridHorizontal),
@@ -1413,6 +1894,7 @@ internal fun MathPaletteScreen(
                         val nextLabel = stringResource(R.string.chat_math_next_slot)
                         val delLabel = stringResource(R.string.chat_math_backspace)
                         val undoLabel = stringResource(R.string.chat_math_undo)
+                        val redoLabel = stringResource(R.string.chat_math_redo)
                         Row(
                             modifier =
                                 Modifier
@@ -1427,17 +1909,10 @@ internal fun MathPaletteScreen(
                                 heightDp = paletteMetrics.utilityHeightDp,
                                 enabled = !isBusy,
                                 modifier = Modifier.weight(1f),
-                                onAction = {
-                                    applyTransform(
-                                        recordUndo = false,
-                                        eventFactory = { _, after ->
-                                            NiroBoardEvent.CaretMoved(
-                                                after.text,
-                                                after.selection.min.coerceIn(0, after.text.length),
-                                            )
-                                        },
-                                    ) { cur -> MathPaletteEditor.moveCaret(cur, -1) }
-                                },
+                                onAction = { moveCaretStep(-1) },
+                                onRepeatStep = { idx -> arrowRepeatStep(-1, idx) },
+                                onRepeatGestureStart = ::beginDeferredPageSwitch,
+                                onRepeatGestureEnd = ::settleDeferredPageSwitch,
                             )
                             RepeatableUtilityKey(
                                 symbol = "→",
@@ -1446,39 +1921,51 @@ internal fun MathPaletteScreen(
                                 heightDp = paletteMetrics.utilityHeightDp,
                                 enabled = !isBusy,
                                 modifier = Modifier.weight(1f),
-                                onAction = {
-                                    applyTransform(
-                                        recordUndo = false,
-                                        eventFactory = { _, after ->
-                                            NiroBoardEvent.CaretMoved(
-                                                after.text,
-                                                after.selection.min.coerceIn(0, after.text.length),
-                                            )
-                                        },
-                                    ) { cur -> MathPaletteEditor.moveCaret(cur, 1) }
-                                },
+                                onAction = { moveCaretStep(1) },
+                                onRepeatStep = { idx -> arrowRepeatStep(1, idx) },
+                                onRepeatGestureStart = ::beginDeferredPageSwitch,
+                                onRepeatGestureEnd = ::settleDeferredPageSwitch,
                             )
-                            UtilityKey(
-                                symbol = "⇥",
-                                desc = nextLabel,
-                                tag = "niroboard_next_slot",
-                                heightDp = paletteMetrics.utilityHeightDp,
-                                enabled = !isBusy,
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    applyTransform(
-                                        recordUndo = false,
-                                        eventFactory = { before, after ->
-                                            NiroBoardEvent.SlotJumped(
-                                                beforeText = before.text,
-                                                beforeCaret = before.selection.min.coerceIn(0, before.text.length),
-                                                afterText = after.text,
-                                                afterCaret = after.selection.min.coerceIn(0, after.text.length),
-                                            )
-                                        },
-                                    ) { cur -> MathPaletteEditor.jumpNextSlot(cur) }
-                                },
-                            )
+                            val slotInteraction = remember { MutableInteractionSource() }
+                            val slotPressed by slotInteraction.collectIsPressedAsState()
+                            val slotShape = RoundedCornerShape(paletteMetrics.utilityHeightDp / 2)
+                            val slotLongDesc =
+                                stringResource(
+                                    if (activeEnv != null) R.string.chat_math_env_row else R.string.chat_math_enter,
+                                )
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .testTag("niroboard_next_slot")
+                                        .weight(1f)
+                                        .height(paletteMetrics.utilityHeightDp)
+                                        .alpha(if (!isBusy) 1f else 0.35f)
+                                        .combinedClickable(
+                                            enabled = !isBusy,
+                                            interactionSource = slotInteraction,
+                                            indication = null,
+                                            role = Role.Button,
+                                            onClick = { jumpNextSlotOrEnvRow(longPress = false) },
+                                            onLongClick = { jumpNextSlotOrEnvRow(longPress = true) },
+                                            onLongClickLabel = slotLongDesc,
+                                        ).semantics { contentDescription = nextLabel }
+                                        .padding(1.dp)
+                                        .clip(slotShape)
+                                        .background(if (slotPressed && !isBusy) KeyBgPressed else KeyBgUtility)
+                                        .border(
+                                            1.dp,
+                                            if (slotPressed && !isBusy) KeyBorderPressed else KeyBorderUtility,
+                                            slotShape,
+                                        ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "⇥",
+                                    style = centeredTextStyle(13.sp, FontWeight.Medium, Color.White),
+                                    maxLines = 1,
+                                    modifier = Modifier.offset(y = opticalYOffsetDp("⇥")),
+                                )
+                            }
                             RepeatableUtilityKey(
                                 symbol = "⌫",
                                 desc = delLabel,
@@ -1488,15 +1975,19 @@ internal fun MathPaletteScreen(
                                 modifier = Modifier.weight(1f),
                                 onAction = { performBackspace(recordUndo = true) },
                                 onRepeatStep = ::backspaceRepeatStep,
+                                onRepeatGestureStart = ::beginDeferredPageSwitch,
+                                onRepeatGestureEnd = ::settleDeferredPageSwitch,
                             )
-                            UtilityKey(
-                                symbol = "↶",
+                            UndoRedoUtilityKey(
                                 desc = undoLabel,
+                                redoDesc = redoLabel,
                                 tag = "niroboard_undo",
                                 heightDp = paletteMetrics.utilityHeightDp,
-                                enabled = undoStack.canUndo && !isBusy,
+                                canUndo = undoStack.canUndo && !isBusy,
+                                canRedo = undoStack.canRedo && !isBusy,
                                 modifier = Modifier.weight(1f),
-                                onClick = ::performUndo,
+                                onUndo = ::performUndo,
+                                onRedo = ::performRedo,
                             )
                         }
 
@@ -1538,7 +2029,7 @@ internal fun MathPaletteScreen(
                                                     NiroBoardEvent.ManualToAlphabet(latest.text, latestCaret),
                                                 ),
                                             )
-                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            NiroBoardHaptics.tap(haptics)
                                         }.semantics { contentDescription = abcDesc }
                                         .padding(horizontal = paletteMetrics.actionHorizontalPaddingDp),
                                 contentAlignment = Alignment.Center,
@@ -1547,6 +2038,7 @@ internal fun MathPaletteScreen(
                                     text = stringResource(R.string.chat_math_abc),
                                     style = centeredTextStyle(12.sp, FontWeight.Bold, Color.White),
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             val mathSendDesc =
@@ -1593,7 +2085,7 @@ internal fun MathPaletteScreen(
                         rootOriginInRoot = mathRootCoords.origin,
                         rootSizePx = mathRootCoords.size,
                         watchMetrics = metrics,
-                        compact = metrics.compactChrome,
+                        compact = metrics.compactChrome || metrics.heightDp < 230,
                         density = density,
                     )
                 }
@@ -1605,37 +2097,65 @@ internal fun MathPaletteScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DraftReviewOverlay(
     watchMetrics: WatchMetrics,
     paletteMetrics: MathPaletteMetrics,
     draftText: String,
+    caret: Int,
     notice: String,
     canSend: Boolean,
     isEditing: Boolean,
     isBusy: Boolean,
     onDismissNotice: () -> Unit,
+    onMoveCaret: (Int) -> Unit,
     onEdit: () -> Unit,
     onClear: () -> Unit,
     onSend: () -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    BindSimpleRotaryScroll(listState)
+    val haptics = LocalHapticFeedback.current
+    val previewListState = rememberLazyListState()
+    val sourceListState = rememberLazyListState()
+    var reviewSourceMode by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var sourceLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val activeListState = if (reviewSourceMode) sourceListState else previewListState
+    BindSimpleRotaryScroll(activeListState)
+
+    LaunchedEffect(confirmClear) {
+        if (confirmClear) {
+            delay(2_500L)
+            confirmClear = false
+        }
+    }
+    LaunchedEffect(draftText) {
+        if (draftText.isEmpty()) confirmClear = false
+    }
+
     val measurer = rememberTextMeasurer()
     val blocks =
         remember(draftText) {
             ResponseParser.parse(draftText, allowIncompleteDisplayMath = false)
         }
+    val reviewTitle = stringResource(R.string.chat_math_review_title)
     val editLabel = stringResource(R.string.chat_math_review_edit)
     val clearLabel = stringResource(R.string.chat_math_review_clear)
+    val clearConfirmLabel = stringResource(R.string.chat_math_review_clear_confirm)
+    val clearConfirmDesc = stringResource(R.string.chat_math_clear_confirm_desc)
+    val previewLabel = stringResource(R.string.chat_math_review_preview)
+    val sourceLabel = stringResource(R.string.chat_math_review_source)
+    val tapToEditDesc = stringResource(R.string.chat_math_review_tap_to_edit)
     val sendLabel = stringResource(if (isEditing) R.string.chat_math_edit_resend_short else R.string.chat_send)
     val sendDesc = stringResource(if (isEditing) R.string.chat_edit_resend else R.string.chat_send)
+    val clampedCaret = caret.coerceIn(0, draftText.length)
 
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .semantics { paneTitle = reviewTitle }
                 .testTag("niroboard_review"),
     ) {
         Column(
@@ -1645,12 +2165,39 @@ private fun DraftReviewOverlay(
                     .padding(top = paletteMetrics.topInsetDp, bottom = paletteMetrics.bottomInsetDp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(
-                text = stringResource(R.string.chat_math_review_title),
-                style = centeredTextStyle(12.sp, FontWeight.Bold, Color(0xFFD0D8E2)),
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
+            // Segmented PREVIEW <-> SOURCE toggle in the top band (0 dp extra height vs title)
+            Row(
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(horizontal = paletteMetrics.topHorizontalDp)
+                        .height(22.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(KeyBgChrome)
+                        .border(1.dp, KeyBorderChrome, RoundedCornerShape(999.dp))
+                        .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ReviewModeSegment(
+                    label = previewLabel,
+                    selected = !reviewSourceMode,
+                    tag = "niroboard_review_mode_preview",
+                    onClick = {
+                        reviewSourceMode = false
+                        NiroBoardHaptics.tap(haptics)
+                    },
+                )
+                ReviewModeSegment(
+                    label = sourceLabel,
+                    selected = reviewSourceMode,
+                    tag = "niroboard_review_mode_source",
+                    onClick = {
+                        reviewSourceMode = true
+                        NiroBoardHaptics.tap(haptics)
+                    },
+                )
+            }
             if (notice.isNotEmpty()) {
                 val dismissDesc = stringResource(R.string.chat_math_dismiss_notice)
                 Box(
@@ -1681,32 +2228,110 @@ private fun DraftReviewOverlay(
                 } else {
                     watchMetrics.readerHorizontalDp
                 }
-            LazyColumn(
-                state = listState,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                contentPadding =
-                    PaddingValues(
-                        start = reviewHorizontal,
-                        end = reviewHorizontal,
-                        top = 12.dp,
-                        bottom = 12.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (blocks.isEmpty()) {
+            if (reviewSourceMode) {
+                val currentDraftLen by rememberUpdatedState(draftText.length)
+                val currentOnMoveCaret by rememberUpdatedState(onMoveCaret)
+                val currentOnEdit by rememberUpdatedState(onEdit)
+                LazyColumn(
+                    state = sourceListState,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    contentPadding =
+                        PaddingValues(
+                            start = reviewHorizontal,
+                            end = reviewHorizontal,
+                            top = 10.dp,
+                            bottom = 10.dp,
+                        ),
+                ) {
                     item {
                         Text(
                             text = draftText,
-                            fontSize = 14.sp,
-                            color = Color.White,
+                            style =
+                                TextStyle(
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = Color.White,
+                                ),
+                            onTextLayout = { sourceLayoutResult = it },
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        contentDescription = tapToEditDesc
+                                    }.pointerInput(draftText) {
+                                        detectTapGestures(
+                                            onTap = { pos ->
+                                                val layout = sourceLayoutResult ?: return@detectTapGestures
+                                                val offset =
+                                                    layout
+                                                        .getOffsetForPosition(pos)
+                                                        .coerceIn(0, currentDraftLen)
+                                                currentOnMoveCaret(offset)
+                                                NiroBoardHaptics.tap(haptics)
+                                            },
+                                            onDoubleTap = { pos ->
+                                                val layout = sourceLayoutResult
+                                                if (layout != null) {
+                                                    val offset =
+                                                        layout
+                                                            .getOffsetForPosition(pos)
+                                                            .coerceIn(0, currentDraftLen)
+                                                    currentOnMoveCaret(offset)
+                                                }
+                                                NiroBoardHaptics.tap(haptics)
+                                                currentOnEdit()
+                                            },
+                                        )
+                                    }.drawWithContent {
+                                        drawContent()
+                                        val layout = sourceLayoutResult ?: return@drawWithContent
+                                        val safeOffset = clampedCaret.coerceIn(0, draftText.length)
+                                        val cursorRect = layout.getCursorRect(safeOffset)
+                                        val strokePx = 2.dp.toPx()
+                                        val x = cursorRect.left.coerceIn(strokePx * 0.5f, size.width - strokePx * 0.5f)
+                                        drawLine(
+                                            color = Color(0xFF7EE6CC),
+                                            start = Offset(x, cursorRect.top),
+                                            end = Offset(x, cursorRect.bottom),
+                                            strokeWidth = strokePx,
+                                            cap = StrokeCap.Round,
+                                        )
+                                    },
                         )
                     }
-                } else {
-                    items(blocks) { block ->
-                        DocumentBlock(block, measurer)
+                }
+            } else {
+                LazyColumn(
+                    state = previewListState,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    contentPadding =
+                        PaddingValues(
+                            start = reviewHorizontal,
+                            end = reviewHorizontal,
+                            top = 12.dp,
+                            bottom = 12.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (blocks.isEmpty()) {
+                        item {
+                            Text(
+                                text = draftText,
+                                fontSize = 14.sp,
+                                color = Color.White,
+                            )
+                        }
+                    } else {
+                        items(blocks) { block ->
+                            DocumentBlock(block, measurer)
+                        }
                     }
                 }
             }
@@ -1716,11 +2341,25 @@ private fun DraftReviewOverlay(
                         Modifier
                             .fillMaxWidth()
                             .padding(horizontal = paletteMetrics.utilityHorizontalDp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (reviewSourceMode) {
+                        ReviewCaretEdgeButton(
+                            symbol = "⇤",
+                            desc = stringResource(R.string.chat_math_cursor_left),
+                            tag = "niroboard_review_home",
+                            heightDp = paletteMetrics.utilityHeightDp,
+                            enabled = !isBusy && clampedCaret > 0,
+                            onClick = {
+                                onMoveCaret(0)
+                                NiroBoardHaptics.tap(haptics)
+                            },
+                        )
+                    }
                     val clearInteraction = remember { MutableInteractionSource() }
                     val clearPressed by clearInteraction.collectIsPressedAsState()
+                    val clearEnabled = !isBusy && draftText.isNotEmpty()
                     Box(
                         modifier =
                             Modifier
@@ -1728,26 +2367,47 @@ private fun DraftReviewOverlay(
                                 .weight(1f)
                                 .height(paletteMetrics.utilityHeightDp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (clearPressed && !isBusy) Color(0xFF3A1B1D) else KeyBgChrome)
-                                .border(
+                                .background(
+                                    when {
+                                        confirmClear && clearEnabled -> Color(0xFF5A1D22)
+                                        clearPressed && !isBusy -> Color(0xFF3A1B1D)
+                                        else -> KeyBgChrome
+                                    },
+                                ).border(
                                     1.dp,
-                                    if (clearPressed && !isBusy) Color(0xFFFF8A80) else KeyBorderChrome,
+                                    if ((confirmClear || clearPressed) && !isBusy) {
+                                        Color(0xFFFF8A80)
+                                    } else {
+                                        KeyBorderChrome
+                                    },
                                     RoundedCornerShape(999.dp),
                                 ).clickable(
-                                    enabled = !isBusy && draftText.isNotEmpty(),
+                                    enabled = clearEnabled,
                                     interactionSource = clearInteraction,
                                     indication = null,
                                     role = Role.Button,
-                                    onClick = onClear,
-                                ).padding(horizontal = 8.dp),
+                                ) {
+                                    if (!confirmClear) {
+                                        confirmClear = true
+                                        NiroBoardHaptics.destructive(haptics)
+                                    } else {
+                                        confirmClear = false
+                                        NiroBoardHaptics.destructive(haptics)
+                                        onClear()
+                                    }
+                                }.semantics {
+                                    if (confirmClear) {
+                                        stateDescription = clearConfirmDesc
+                                    }
+                                }.padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = clearLabel,
+                            text = if (confirmClear) clearConfirmLabel else clearLabel,
                             style =
                                 centeredTextStyle(
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = if (confirmClear) FontWeight.Bold else FontWeight.Medium,
                                     color =
                                         if (draftText.isNotEmpty() &&
                                             !isBusy
@@ -1790,6 +2450,19 @@ private fun DraftReviewOverlay(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    if (reviewSourceMode) {
+                        ReviewCaretEdgeButton(
+                            symbol = "⇥",
+                            desc = stringResource(R.string.chat_math_cursor_right),
+                            tag = "niroboard_review_end",
+                            heightDp = paletteMetrics.utilityHeightDp,
+                            enabled = !isBusy && clampedCaret < draftText.length,
+                            onClick = {
+                                onMoveCaret(draftText.length)
+                                NiroBoardHaptics.tap(haptics)
+                            },
+                        )
+                    }
                 }
                 Box(
                     modifier =
@@ -1819,7 +2492,88 @@ private fun DraftReviewOverlay(
                 }
             }
         }
-        WatchScrollIndicator(state = listState, isRound = watchMetrics.isRound)
+        WatchScrollIndicator(state = activeListState, isRound = watchMetrics.isRound)
+    }
+}
+
+@Composable
+private fun ReviewModeSegment(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier =
+            Modifier
+                .testTag(tag)
+                .height(18.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    when {
+                        selected -> Color(0xFF7EE6CC)
+                        pressed -> KeyBgPressed
+                        else -> Color.Transparent
+                    },
+                ).clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Tab,
+                    onClick = onClick,
+                ).semantics { this.selected = selected }
+                .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style =
+                centeredTextStyle(
+                    fontSize = 10.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) Color(0xFF081412) else Color(0xFFD0D8E2),
+                ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ReviewCaretEdgeButton(
+    symbol: String,
+    desc: String,
+    tag: String,
+    heightDp: Dp,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier =
+            Modifier
+                .testTag(tag)
+                .size(heightDp)
+                .alpha(if (enabled) 1f else 0.35f)
+                .clip(CircleShape)
+                .background(if (pressed && enabled) KeyBgPressed else KeyBgChrome)
+                .border(1.dp, if (pressed && enabled) KeyBorderPressed else KeyBorderChrome, CircleShape)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics { contentDescription = desc },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            style = centeredTextStyle(11.sp, FontWeight.Bold, Color(0xFF7EE6CC)),
+            maxLines = 1,
+        )
     }
 }
 
@@ -1833,10 +2587,13 @@ private fun AlphabetBoardView(
     draftCaret: Int,
     notice: String,
     inMathMode: Boolean,
+    activeEnv: ActiveMathEnv?,
+    macroMatch: ActiveMacroMatch?,
     punctuationLayer: Boolean,
     effectiveShift: ShiftMode,
     lockedShift: Boolean,
     canUndo: Boolean,
+    canRedo: Boolean,
     canSend: Boolean,
     isEditing: Boolean,
     isBusy: Boolean,
@@ -1844,14 +2601,27 @@ private fun AlphabetBoardView(
     onRawPress: (String) -> Unit,
     onMathSecondaryPress: (MathKey) -> Unit,
     onSpacePress: () -> Unit,
+    onNewlinePress: () -> Unit,
+    onScrubCaret: (Int) -> Unit,
+    onScrubStart: () -> Unit,
+    onScrubEnd: () -> Unit,
     onToggleShift: (lock: Boolean) -> Unit,
     onMoveCaret: (Int) -> Unit,
+    onRepeatCaretStep: (dir: Int, repeatIndex: Int) -> Long,
+    onRepeatGestureStart: () -> Unit,
+    onRepeatGestureEnd: () -> Unit,
     onJumpNextSlot: () -> Unit,
+    onJumpNextSlotLongPress: () -> Unit,
     onBackspace: () -> Unit,
     onRepeatBackspaceStep: (repeatIndex: Int) -> Long,
     onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onTogglePunctuation: () -> Unit,
     onToggleMath: () -> Unit,
+    onToggleMathLongPress: () -> Unit,
+    onSelectMacro: (LatexMacroEntry) -> Unit,
+    onInsertEnvCell: () -> Unit,
+    onInsertEnvRow: () -> Unit,
     onOpenMathPage: () -> Unit,
     onOpenMathPicker: () -> Unit,
     onSwitchToSystemKeyboard: () -> Unit,
@@ -1863,6 +2633,7 @@ private fun AlphabetBoardView(
     val rightLabel = stringResource(R.string.chat_math_cursor_right)
     val delLabel = stringResource(R.string.chat_math_backspace)
     val undoLabel = stringResource(R.string.chat_math_undo)
+    val redoLabel = stringResource(R.string.chat_math_redo)
     val punctLabel =
         if (punctuationLayer) {
             stringResource(
@@ -1888,6 +2659,8 @@ private fun AlphabetBoardView(
         )
     val shiftLockAction = stringResource(R.string.chat_math_shift_lock_action)
     val spaceLabel = stringResource(R.string.chat_math_space)
+    val enterLabel = stringResource(R.string.chat_math_enter)
+    val scrubHint = stringResource(R.string.chat_math_space_scrub_hint)
     val sigmaLabel = stringResource(R.string.chat_math_sigma_desc)
     val toggleDesc = stringResource(R.string.chat_math_toggle_delim)
     val modeStateDesc =
@@ -1944,171 +2717,217 @@ private fun AlphabetBoardView(
                 )
             }
 
-            // Band 2: Compact 5-pill utility strip (←, →, ↶, ?12/ABC, $/TeX)
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = metrics.utilityHorizontalDp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RepeatableUtilityKey(
-                    symbol = "←",
-                    desc = leftLabel,
-                    tag = "niroboard_left",
+            // Band 2: Macro autocomplete strip OR Compact utility strip (←, →, ↶, [&]/[↵], ?12/⇥, $/TeX)
+            if (macroMatch != null) {
+                LatexMacroAutocompleteRow(
+                    matches = macroMatch.matches,
                     heightDp = metrics.utilityHeightDp,
+                    horizontalPaddingDp = metrics.utilityHorizontalDp,
                     enabled = !isBusy,
-                    modifier = Modifier.weight(1f),
-                    onAction = { onMoveCaret(-1) },
+                    onSelect = onSelectMacro,
                 )
-                RepeatableUtilityKey(
-                    symbol = "→",
-                    desc = rightLabel,
-                    tag = "niroboard_right",
-                    heightDp = metrics.utilityHeightDp,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1f),
-                    onAction = { onMoveCaret(1) },
-                )
-                UtilityKey(
-                    symbol = "↶",
-                    desc = undoLabel,
-                    tag = "niroboard_undo",
-                    heightDp = metrics.utilityHeightDp,
-                    enabled = canUndo,
-                    modifier = Modifier.weight(1f),
-                    onClick = onUndo,
-                )
-                if (inMathMode && !punctuationLayer) {
-                    val slotInteraction = remember { MutableInteractionSource() }
-                    val slotPressed by slotInteraction.collectIsPressedAsState()
-                    val slotShape = RoundedCornerShape(metrics.utilityHeightDp / 2)
-                    val nextLabel = stringResource(R.string.chat_math_next_slot)
-                    Box(
-                        modifier =
-                            Modifier
-                                .testTag("niroboard_next_slot")
-                                .weight(1f)
-                                .height(metrics.utilityHeightDp)
-                                .padding(1.dp)
-                                .clip(slotShape)
-                                .background(if (slotPressed) KeyBgPressed else Color(0xFF0E3A34))
-                                .border(
-                                    1.dp,
-                                    if (slotPressed) KeyBorderPressed else Color(0xFF2D7F6F),
-                                    slotShape,
-                                ).clickable(
-                                    enabled = !isBusy,
-                                    interactionSource = slotInteraction,
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = onJumpNextSlot,
-                                ).semantics { contentDescription = nextLabel },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "⇥",
-                            style = centeredTextStyle(12.sp, FontWeight.Bold, Color(0xFF7EE6CC)),
-                            maxLines = 1,
-                            modifier = Modifier.offset(y = (-1.5).dp),
-                        )
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = metrics.utilityHorizontalDp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RepeatableUtilityKey(
+                        symbol = "←",
+                        desc = leftLabel,
+                        tag = "niroboard_left",
+                        heightDp = metrics.utilityHeightDp,
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f),
+                        onAction = { onMoveCaret(-1) },
+                        onRepeatStep = { idx -> onRepeatCaretStep(-1, idx) },
+                        onRepeatGestureStart = onRepeatGestureStart,
+                        onRepeatGestureEnd = onRepeatGestureEnd,
+                    )
+                    RepeatableUtilityKey(
+                        symbol = "→",
+                        desc = rightLabel,
+                        tag = "niroboard_right",
+                        heightDp = metrics.utilityHeightDp,
+                        enabled = !isBusy,
+                        modifier = Modifier.weight(1f),
+                        onAction = { onMoveCaret(1) },
+                        onRepeatStep = { idx -> onRepeatCaretStep(1, idx) },
+                        onRepeatGestureStart = onRepeatGestureStart,
+                        onRepeatGestureEnd = onRepeatGestureEnd,
+                    )
+                    UndoRedoUtilityKey(
+                        desc = undoLabel,
+                        redoDesc = redoLabel,
+                        tag = "niroboard_undo",
+                        heightDp = metrics.utilityHeightDp,
+                        canUndo = canUndo,
+                        canRedo = canRedo,
+                        modifier = Modifier.weight(1f),
+                        onUndo = onUndo,
+                        onRedo = onRedo,
+                    )
+                    if (inMathMode && !punctuationLayer) {
+                        if (activeEnv != null) {
+                            EnvActionChip(
+                                symbol = "&",
+                                desc = stringResource(R.string.chat_math_env_cell),
+                                tag = "niroboard_env_cell",
+                                heightDp = metrics.utilityHeightDp,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f),
+                                onClick = onInsertEnvCell,
+                            )
+                            EnvActionChip(
+                                symbol = "↵",
+                                desc = stringResource(R.string.chat_math_env_row),
+                                tag = "niroboard_env_row",
+                                heightDp = metrics.utilityHeightDp,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f),
+                                onClick = onInsertEnvRow,
+                            )
+                        }
+                        val slotInteraction = remember { MutableInteractionSource() }
+                        val slotPressed by slotInteraction.collectIsPressedAsState()
+                        val slotShape = RoundedCornerShape(metrics.utilityHeightDp / 2)
+                        val nextLabel = stringResource(R.string.chat_math_next_slot)
+                        val slotLongDesc =
+                            stringResource(
+                                if (activeEnv != null) R.string.chat_math_env_row else R.string.chat_math_enter,
+                            )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .testTag("niroboard_next_slot")
+                                    .weight(1f)
+                                    .height(metrics.utilityHeightDp)
+                                    .padding(1.dp)
+                                    .clip(slotShape)
+                                    .background(if (slotPressed) KeyBgPressed else Color(0xFF0E3A34))
+                                    .border(
+                                        1.dp,
+                                        if (slotPressed) KeyBorderPressed else Color(0xFF2D7F6F),
+                                        slotShape,
+                                    ).combinedClickable(
+                                        enabled = !isBusy,
+                                        interactionSource = slotInteraction,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = onJumpNextSlot,
+                                        onLongClick = onJumpNextSlotLongPress,
+                                        onLongClickLabel = slotLongDesc,
+                                    ).semantics { contentDescription = nextLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "⇥",
+                                style = centeredTextStyle(12.sp, FontWeight.Bold, Color(0xFF7EE6CC)),
+                                maxLines = 1,
+                                modifier = Modifier.offset(y = (-1.5).dp),
+                            )
+                        }
+                    } else {
+                        val punctInteraction = remember { MutableInteractionSource() }
+                        val punctPressed by punctInteraction.collectIsPressedAsState()
+                        val punctShape = RoundedCornerShape(metrics.utilityHeightDp / 2)
+                        Box(
+                            modifier =
+                                Modifier
+                                    .testTag("niroboard_punct")
+                                    .weight(1f)
+                                    .height(metrics.utilityHeightDp)
+                                    .padding(1.dp)
+                                    .clip(punctShape)
+                                    .background(
+                                        when {
+                                            punctuationLayer && punctPressed -> Color(0xFF174D46)
+                                            punctPressed -> KeyBgPressed
+                                            punctuationLayer -> Color(0xFF0E3A34)
+                                            else -> KeyBgUtility
+                                        },
+                                    ).border(
+                                        1.dp,
+                                        if (punctuationLayer || punctPressed) KeyBorderPressed else KeyBorderUtility,
+                                        punctShape,
+                                    ).clickable(
+                                        enabled = !isBusy,
+                                        interactionSource = punctInteraction,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = onTogglePunctuation,
+                                    ).semantics { contentDescription = punctDesc },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = punctLabel,
+                                style =
+                                    centeredTextStyle(
+                                        fontSize = if (metrics.compact) 8.5.sp else 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (punctuationLayer) Color(0xFF7EE6CC) else Color(0xFFD0D8E2),
+                                    ),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                } else {
-                    val punctInteraction = remember { MutableInteractionSource() }
-                    val punctPressed by punctInteraction.collectIsPressedAsState()
-                    val punctShape = RoundedCornerShape(metrics.utilityHeightDp / 2)
+                    val alphaModeInteraction = remember { MutableInteractionSource() }
+                    val alphaModePressed by alphaModeInteraction.collectIsPressedAsState()
+                    val alphaModeShape = RoundedCornerShape(metrics.utilityHeightDp / 2)
                     Box(
                         modifier =
                             Modifier
-                                .testTag("niroboard_punct")
+                                .testTag("niroboard_mode")
                                 .weight(1f)
                                 .height(metrics.utilityHeightDp)
                                 .padding(1.dp)
-                                .clip(punctShape)
+                                .clip(alphaModeShape)
                                 .background(
                                     when {
-                                        punctuationLayer && punctPressed -> Color(0xFF174D46)
-                                        punctPressed -> KeyBgPressed
-                                        punctuationLayer -> Color(0xFF0E3A34)
+                                        inMathMode && alphaModePressed -> Color(0xFF174D46)
+                                        alphaModePressed -> KeyBgPressed
+                                        inMathMode -> Color(0xFF0E3A34)
                                         else -> KeyBgUtility
                                     },
                                 ).border(
                                     1.dp,
-                                    if (punctuationLayer || punctPressed) KeyBorderPressed else KeyBorderUtility,
-                                    punctShape,
-                                ).clickable(
+                                    if (inMathMode || alphaModePressed) KeyBorderPressed else KeyBorderUtility,
+                                    alphaModeShape,
+                                ).combinedClickable(
                                     enabled = !isBusy,
-                                    interactionSource = punctInteraction,
+                                    interactionSource = alphaModeInteraction,
                                     indication = null,
                                     role = Role.Button,
-                                    onClick = onTogglePunctuation,
-                                ).semantics { contentDescription = punctDesc },
+                                    onClick = onToggleMath,
+                                    onLongClick = onToggleMathLongPress,
+                                ).semantics {
+                                    contentDescription = toggleDesc
+                                    stateDescription = modeStateDesc
+                                },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = punctLabel,
+                            text = if (inMathMode) "TeX" else "$",
                             style =
                                 centeredTextStyle(
-                                    fontSize = if (metrics.compact) 8.5.sp else 9.sp,
+                                    fontSize = 9.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (punctuationLayer) Color(0xFF7EE6CC) else Color(0xFFD0D8E2),
+                                    color = if (inMathMode) Color(0xFF7EE6CC) else Color(0xFFD0D8E2),
                                 ),
                             maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Clip,
                         )
                     }
-                }
-                val alphaModeInteraction = remember { MutableInteractionSource() }
-                val alphaModePressed by alphaModeInteraction.collectIsPressedAsState()
-                val alphaModeShape = RoundedCornerShape(metrics.utilityHeightDp / 2)
-                Box(
-                    modifier =
-                        Modifier
-                            .testTag("niroboard_mode")
-                            .weight(1f)
-                            .height(metrics.utilityHeightDp)
-                            .padding(1.dp)
-                            .clip(alphaModeShape)
-                            .background(
-                                when {
-                                    inMathMode && alphaModePressed -> Color(0xFF174D46)
-                                    alphaModePressed -> KeyBgPressed
-                                    inMathMode -> Color(0xFF0E3A34)
-                                    else -> KeyBgUtility
-                                },
-                            ).border(
-                                1.dp,
-                                if (inMathMode || alphaModePressed) KeyBorderPressed else KeyBorderUtility,
-                                alphaModeShape,
-                            ).clickable(
-                                enabled = !isBusy,
-                                interactionSource = alphaModeInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = onToggleMath,
-                            ).semantics {
-                                contentDescription = toggleDesc
-                                stateDescription = modeStateDesc
-                            },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (inMathMode) "TeX" else "$",
-                        style =
-                            centeredTextStyle(
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (inMathMode) Color(0xFF7EE6CC) else Color(0xFFD0D8E2),
-                            ),
-                        maxLines = 1,
-                    )
                 }
             }
 
             AlphabetKeyGridSection(
                 metrics = metrics,
+                rawFontScale = rawDensity.fontScale,
                 inMathMode = inMathMode,
                 punctuationLayer = punctuationLayer,
                 effectiveShift = effectiveShift,
@@ -2125,10 +2944,12 @@ private fun AlphabetBoardView(
                 onToggleShift = onToggleShift,
                 onBackspace = onBackspace,
                 onRepeatBackspaceStep = onRepeatBackspaceStep,
+                onRepeatGestureStart = onRepeatGestureStart,
+                onRepeatGestureEnd = onRepeatGestureEnd,
                 onTogglePunctuation = onTogglePunctuation,
             )
 
-            // Bottom Chord Action Row: Σ | Space | Send / Edit & resend
+            // Bottom Chord Action Row: Σ | Scrubbable Space | Send / Edit & resend
             Row(
                 modifier =
                     Modifier
@@ -2168,52 +2989,23 @@ private fun AlphabetBoardView(
                         maxLines = 1,
                     )
                 }
-                val spaceInteraction = remember { MutableInteractionSource() }
-                val spacePressed by spaceInteraction.collectIsPressedAsState()
-                Box(
+                ScrubbableSpacebarKey(
+                    spaceLabel = spaceLabel,
+                    enterLabel = enterLabel,
+                    scrubHint = scrubHint,
+                    heightDp = metrics.actionHeightDp,
+                    enabled = !isBusy,
                     modifier =
                         Modifier
-                            .testTag("niroboard_alpha_space")
                             .weight(1f)
-                            .widthIn(min = metrics.spaceMinWidthDp)
-                            .height(metrics.actionHeightDp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (spacePressed && !isBusy) KeyBgPressed else KeyBgNormal)
-                            .border(
-                                1.dp,
-                                if (spacePressed && !isBusy) KeyBorderPressed else KeyBorderNormal,
-                                RoundedCornerShape(999.dp),
-                            ).clickable(
-                                enabled = !isBusy,
-                                interactionSource = spaceInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = onSpacePress,
-                            ).semantics { contentDescription = spaceLabel },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(
-                        modifier =
-                            Modifier
-                                .width(18.dp)
-                                .height(6.dp),
-                    ) {
-                        val stroke = 1.6.dp.toPx()
-                        val halfStroke = stroke * 0.5f
-                        val path =
-                            Path().apply {
-                                moveTo(halfStroke, 0f)
-                                lineTo(halfStroke, size.height - halfStroke)
-                                lineTo(size.width - halfStroke, size.height - halfStroke)
-                                lineTo(size.width - halfStroke, 0f)
-                            }
-                        drawPath(
-                            path = path,
-                            color = Color(0xFFD0D8E2),
-                            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                        )
-                    }
-                }
+                            .widthIn(min = metrics.spaceMinWidthDp),
+                    onPreviewChange = { pressedPreview = it },
+                    onSpacePress = onSpacePress,
+                    onNewlinePress = onNewlinePress,
+                    onScrubCaret = onScrubCaret,
+                    onScrubStart = onScrubStart,
+                    onScrubEnd = onScrubEnd,
+                )
                 val alphaSendDesc =
                     stringResource(if (isEditing) R.string.chat_edit_resend else R.string.chat_send)
                 Box(
@@ -2226,7 +3018,7 @@ private fun AlphabetBoardView(
                             .background(if (canSend) Color(0xFF7EE6CC) else Color(0xFF1E242B))
                             .clickable(enabled = canSend, role = Role.Button, onClick = onSend)
                             .semantics { contentDescription = alphaSendDesc }
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = if (metrics.compact) 6.dp else 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -2258,9 +3050,18 @@ private fun AlphabetBoardView(
     }
 }
 
+private class GridKeyEntry(
+    var boundsInRoot: Rect = Rect.Zero,
+    var primary: String = "",
+    var secondary: String? = null,
+    var onTap: () -> Unit = {},
+    var onLongTap: (() -> Unit)? = null,
+)
+
 @Composable
 private fun AlphabetKeyGridSection(
     metrics: AlphabetBoardMetrics,
+    rawFontScale: Float,
     inMathMode: Boolean,
     punctuationLayer: Boolean,
     effectiveShift: ShiftMode,
@@ -2277,8 +3078,12 @@ private fun AlphabetKeyGridSection(
     onToggleShift: (lock: Boolean) -> Unit,
     onBackspace: () -> Unit,
     onRepeatBackspaceStep: (repeatIndex: Int) -> Long,
+    onRepeatGestureStart: () -> Unit,
+    onRepeatGestureEnd: () -> Unit,
     onTogglePunctuation: () -> Unit,
 ) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val currentOnLetter by rememberUpdatedState(onLetterPress)
     val currentOnRaw by rememberUpdatedState(onRawPress)
     val currentOnMathSec by rememberUpdatedState(onMathSecondaryPress)
@@ -2286,124 +3091,337 @@ private fun AlphabetKeyGridSection(
     val currentOnToggleShift by rememberUpdatedState(onToggleShift)
     val currentOnBackspace by rememberUpdatedState(onBackspace)
     val currentOnRepeatBackspace by rememberUpdatedState(onRepeatBackspaceStep)
+    val currentOnRepeatStart by rememberUpdatedState(onRepeatGestureStart)
+    val currentOnRepeatEnd by rememberUpdatedState(onRepeatGestureEnd)
     val currentOnTogglePunct by rememberUpdatedState(onTogglePunctuation)
+    val currentBusy by rememberUpdatedState(isBusy)
 
-    if (punctuationLayer) {
-        // Punctuation Row 1: 1..0
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = metrics.row1HorizontalDp),
-        ) {
-            for (key in NiroBoardController.punctRow1) {
-                val sec = key.secondary
-                PunctKeyButton(
-                    key = key,
-                    heightDp = metrics.keyHeightDp,
-                    compact = metrics.compact,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1f),
-                    onPreviewChange = { currentOnPreview(it) },
-                    onTap = { currentOnRaw(key.insert) },
-                    onLongTap = { sec?.let(currentOnRaw) },
-                )
+    val gridCoords = remember { CoordHolder() }
+    val rowBounds = remember(punctuationLayer) { Array(3) { Rect.Zero } }
+    val keyEntries = remember(punctuationLayer) { LinkedHashMap<String, Pair<Int, GridKeyEntry>>() }
+    var activeKeyId by remember(punctuationLayer, isBusy) { mutableStateOf<String?>(null) }
+
+    fun resolveTargetKey(localPos: Offset): Pair<String, GridKeyEntry>? {
+        val gridOrigin = gridCoords.origin
+        val gridHeight = gridCoords.size.height.toFloat()
+        if (gridHeight <= 0f) return null
+        val verticalCancelSlopPx = with(density) { 18.dp.toPx() }
+        if (localPos.y < -verticalCancelSlopPx || localPos.y > gridHeight + verticalCancelSlopPx) {
+            return null
+        }
+        val verticalBiasPx = with(density) { 2.dp.toPx() }
+        val edgeAbsorbPx = with(density) { 12.dp.toPx() }
+        val rootX = gridOrigin.x + localPos.x
+        val effectiveRootY = gridOrigin.y + localPos.y - verticalBiasPx
+
+        var bestRow = -1
+        var bestRowScore = Float.MAX_VALUE
+        for (r in 0..2) {
+            val rb = rowBounds[r]
+            if (rb.isEmpty) continue
+            val dist =
+                when {
+                    effectiveRootY < rb.top -> rb.top - effectiveRootY
+                    effectiveRootY > rb.bottom -> effectiveRootY - rb.bottom
+                    else -> 0f
+                }
+            val centerDist = abs(effectiveRootY - (rb.top + rb.bottom) * 0.5f)
+            val score = dist * 1000f + centerDist
+            if (score < bestRowScore) {
+                bestRowScore = score
+                bestRow = r
             }
         }
-        // Punctuation Row 2: . , ? ! * | - + /
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = metrics.row2HorizontalDp),
-        ) {
-            for (key in NiroBoardController.punctRow2) {
-                val sec = key.secondary
-                PunctKeyButton(
-                    key = key,
-                    heightDp = metrics.keyHeightDp,
-                    compact = metrics.compact,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1f),
-                    onPreviewChange = { currentOnPreview(it) },
-                    onTap = { currentOnRaw(key.insert) },
-                    onLongTap = { sec?.let(currentOnRaw) },
-                )
+        if (bestRow < 0) return null
+
+        var minLeft = Float.MAX_VALUE
+        var maxRight = -Float.MAX_VALUE
+        var bestId: String? = null
+        var bestEntry: GridKeyEntry? = null
+        var bestKeyScore = Float.MAX_VALUE
+        for ((id, pair) in keyEntries) {
+            if (pair.first != bestRow) continue
+            val entry = pair.second
+            val b = entry.boundsInRoot
+            if (b.isEmpty) continue
+            if (b.left < minLeft) minLeft = b.left
+            if (b.right > maxRight) maxRight = b.right
+            val dist =
+                when {
+                    rootX < b.left -> b.left - rootX
+                    rootX > b.right -> rootX - b.right
+                    else -> 0f
+                }
+            val centerDist = abs(rootX - (b.left + b.right) * 0.5f)
+            val score = dist * 1000f + centerDist
+            if (score < bestKeyScore) {
+                bestKeyScore = score
+                bestId = id
+                bestEntry = entry
             }
         }
-        // Punctuation Row 3: ABC | ( ) : ; @ # = | ⌫
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = metrics.row3HorizontalDp),
-        ) {
-            val abcDesc = stringResource(R.string.chat_math_abc_desc)
-            val abcInteraction = remember { MutableInteractionSource() }
-            val abcPressed by abcInteraction.collectIsPressedAsState()
-            Box(
-                modifier =
-                    Modifier
-                        .testTag("niroboard_punct_abc")
-                        .weight(1.25f)
-                        .height(metrics.keyHeightDp)
-                        .padding(1.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (abcPressed) KeyBgPressed else KeyBgUtility)
-                        .border(
-                            1.dp,
-                            if (abcPressed) KeyBorderPressed else KeyBorderUtility,
-                            RoundedCornerShape(7.dp),
-                        ).clickable(
-                            interactionSource = abcInteraction,
-                            indication = null,
-                            role = Role.Button,
-                            onClick = { currentOnTogglePunct() },
-                        ).semantics { contentDescription = abcDesc },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.chat_math_abc),
-                    style =
-                        centeredTextStyle(
-                            fontSize = if (metrics.compact) 8.5.sp else 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF7EE6CC),
+        if (bestId == null || bestEntry == null) return null
+        if (rootX < minLeft - edgeAbsorbPx || rootX > maxRight + edgeAbsorbPx) return null
+        return bestId to bestEntry
+    }
+
+    val arbiterModifier =
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                gridCoords.origin = coords.positionInRoot()
+                gridCoords.size = coords.size
+            }.pointerInput(punctuationLayer, isBusy) {
+                if (isBusy) return@pointerInput
+                val stationarySlopPx = with(density) { 8.dp.toPx() }
+                val holdThresholdMs = 360L
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    if (currentBusy || down.isConsumed) return@awaitEachGesture
+                    val initial = resolveTargetKey(down.position) ?: return@awaitEachGesture
+                    down.consume()
+                    var currentId = initial.first
+                    var currentEntry = initial.second
+                    var stationaryAnchor = down.position
+                    var stationarySinceMs = down.uptimeMillis
+                    var lastTimeMs = down.uptimeMillis
+                    var secondaryTriggered = false
+                    var cancelled = true
+                    activeKeyId = currentId
+                    currentOnPreview(
+                        PressedKeyPreview(
+                            boundsInRoot = currentEntry.boundsInRoot,
+                            primary = currentEntry.primary,
+                            secondary = currentEntry.secondary,
+                            showingSecondary = false,
                         ),
-                    maxLines = 1,
-                )
+                    )
+                    try {
+                        while (true) {
+                            val hasSecondary = currentEntry.secondary != null && currentEntry.onLongTap != null
+                            val event =
+                                if (hasSecondary && !secondaryTriggered) {
+                                    val elapsed = lastTimeMs - stationarySinceMs
+                                    val remainingMs = (holdThresholdMs - elapsed).coerceAtLeast(1L)
+                                    withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                                } else {
+                                    awaitPointerEvent()
+                                }
+                            if (event == null) {
+                                secondaryTriggered = true
+                                NiroBoardHaptics.secondary(haptics)
+                                currentOnPreview(
+                                    PressedKeyPreview(
+                                        boundsInRoot = currentEntry.boundsInRoot,
+                                        primary = currentEntry.primary,
+                                        secondary = currentEntry.secondary,
+                                        showingSecondary = true,
+                                    ),
+                                )
+                                continue
+                            }
+                            val change =
+                                event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change == null || change.isConsumed) break
+                            lastTimeMs = change.uptimeMillis
+                            if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                change.consume()
+                                cancelled = false
+                                break
+                            }
+                            val target = resolveTargetKey(change.position)
+                            if (target == null) {
+                                break
+                            }
+                            if (target.first != currentId) {
+                                currentId = target.first
+                                currentEntry = target.second
+                                activeKeyId = currentId
+                                stationaryAnchor = change.position
+                                stationarySinceMs = lastTimeMs
+                                secondaryTriggered = false
+                                NiroBoardHaptics.tap(haptics)
+                                currentOnPreview(
+                                    PressedKeyPreview(
+                                        boundsInRoot = currentEntry.boundsInRoot,
+                                        primary = currentEntry.primary,
+                                        secondary = currentEntry.secondary,
+                                        showingSecondary = false,
+                                    ),
+                                )
+                            } else {
+                                if (!secondaryTriggered &&
+                                    (change.position - stationaryAnchor).getDistance() > stationarySlopPx
+                                ) {
+                                    stationaryAnchor = change.position
+                                    stationarySinceMs = lastTimeMs
+                                }
+                                if (hasSecondary &&
+                                    !secondaryTriggered &&
+                                    (lastTimeMs - stationarySinceMs) >= holdThresholdMs
+                                ) {
+                                    secondaryTriggered = true
+                                    NiroBoardHaptics.secondary(haptics)
+                                    currentOnPreview(
+                                        PressedKeyPreview(
+                                            boundsInRoot = currentEntry.boundsInRoot,
+                                            primary = currentEntry.primary,
+                                            secondary = currentEntry.secondary,
+                                            showingSecondary = true,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } finally {
+                        activeKeyId = null
+                        currentOnPreview(null)
+                        if (!cancelled) {
+                            if (secondaryTriggered && currentEntry.onLongTap != null) {
+                                currentEntry.onLongTap?.invoke()
+                            } else {
+                                currentEntry.onTap()
+                            }
+                        }
+                    }
+                }
             }
-            for (key in NiroBoardController.punctRow3) {
-                val sec = key.secondary
-                PunctKeyButton(
-                    key = key,
-                    heightDp = metrics.keyHeightDp,
-                    compact = metrics.compact,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1f),
-                    onPreviewChange = { currentOnPreview(it) },
-                    onTap = { currentOnRaw(key.insert) },
-                    onLongTap = { sec?.let(currentOnRaw) },
-                )
-            }
-            RepeatableUtilityKey(
-                symbol = "⌫",
-                desc = delLabel,
-                tag = "niroboard_backspace",
-                heightDp = metrics.keyHeightDp,
-                cornerRadiusDp = 7.dp,
-                enabled = !isBusy,
-                modifier = Modifier.weight(1.25f),
-                onAction = { currentOnBackspace() },
-                onRepeatStep = { currentOnRepeatBackspace(it) },
-            )
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(metrics.rowGapDp)) {
+
+    Column(
+        modifier = arbiterModifier,
+        verticalArrangement = Arrangement.spacedBy(metrics.rowGapDp),
+    ) {
+        if (punctuationLayer) {
+            // Punctuation Row 1: 1..0
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { rowBounds[0] = it.boundsInRoot() }
+                        .padding(horizontal = metrics.row1HorizontalDp),
+            ) {
+                for (key in NiroBoardController.punctRow1) {
+                    val sec = key.secondary
+                    PunctKeyButton(
+                        key = key,
+                        heightDp = metrics.keyHeightDp,
+                        compact = metrics.compact,
+                        rawFontScale = rawFontScale,
+                        enabled = !isBusy,
+                        pressed = activeKeyId == key.id,
+                        rowIndex = 0,
+                        keyEntries = keyEntries,
+                        modifier = Modifier.weight(1f),
+                        onTap = { currentOnRaw(key.insert) },
+                        onLongTap = { sec?.let(currentOnRaw) },
+                    )
+                }
+            }
+            // Punctuation Row 2: . , ? ! ' - + * /
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { rowBounds[1] = it.boundsInRoot() }
+                        .padding(horizontal = metrics.row2HorizontalDp),
+            ) {
+                for (key in NiroBoardController.punctRow2) {
+                    val sec = key.secondary
+                    PunctKeyButton(
+                        key = key,
+                        heightDp = metrics.keyHeightDp,
+                        compact = metrics.compact,
+                        rawFontScale = rawFontScale,
+                        enabled = !isBusy,
+                        pressed = activeKeyId == key.id,
+                        rowIndex = 1,
+                        keyEntries = keyEntries,
+                        modifier = Modifier.weight(1f),
+                        onTap = { currentOnRaw(key.insert) },
+                        onLongTap = { sec?.let(currentOnRaw) },
+                    )
+                }
+            }
+            // Punctuation Row 3: ABC | ( ) : | = ` ↵ | ⌫
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { rowBounds[2] = it.boundsInRoot() }
+                        .padding(horizontal = metrics.row3HorizontalDp),
+            ) {
+                val abcDesc = stringResource(R.string.chat_math_abc_desc)
+                val abcInteraction = remember { MutableInteractionSource() }
+                val abcPressed by abcInteraction.collectIsPressedAsState()
+                Box(
+                    modifier =
+                        Modifier
+                            .testTag("niroboard_punct_abc")
+                            .weight(1.25f)
+                            .height(metrics.keyHeightDp)
+                            .padding(1.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (abcPressed) KeyBgPressed else KeyBgUtility)
+                            .border(
+                                1.dp,
+                                if (abcPressed) KeyBorderPressed else KeyBorderUtility,
+                                RoundedCornerShape(7.dp),
+                            ).clickable(
+                                interactionSource = abcInteraction,
+                                indication = null,
+                                role = Role.Button,
+                                onClick = { currentOnTogglePunct() },
+                            ).semantics { contentDescription = abcDesc },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_math_abc),
+                        style =
+                            centeredTextStyle(
+                                fontSize = if (metrics.compact) 8.5.sp else 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF7EE6CC),
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                for (key in NiroBoardController.punctRow3) {
+                    val sec = key.secondary
+                    PunctKeyButton(
+                        key = key,
+                        heightDp = metrics.keyHeightDp,
+                        compact = metrics.compact,
+                        rawFontScale = rawFontScale,
+                        enabled = !isBusy,
+                        pressed = activeKeyId == key.id,
+                        rowIndex = 2,
+                        keyEntries = keyEntries,
+                        modifier = Modifier.weight(1f),
+                        onTap = { currentOnRaw(key.insert) },
+                        onLongTap = { sec?.let(currentOnRaw) },
+                    )
+                }
+                RepeatableUtilityKey(
+                    symbol = "⌫",
+                    desc = delLabel,
+                    tag = "niroboard_backspace",
+                    heightDp = metrics.keyHeightDp,
+                    cornerRadiusDp = 7.dp,
+                    enabled = !isBusy,
+                    modifier = Modifier.weight(1.25f),
+                    onAction = { currentOnBackspace() },
+                    onRepeatStep = { currentOnRepeatBackspace(it) },
+                    onRepeatGestureStart = { currentOnRepeatStart() },
+                    onRepeatGestureEnd = { currentOnRepeatEnd() },
+                )
+            }
+        } else {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { rowBounds[0] = it.boundsInRoot() }
                         .padding(horizontal = metrics.row1HorizontalDp),
             ) {
                 for (key in NiroBoardController.qwertyRow1) {
@@ -2413,9 +3431,12 @@ private fun AlphabetKeyGridSection(
                         inMathMode = inMathMode,
                         heightDp = metrics.keyHeightDp,
                         compact = metrics.compact,
+                        rawFontScale = rawFontScale,
                         enabled = !isBusy,
+                        pressed = activeKeyId == key.id,
+                        rowIndex = 0,
+                        keyEntries = keyEntries,
                         modifier = Modifier.weight(1f),
-                        onPreviewChange = { currentOnPreview(it) },
                         onTap = { currentOnLetter(key.char) },
                         onLongTap = {
                             val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
@@ -2432,6 +3453,7 @@ private fun AlphabetKeyGridSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { rowBounds[1] = it.boundsInRoot() }
                         .padding(horizontal = metrics.row2HorizontalDp),
             ) {
                 for (key in NiroBoardController.qwertyRow2) {
@@ -2441,9 +3463,12 @@ private fun AlphabetKeyGridSection(
                         inMathMode = inMathMode,
                         heightDp = metrics.keyHeightDp,
                         compact = metrics.compact,
+                        rawFontScale = rawFontScale,
                         enabled = !isBusy,
+                        pressed = activeKeyId == key.id,
+                        rowIndex = 1,
+                        keyEntries = keyEntries,
                         modifier = Modifier.weight(1f),
-                        onPreviewChange = { currentOnPreview(it) },
                         onTap = { currentOnLetter(key.char) },
                         onLongTap = {
                             val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
@@ -2460,6 +3485,7 @@ private fun AlphabetKeyGridSection(
                 modifier =
                     Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { rowBounds[2] = it.boundsInRoot() }
                         .padding(horizontal = metrics.row3HorizontalDp),
             ) {
                 ShiftKeyButton(
@@ -2480,9 +3506,12 @@ private fun AlphabetKeyGridSection(
                         inMathMode = inMathMode,
                         heightDp = metrics.keyHeightDp,
                         compact = metrics.compact,
+                        rawFontScale = rawFontScale,
                         enabled = !isBusy,
+                        pressed = activeKeyId == key.id,
+                        rowIndex = 2,
+                        keyEntries = keyEntries,
                         modifier = Modifier.weight(1f),
-                        onPreviewChange = { currentOnPreview(it) },
                         onTap = { currentOnLetter(key.char) },
                         onLongTap = {
                             val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
@@ -2504,6 +3533,8 @@ private fun AlphabetKeyGridSection(
                     modifier = Modifier.weight(1.25f),
                     onAction = { currentOnBackspace() },
                     onRepeatStep = { currentOnRepeatBackspace(it) },
+                    onRepeatGestureStart = { currentOnRepeatStart() },
+                    onRepeatGestureEnd = { currentOnRepeatEnd() },
                 )
             }
         }
@@ -2669,17 +3700,9 @@ private fun DraftPreviewBox(
             val cueReserveDp = if (canReview) 10.dp else 0.dp
             val innerWidthPx = with(density) { (maxWidth - 10.dp - cueReserveDp).toPx().coerceAtLeast(1f) }
             val fontScale = density.fontScale
-            val charWidthPx =
-                remember(textMeasurer, monoStyle, fontScale, density.density) {
-                    maxOf(
-                        textMeasurer.measure("M", monoStyle).size.width,
-                        textMeasurer.measure("…", monoStyle).size.width,
-                    ).toFloat().coerceAtLeast(1f)
-                }
-            val dynamicMaxChars = (innerWidthPx / charWidthPx).toInt().coerceAtLeast(3)
             val previewWin =
-                remember(text, caret, dynamicMaxChars) {
-                    MathPaletteEditor.windowedPreviewParts(text, caret, dynamicMaxChars)
+                remember(text, caret, innerWidthPx, fontScale, density.density) {
+                    computePixelPreviewWindow(text, caret, innerWidthPx, textMeasurer, monoStyle)
                 }
             val draftAnnotated =
                 remember(previewWin) {
@@ -2717,162 +3740,24 @@ private fun DraftPreviewBox(
 }
 
 @Composable
-private fun TouchPreviewKeySurface(
-    tag: String,
+private fun GridKeyCap(
     primaryLabel: String,
     secondaryHint: String?,
-    secondaryActionDesc: String?,
     fontSize: TextUnit,
     heightDp: Dp,
-    enabled: Boolean,
+    highlighted: Boolean,
+    secondaryHintColor: Color,
+    cornerRadiusDp: Dp,
+    outerPaddingDp: Dp,
+    normalBorderColor: Color,
     modifier: Modifier = Modifier,
-    contentDesc: String = primaryLabel,
-    secondaryHintColor: Color = Color(0xFF9BA5AE),
-    cornerRadiusDp: Dp = 7.dp,
-    outerPaddingDp: Dp = 1.dp,
-    normalBorderColor: Color = KeyBorderAlpha,
-    allowScrollPassthrough: Boolean = false,
-    onPreviewChange: (PressedKeyPreview?) -> Unit,
-    onTap: () -> Unit,
-    onLongTap: (() -> Unit)? = null,
 ) {
-    val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
-    val currentTap by rememberUpdatedState(onTap)
-    val currentLongTap by rememberUpdatedState(onLongTap)
-    val currentPreviewChange by rememberUpdatedState(onPreviewChange)
-    val currentPrimary by rememberUpdatedState(primaryLabel)
-    val currentSecondary by rememberUpdatedState(secondaryHint)
-    val boundsHolder = remember { BoundsHolder() }
-    var pressed by remember(enabled) { mutableStateOf(false) }
-
-    val highlighted = pressed && enabled
     val shape = RoundedCornerShape(cornerRadiusDp)
     Box(
         modifier =
             modifier
-                .testTag(tag)
                 .height(heightDp)
-                .onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
-                .semantics(mergeDescendants = true) {
-                    role = Role.Button
-                    contentDescription = contentDesc
-                    if (!enabled) {
-                        disabled()
-                    } else {
-                        onClick {
-                            currentTap()
-                            true
-                        }
-                        if (secondaryHint != null && currentLongTap != null) {
-                            onLongClick(label = secondaryActionDesc) {
-                                currentLongTap?.invoke()
-                                true
-                            }
-                        }
-                    }
-                }.pointerInput(enabled, allowScrollPassthrough) {
-                    if (!enabled) return@pointerInput
-                    val slopPx = with(density) { 18.dp.toPx() }
-                    val scrollTouchSlopPx = viewConfiguration.touchSlop
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!allowScrollPassthrough) {
-                            down.consume()
-                        }
-                        val downPos = down.position
-                        pressed = true
-                        val hasSecondary = currentSecondary != null && currentLongTap != null
-                        val holdThresholdMs = 380L
-                        var secondaryTriggered = false
-                        var lastEventTimeMs = down.uptimeMillis
-                        currentPreviewChange(
-                            PressedKeyPreview(
-                                boundsInRoot = boundsHolder.rect,
-                                primary = currentPrimary,
-                                secondary = currentSecondary,
-                                showingSecondary = false,
-                            ),
-                        )
-                        var cancelled = true
-                        try {
-                            while (true) {
-                                val event =
-                                    if (hasSecondary && !secondaryTriggered) {
-                                        val elapsed = lastEventTimeMs - down.uptimeMillis
-                                        val remainingMs = (holdThresholdMs - elapsed).coerceAtLeast(1L)
-                                        this@awaitEachGesture.withTimeoutOrNull(remainingMs) {
-                                            awaitPointerEvent()
-                                        }
-                                    } else {
-                                        awaitPointerEvent()
-                                    }
-                                if (event == null) {
-                                    secondaryTriggered = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    currentPreviewChange(
-                                        PressedKeyPreview(
-                                            boundsInRoot = boundsHolder.rect,
-                                            primary = currentPrimary,
-                                            secondary = currentSecondary,
-                                            showingSecondary = true,
-                                        ),
-                                    )
-                                    continue
-                                }
-                                val change =
-                                    event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                                if (change == null) break
-                                if (allowScrollPassthrough && change.isConsumed) break
-                                lastEventTimeMs = change.uptimeMillis
-                                if (hasSecondary &&
-                                    !secondaryTriggered &&
-                                    (lastEventTimeMs - down.uptimeMillis) >= holdThresholdMs
-                                ) {
-                                    secondaryTriggered = true
-                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    currentPreviewChange(
-                                        PressedKeyPreview(
-                                            boundsInRoot = boundsHolder.rect,
-                                            primary = currentPrimary,
-                                            secondary = currentSecondary,
-                                            showingSecondary = true,
-                                        ),
-                                    )
-                                }
-                                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
-                                    if (!allowScrollPassthrough || !change.isConsumed) {
-                                        change.consume()
-                                        cancelled = false
-                                    }
-                                    break
-                                }
-                                val pos = change.position
-                                if (allowScrollPassthrough) {
-                                    if ((pos - downPos).getDistance() > scrollTouchSlopPx) {
-                                        break
-                                    }
-                                } else if (pos.x < -slopPx ||
-                                    pos.x > size.width + slopPx ||
-                                    pos.y < -slopPx ||
-                                    pos.y > size.height + slopPx
-                                ) {
-                                    break
-                                }
-                            }
-                        } finally {
-                            pressed = false
-                            currentPreviewChange(null)
-                            if (!cancelled) {
-                                if (secondaryTriggered && hasSecondary) {
-                                    currentLongTap?.invoke()
-                                } else {
-                                    currentTap()
-                                }
-                            }
-                        }
-                    }
-                }.padding(outerPaddingDp)
+                .padding(outerPaddingDp)
                 .clip(shape)
                 .background(if (highlighted) KeyBgPressed else KeyBgNormal)
                 .border(
@@ -2906,39 +3791,240 @@ private fun TouchPreviewKeySurface(
 }
 
 @Composable
+private fun TouchPreviewKeySurface(
+    tag: String,
+    primaryLabel: String,
+    secondaryHint: String?,
+    secondaryActionDesc: String?,
+    fontSize: TextUnit,
+    heightDp: Dp,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    contentDesc: String = primaryLabel,
+    secondaryHintColor: Color = Color(0xFF9BA5AE),
+    cornerRadiusDp: Dp = 7.dp,
+    outerPaddingDp: Dp = 1.dp,
+    normalBorderColor: Color = KeyBorderAlpha,
+    allowScrollPassthrough: Boolean = false,
+    onPreviewChange: (PressedKeyPreview?) -> Unit,
+    onTap: () -> Unit,
+    onLongTap: (() -> Unit)? = null,
+) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val currentTap by rememberUpdatedState(onTap)
+    val currentLongTap by rememberUpdatedState(onLongTap)
+    val currentPreviewChange by rememberUpdatedState(onPreviewChange)
+    val currentPrimary by rememberUpdatedState(primaryLabel)
+    val currentSecondary by rememberUpdatedState(secondaryHint)
+    val boundsHolder = remember { BoundsHolder() }
+    var pressed by remember(enabled) { mutableStateOf(false) }
+
+    val highlighted = pressed && enabled
+    GridKeyCap(
+        primaryLabel = primaryLabel,
+        secondaryHint = secondaryHint,
+        fontSize = fontSize,
+        heightDp = heightDp,
+        highlighted = highlighted,
+        secondaryHintColor = secondaryHintColor,
+        cornerRadiusDp = cornerRadiusDp,
+        outerPaddingDp = outerPaddingDp,
+        normalBorderColor = normalBorderColor,
+        modifier =
+            modifier
+                .testTag(tag)
+                .onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = contentDesc
+                    if (!enabled) {
+                        disabled()
+                    } else {
+                        onClick {
+                            currentTap()
+                            true
+                        }
+                        if (secondaryHint != null && currentLongTap != null) {
+                            onLongClick(label = secondaryActionDesc) {
+                                currentLongTap?.invoke()
+                                true
+                            }
+                        }
+                    }
+                }.pointerInput(enabled, allowScrollPassthrough) {
+                    if (!enabled) return@pointerInput
+                    val slopPx = with(density) { 18.dp.toPx() }
+                    val scrollTouchSlopPx = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (down.isConsumed) return@awaitEachGesture
+                        if (!allowScrollPassthrough) {
+                            down.consume()
+                        }
+                        val downPos = down.position
+                        pressed = true
+                        val hasSecondary = currentSecondary != null && currentLongTap != null
+                        val holdThresholdMs = 380L
+                        var secondaryTriggered = false
+                        var lastEventTimeMs = down.uptimeMillis
+                        currentPreviewChange(
+                            PressedKeyPreview(
+                                boundsInRoot = boundsHolder.rect,
+                                primary = currentPrimary,
+                                secondary = currentSecondary,
+                                showingSecondary = false,
+                            ),
+                        )
+                        var cancelled = true
+                        try {
+                            while (true) {
+                                val event =
+                                    if (hasSecondary && !secondaryTriggered) {
+                                        val elapsed = lastEventTimeMs - down.uptimeMillis
+                                        val remainingMs = (holdThresholdMs - elapsed).coerceAtLeast(1L)
+                                        this@awaitEachGesture.withTimeoutOrNull(remainingMs) {
+                                            awaitPointerEvent()
+                                        }
+                                    } else {
+                                        awaitPointerEvent()
+                                    }
+                                if (event == null) {
+                                    secondaryTriggered = true
+                                    NiroBoardHaptics.secondary(haptics)
+                                    currentPreviewChange(
+                                        PressedKeyPreview(
+                                            boundsInRoot = boundsHolder.rect,
+                                            primary = currentPrimary,
+                                            secondary = currentSecondary,
+                                            showingSecondary = true,
+                                        ),
+                                    )
+                                    continue
+                                }
+                                val change =
+                                    event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null || change.isConsumed) break
+                                lastEventTimeMs = change.uptimeMillis
+                                if (hasSecondary &&
+                                    !secondaryTriggered &&
+                                    (lastEventTimeMs - down.uptimeMillis) >= holdThresholdMs
+                                ) {
+                                    secondaryTriggered = true
+                                    NiroBoardHaptics.secondary(haptics)
+                                    currentPreviewChange(
+                                        PressedKeyPreview(
+                                            boundsInRoot = boundsHolder.rect,
+                                            primary = currentPrimary,
+                                            secondary = currentSecondary,
+                                            showingSecondary = true,
+                                        ),
+                                    )
+                                }
+                                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                    if (!change.isConsumed) {
+                                        change.consume()
+                                        cancelled = false
+                                    }
+                                    break
+                                }
+                                val pos = change.position
+                                if (allowScrollPassthrough) {
+                                    if ((pos - downPos).getDistance() > scrollTouchSlopPx) {
+                                        break
+                                    }
+                                } else if (pos.x < -slopPx ||
+                                    pos.x > size.width + slopPx ||
+                                    pos.y < -slopPx ||
+                                    pos.y > size.height + slopPx
+                                ) {
+                                    break
+                                }
+                            }
+                        } finally {
+                            pressed = false
+                            currentPreviewChange(null)
+                            if (!cancelled) {
+                                if (secondaryTriggered && hasSecondary) {
+                                    currentLongTap?.invoke()
+                                } else {
+                                    currentTap()
+                                }
+                            }
+                        }
+                    }
+                },
+    )
+}
+
+@Composable
 private fun AlphabetLetterKey(
     key: AlphabetKey,
     effectiveShift: ShiftMode,
     inMathMode: Boolean,
     heightDp: Dp,
     compact: Boolean,
+    rawFontScale: Float,
     enabled: Boolean,
+    pressed: Boolean,
+    rowIndex: Int,
+    keyEntries: MutableMap<String, Pair<Int, GridKeyEntry>>,
     modifier: Modifier = Modifier,
-    onPreviewChange: (PressedKeyPreview?) -> Unit,
     onTap: () -> Unit,
     onLongTap: () -> Unit,
 ) {
     val shown = NiroBoardController.applyShift(key.char, effectiveShift).toString()
-    val fontScale = LocalDensity.current.fontScale
     val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
     val effectiveSecondary = mathSec?.label ?: key.secondary
     val secondaryActionDesc =
         effectiveSecondary?.let { stringResource(R.string.chat_math_key_secondary_action, it) }
-    val secondaryHint = effectiveSecondary?.takeUnless { compact && fontScale > 1.2f }
+    val secondaryHint = effectiveSecondary?.takeUnless { compact && rawFontScale > 1.2f }
     val hintColor = if (mathSec != null) Color(0xCC7EE6CC) else Color(0xFF9BA5AE)
-    TouchPreviewKeySurface(
-        tag = "niroboard_alpha_${key.id}",
+
+    val currentTap by rememberUpdatedState(onTap)
+    val currentLongTap by rememberUpdatedState(onLongTap)
+    val entry = remember(key.id) { GridKeyEntry() }
+    entry.primary = shown
+    entry.secondary = effectiveSecondary
+    entry.onTap = { currentTap() }
+    entry.onLongTap = if (effectiveSecondary != null) ({ currentLongTap() }) else null
+    keyEntries[key.id] = rowIndex to entry
+    DisposableEffect(key.id) {
+        onDispose { keyEntries.remove(key.id) }
+    }
+
+    GridKeyCap(
         primaryLabel = shown,
         secondaryHint = secondaryHint,
-        secondaryHintColor = hintColor,
-        secondaryActionDesc = secondaryActionDesc,
-        fontSize = if (compact || fontScale > 1.15f) 11.5.sp else 13.sp,
+        fontSize = if (compact || rawFontScale > 1.15f) 11.5.sp else 13.sp,
         heightDp = heightDp,
-        enabled = enabled,
-        modifier = modifier,
-        onPreviewChange = onPreviewChange,
-        onTap = onTap,
-        onLongTap = if (effectiveSecondary != null) onLongTap else null,
+        highlighted = pressed && enabled,
+        secondaryHintColor = hintColor,
+        cornerRadiusDp = 7.dp,
+        outerPaddingDp = 1.dp,
+        normalBorderColor = KeyBorderAlpha,
+        modifier =
+            modifier
+                .testTag("niroboard_alpha_${key.id}")
+                .onGloballyPositioned { entry.boundsInRoot = it.boundsInRoot() }
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = shown
+                    if (!enabled) {
+                        disabled()
+                    } else {
+                        onClick {
+                            currentTap()
+                            true
+                        }
+                        if (effectiveSecondary != null) {
+                            onLongClick(label = secondaryActionDesc) {
+                                currentLongTap()
+                                true
+                            }
+                        }
+                    }
+                },
     )
 }
 
@@ -2947,26 +4033,61 @@ private fun PunctKeyButton(
     key: PunctKey,
     heightDp: Dp,
     compact: Boolean,
+    rawFontScale: Float,
     enabled: Boolean,
+    pressed: Boolean,
+    rowIndex: Int,
+    keyEntries: MutableMap<String, Pair<Int, GridKeyEntry>>,
     modifier: Modifier = Modifier,
-    onPreviewChange: (PressedKeyPreview?) -> Unit,
     onTap: () -> Unit,
     onLongTap: () -> Unit,
 ) {
     val secondaryActionDesc =
         key.secondary?.let { stringResource(R.string.chat_math_key_secondary_action, it) }
-    TouchPreviewKeySurface(
-        tag = "niroboard_alpha_${key.id}",
+    val currentTap by rememberUpdatedState(onTap)
+    val currentLongTap by rememberUpdatedState(onLongTap)
+    val entry = remember(key.id) { GridKeyEntry() }
+    entry.primary = key.label
+    entry.secondary = key.secondary
+    entry.onTap = { currentTap() }
+    entry.onLongTap = if (key.secondary != null) ({ currentLongTap() }) else null
+    keyEntries[key.id] = rowIndex to entry
+    DisposableEffect(key.id) {
+        onDispose { keyEntries.remove(key.id) }
+    }
+
+    GridKeyCap(
         primaryLabel = key.label,
         secondaryHint = key.secondary,
-        secondaryActionDesc = secondaryActionDesc,
-        fontSize = if (compact) 11.5.sp else 13.sp,
+        fontSize = if (compact || rawFontScale > 1.15f) 11.5.sp else 13.sp,
         heightDp = heightDp,
-        enabled = enabled,
-        modifier = modifier,
-        onPreviewChange = onPreviewChange,
-        onTap = onTap,
-        onLongTap = if (key.secondary != null) onLongTap else null,
+        highlighted = pressed && enabled,
+        secondaryHintColor = Color(0xFF9BA5AE),
+        cornerRadiusDp = 7.dp,
+        outerPaddingDp = 1.dp,
+        normalBorderColor = KeyBorderAlpha,
+        modifier =
+            modifier
+                .testTag("niroboard_alpha_${key.id}")
+                .onGloballyPositioned { entry.boundsInRoot = it.boundsInRoot() }
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = key.label
+                    if (!enabled) {
+                        disabled()
+                    } else {
+                        onClick {
+                            currentTap()
+                            true
+                        }
+                        if (key.secondary != null) {
+                            onLongClick(label = secondaryActionDesc) {
+                                currentLongTap()
+                                true
+                            }
+                        }
+                    }
+                },
     )
 }
 
@@ -3102,46 +4223,380 @@ private fun opticalYOffsetDp(symbol: String): Dp =
         else -> 0.dp
     }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UtilityKey(
-    symbol: String,
+private fun UndoRedoUtilityKey(
     desc: String,
+    redoDesc: String,
     tag: String,
     heightDp: Dp,
+    canUndo: Boolean,
+    canRedo: Boolean,
     modifier: Modifier = Modifier,
-    cornerRadiusDp: Dp = heightDp / 2,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
 ) {
+    val enabled = canUndo || canRedo
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val highlighted = pressed && enabled
-    val shape = RoundedCornerShape(cornerRadiusDp)
+    val shape = RoundedCornerShape(heightDp / 2)
     Box(
         modifier =
             modifier
                 .testTag(tag)
                 .height(heightDp)
                 .alpha(if (enabled) 1f else 0.35f)
-                .clickable(
+                .combinedClickable(
                     enabled = enabled,
                     interactionSource = interactionSource,
                     indication = null,
                     role = Role.Button,
-                    onClick = onClick,
-                ).semantics { contentDescription = desc }
-                .padding(1.dp)
+                    onClick = { if (canUndo) onUndo() },
+                    onLongClick = if (canRedo) onRedo else null,
+                    onLongClickLabel = if (canRedo) redoDesc else null,
+                ).semantics {
+                    contentDescription = desc
+                    if (canRedo) {
+                        stateDescription = redoDesc
+                    }
+                }.padding(1.dp)
                 .clip(shape)
                 .background(if (highlighted) KeyBgPressed else KeyBgUtility)
                 .border(1.dp, if (highlighted) KeyBorderPressed else KeyBorderUtility, shape),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = symbol,
+            text = "↶",
             style = centeredTextStyle(13.sp, FontWeight.Medium, Color.White),
             maxLines = 1,
-            modifier = Modifier.offset(y = opticalYOffsetDp(symbol)),
         )
+        if (canRedo) {
+            Text(
+                text = "↷",
+                style = centeredTextStyle(7.sp, FontWeight.Bold, Color(0xCC7EE6CC)),
+                maxLines = 1,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = 3.dp, top = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LatexMacroAutocompleteRow(
+    matches: List<LatexMacroEntry>,
+    heightDp: Dp,
+    horizontalPaddingDp: Dp,
+    enabled: Boolean,
+    onSelect: (LatexMacroEntry) -> Unit,
+) {
+    val shape = RoundedCornerShape(heightDp / 2)
+    LazyRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(heightDp)
+                .padding(horizontal = horizontalPaddingDp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(
+            items = matches,
+            key = { "${it.command}_${it.insert}" },
+        ) { entry ->
+            val desc = stringResource(R.string.chat_math_macro_complete, entry.command)
+            val interaction = remember { MutableInteractionSource() }
+            val pressed by interaction.collectIsPressedAsState()
+            Box(
+                modifier =
+                    Modifier
+                        .testTag("niroboard_macro_${entry.command.removePrefix("\\")}")
+                        .height(heightDp)
+                        .padding(vertical = 1.dp)
+                        .clip(shape)
+                        .background(if (pressed && enabled) KeyBgPressed else Color(0xFF0E3A34))
+                        .border(
+                            1.dp,
+                            if (pressed && enabled) KeyBorderPressed else Color(0xFF2D7F6F),
+                            shape,
+                        ).clickable(
+                            enabled = enabled,
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = { onSelect(entry) },
+                        ).semantics { contentDescription = desc }
+                        .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val displayText =
+                    if (entry.label.isNotEmpty() &&
+                        entry.label.length <= 2 &&
+                        entry.label != entry.command.removePrefix("\\")
+                    ) {
+                        "${entry.command} ${entry.label}"
+                    } else {
+                        entry.command
+                    }
+                Text(
+                    text = displayText,
+                    style = centeredTextStyle(10.sp, FontWeight.Bold, Color(0xFF7EE6CC)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EnvActionChip(
+    symbol: String,
+    desc: String,
+    tag: String,
+    heightDp: Dp,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val shape = RoundedCornerShape(heightDp / 2)
+    Box(
+        modifier =
+            modifier
+                .testTag(tag)
+                .widthIn(min = 24.dp)
+                .height(heightDp)
+                .padding(1.dp)
+                .clip(shape)
+                .background(if (pressed && enabled) KeyBgPressed else Color(0xFF14272B))
+                .border(
+                    1.dp,
+                    if (pressed && enabled) KeyBorderPressed else Color(0xFF2D7F6F),
+                    shape,
+                ).clickable(
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                ).semantics { contentDescription = desc }
+                .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = symbol,
+            style = centeredTextStyle(11.sp, FontWeight.Bold, Color(0xFF7EE6CC)),
+            maxLines = 1,
+        )
+    }
+}
+
+private enum class SpaceGestureMode {
+    PENDING,
+    SCRUBBING,
+    NEWLINE,
+}
+
+@Composable
+private fun ScrubbableSpacebarKey(
+    spaceLabel: String,
+    enterLabel: String,
+    scrubHint: String,
+    heightDp: Dp,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onPreviewChange: (PressedKeyPreview?) -> Unit,
+    onSpacePress: () -> Unit,
+    onNewlinePress: () -> Unit,
+    onScrubCaret: (Int) -> Unit,
+    onScrubStart: () -> Unit,
+    onScrubEnd: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val currentSpace by rememberUpdatedState(onSpacePress)
+    val currentNewline by rememberUpdatedState(onNewlinePress)
+    val currentScrub by rememberUpdatedState(onScrubCaret)
+    val currentScrubStart by rememberUpdatedState(onScrubStart)
+    val currentScrubEnd by rememberUpdatedState(onScrubEnd)
+    val currentPreview by rememberUpdatedState(onPreviewChange)
+    val boundsHolder = remember { BoundsHolder() }
+    var pressed by remember(enabled) { mutableStateOf(false) }
+
+    Box(
+        modifier =
+            modifier
+                .testTag("niroboard_alpha_space")
+                .height(heightDp)
+                .onGloballyPositioned { boundsHolder.rect = it.boundsInRoot() }
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (pressed && enabled) KeyBgPressed else KeyBgNormal)
+                .border(
+                    1.dp,
+                    if (pressed && enabled) KeyBorderPressed else KeyBorderNormal,
+                    RoundedCornerShape(999.dp),
+                ).semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    contentDescription = spaceLabel
+                    stateDescription = scrubHint
+                    if (!enabled) {
+                        disabled()
+                    } else {
+                        onClick {
+                            currentSpace()
+                            true
+                        }
+                        onLongClick(label = enterLabel) {
+                            currentNewline()
+                            true
+                        }
+                    }
+                }.pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    val dragSlopPx = with(density) { 8.dp.toPx() }
+                    val stepPx = with(density) { 10.dp.toPx() }
+                    val longPressMs = 420L
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (down.isConsumed) return@awaitEachGesture
+                        down.consume()
+                        pressed = true
+                        var mode = SpaceGestureMode.PENDING
+                        var scrubAccumPx = 0f
+                        var lastX = down.position.x
+                        var lastTimeMs = down.uptimeMillis
+                        var cancelled = true
+                        try {
+                            while (true) {
+                                val event =
+                                    if (mode == SpaceGestureMode.PENDING) {
+                                        val elapsed = lastTimeMs - down.uptimeMillis
+                                        val remainingMs = (longPressMs - elapsed).coerceAtLeast(1L)
+                                        withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+                                    } else {
+                                        awaitPointerEvent()
+                                    }
+                                if (event == null) {
+                                    mode = SpaceGestureMode.NEWLINE
+                                    NiroBoardHaptics.secondary(haptics)
+                                    currentPreview(
+                                        PressedKeyPreview(
+                                            boundsInRoot = boundsHolder.rect,
+                                            primary = "↵",
+                                            secondary = null,
+                                            showingSecondary = true,
+                                        ),
+                                    )
+                                    continue
+                                }
+                                val change =
+                                    event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null || change.isConsumed) break
+                                lastTimeMs = change.uptimeMillis
+                                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                    change.consume()
+                                    cancelled = false
+                                    break
+                                }
+                                val dxTotal = change.position.x - down.position.x
+                                if (mode == SpaceGestureMode.PENDING) {
+                                    if (abs(dxTotal) > dragSlopPx) {
+                                        mode = SpaceGestureMode.SCRUBBING
+                                        currentScrubStart()
+                                        scrubAccumPx = dxTotal
+                                        while (abs(scrubAccumPx) >= stepPx) {
+                                            val dir = if (scrubAccumPx > 0f) 1 else -1
+                                            currentScrub(dir)
+                                            NiroBoardHaptics.scrubStep(haptics)
+                                            scrubAccumPx -= dir * stepPx
+                                        }
+                                    } else if ((lastTimeMs - down.uptimeMillis) >= longPressMs) {
+                                        mode = SpaceGestureMode.NEWLINE
+                                        NiroBoardHaptics.secondary(haptics)
+                                        currentPreview(
+                                            PressedKeyPreview(
+                                                boundsInRoot = boundsHolder.rect,
+                                                primary = "↵",
+                                                secondary = null,
+                                                showingSecondary = true,
+                                            ),
+                                        )
+                                    }
+                                } else if (mode == SpaceGestureMode.SCRUBBING) {
+                                    change.consume()
+                                    scrubAccumPx += (change.position.x - lastX)
+                                    while (abs(scrubAccumPx) >= stepPx) {
+                                        val dir = if (scrubAccumPx > 0f) 1 else -1
+                                        currentScrub(dir)
+                                        NiroBoardHaptics.scrubStep(haptics)
+                                        scrubAccumPx -= dir * stepPx
+                                    }
+                                }
+                                lastX = change.position.x
+                            }
+                        } finally {
+                            pressed = false
+                            currentPreview(null)
+                            if (mode == SpaceGestureMode.SCRUBBING) {
+                                currentScrubEnd()
+                            }
+                            if (!cancelled) {
+                                when (mode) {
+                                    SpaceGestureMode.PENDING -> currentSpace()
+                                    SpaceGestureMode.NEWLINE -> currentNewline()
+                                    SpaceGestureMode.SCRUBBING -> Unit
+                                }
+                            }
+                        }
+                    }
+                },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier =
+                Modifier
+                    .width(18.dp)
+                    .height(6.dp),
+        ) {
+            val stroke = 1.6.dp.toPx()
+            val halfStroke = stroke * 0.5f
+            val path =
+                Path().apply {
+                    moveTo(halfStroke, 0f)
+                    lineTo(halfStroke, size.height - halfStroke)
+                    lineTo(size.width - halfStroke, size.height - halfStroke)
+                    lineTo(size.width - halfStroke, 0f)
+                }
+            drawPath(
+                path = path,
+                color = Color(0xFFD0D8E2),
+                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+    }
+}
+
+private suspend fun AwaitPointerEventScope.awaitReleaseOrSlop(
+    pointerId: PointerId,
+    downPos: Offset,
+    slopPx: Float,
+): Boolean {
+    while (true) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
+        if (change == null || change.isConsumed) return false
+        if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+            change.consume()
+            return true
+        }
+        if ((change.position - downPos).getDistance() > slopPx) {
+            return false
+        }
     }
 }
 
@@ -3156,9 +4611,14 @@ private fun RepeatableUtilityKey(
     enabled: Boolean = true,
     onAction: () -> Unit,
     onRepeatStep: ((repeatIndex: Int) -> Long)? = null,
+    onRepeatGestureStart: () -> Unit = {},
+    onRepeatGestureEnd: () -> Unit = {},
 ) {
+    val density = LocalDensity.current
     val currentAction by rememberUpdatedState(onAction)
     val currentRepeatStep by rememberUpdatedState(onRepeatStep)
+    val currentGestureStart by rememberUpdatedState(onRepeatGestureStart)
+    val currentGestureEnd by rememberUpdatedState(onRepeatGestureEnd)
     val currentEnabled by rememberUpdatedState(enabled)
     var pressed by remember(enabled) { mutableStateOf(false) }
     val highlighted = pressed && enabled
@@ -3182,31 +4642,45 @@ private fun RepeatableUtilityKey(
                     }
                 }.pointerInput(enabled) {
                     if (!enabled) return@pointerInput
-                    detectTapGestures(
-                        onPress = {
-                            pressed = true
-                            try {
-                                val releasedEarly = withTimeoutOrNull(360L) { tryAwaitRelease() }
-                                if (releasedEarly != null) {
-                                    if (releasedEarly && currentEnabled) currentAction()
-                                    return@detectTapGestures
+                    val slopPx = maxOf(viewConfiguration.touchSlop, with(density) { 20.dp.toPx() })
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = true)
+                        if (down.isConsumed) return@awaitEachGesture
+                        down.consume()
+                        pressed = true
+                        var repeatStarted = false
+                        try {
+                            val releasedEarly =
+                                withTimeoutOrNull(360L) {
+                                    awaitReleaseOrSlop(down.id, down.position, slopPx)
                                 }
-                                var repeatIndex = 0
-                                while (currentEnabled) {
-                                    val delayMs =
-                                        currentRepeatStep?.invoke(repeatIndex) ?: run {
-                                            currentAction()
-                                            65L
-                                        }
-                                    repeatIndex++
-                                    val released = withTimeoutOrNull(delayMs) { tryAwaitRelease() }
-                                    if (released != null) break
-                                }
-                            } finally {
-                                pressed = false
+                            if (releasedEarly != null) {
+                                if (releasedEarly && currentEnabled) currentAction()
+                                return@awaitEachGesture
                             }
-                        },
-                    )
+                            repeatStarted = true
+                            currentGestureStart()
+                            var repeatIndex = 0
+                            while (currentEnabled) {
+                                val delayMs =
+                                    currentRepeatStep?.invoke(repeatIndex) ?: run {
+                                        currentAction()
+                                        65L
+                                    }
+                                repeatIndex++
+                                val releasedOrMoved =
+                                    withTimeoutOrNull(delayMs) {
+                                        awaitReleaseOrSlop(down.id, down.position, slopPx)
+                                    }
+                                if (releasedOrMoved != null) break
+                            }
+                        } finally {
+                            pressed = false
+                            if (repeatStarted) {
+                                currentGestureEnd()
+                            }
+                        }
+                    }
                 }.padding(1.dp)
                 .clip(shape)
                 .background(if (highlighted) KeyBgPressed else KeyBgUtility)
@@ -3222,14 +4696,196 @@ private fun RepeatableUtilityKey(
     }
 }
 
+private fun moveWordLeft(value: TextFieldValue): TextFieldValue {
+    val text = value.text
+    val pos = value.selection.min.coerceIn(0, text.length)
+    if (pos <= 0) return TextFieldValue(text, TextRange(0))
+    val bi = BreakIterator.getWordInstance()
+    bi.setText(text)
+    var target = bi.preceding(pos)
+    while (target != BreakIterator.DONE && target > 0 && text.substring(target, pos).isBlank()) {
+        val prev = bi.preceding(target)
+        if (prev == BreakIterator.DONE) break
+        target = prev
+    }
+    val resolved = if (target == BreakIterator.DONE) 0 else target.coerceIn(0, text.length)
+    return TextFieldValue(text, TextRange(resolved))
+}
+
+private fun moveWordRight(value: TextFieldValue): TextFieldValue {
+    val text = value.text
+    val pos = value.selection.max.coerceIn(0, text.length)
+    if (pos >= text.length) return TextFieldValue(text, TextRange(text.length))
+    val bi = BreakIterator.getWordInstance()
+    bi.setText(text)
+    var prevEnd = pos
+    var target = bi.following(pos)
+    while (target != BreakIterator.DONE && target < text.length && text.substring(prevEnd, target).isBlank()) {
+        prevEnd = target
+        val next = bi.following(target)
+        if (next == BreakIterator.DONE) break
+        target = next
+    }
+    val resolved = if (target == BreakIterator.DONE) text.length else target.coerceIn(0, text.length)
+    return TextFieldValue(text, TextRange(resolved))
+}
+
+private fun splitGraphemeDisplayTokens(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    val tokens = ArrayList<String>(text.length)
+    val bi = BreakIterator.getCharacterInstance()
+    bi.setText(text)
+    var start = bi.first()
+    var end = bi.next()
+    while (end != BreakIterator.DONE) {
+        val raw = text.substring(start, end)
+        tokens += if (raw == "\n" || raw == "\r" || raw == "\r\n") "↵" else raw
+        start = end
+        end = bi.next()
+    }
+    return tokens
+}
+
+private fun computePixelPreviewWindow(
+    text: String,
+    caret: Int,
+    innerWidthPx: Float,
+    textMeasurer: TextMeasurer,
+    monoStyle: TextStyle,
+): PreviewWindow {
+    if (text.isEmpty()) {
+        return PreviewWindow(prefixEllipsis = false, beforeCaret = "", afterCaret = "", suffixEllipsis = false)
+    }
+    val bi = BreakIterator.getCharacterInstance()
+    bi.setText(text)
+    var safeCaret = caret.coerceIn(0, text.length)
+    if (safeCaret > 0 && safeCaret < text.length && !bi.isBoundary(safeCaret)) {
+        val prev = bi.preceding(safeCaret)
+        if (prev != BreakIterator.DONE) safeCaret = prev
+    }
+
+    var winStart = (safeCaret - 128).coerceAtLeast(0)
+    if (winStart > 0 && !bi.isBoundary(winStart)) {
+        val next = bi.following(winStart)
+        if (next != BreakIterator.DONE && next <= safeCaret) winStart = next
+    }
+    var winEnd = (safeCaret + 128).coerceAtMost(text.length)
+    if (winEnd < text.length && !bi.isBoundary(winEnd)) {
+        val prev = bi.preceding(winEnd)
+        if (prev != BreakIterator.DONE && prev >= safeCaret) winEnd = prev
+    }
+
+    val hasMoreBefore = winStart > 0
+    val hasMoreAfter = winEnd < text.length
+    val beforeTokens = splitGraphemeDisplayTokens(text.substring(winStart, safeCaret))
+    val afterTokens = splitGraphemeDisplayTokens(text.substring(safeCaret, winEnd))
+
+    fun buildCandidate(
+        leftCount: Int,
+        rightCount: Int,
+        prefixEllipsis: Boolean,
+        suffixEllipsis: Boolean,
+    ): String {
+        val sb = StringBuilder(leftCount + rightCount + 3)
+        if (prefixEllipsis) sb.append('…')
+        val leftStart = (beforeTokens.size - leftCount).coerceAtLeast(0)
+        for (i in leftStart until beforeTokens.size) sb.append(beforeTokens[i])
+        sb.append('|')
+        for (i in 0 until rightCount.coerceAtMost(afterTokens.size)) sb.append(afterTokens[i])
+        if (suffixEllipsis) sb.append('…')
+        return sb.toString()
+    }
+
+    fun fits(
+        leftCount: Int,
+        rightCount: Int,
+        prefixEllipsis: Boolean,
+        suffixEllipsis: Boolean,
+    ): Boolean {
+        val candidate = buildCandidate(leftCount, rightCount, prefixEllipsis, suffixEllipsis)
+        return textMeasurer
+            .measure(candidate, monoStyle)
+            .size.width
+            .toFloat() <= innerWidthPx
+    }
+
+    if (!hasMoreBefore && !hasMoreAfter && fits(beforeTokens.size, afterTokens.size, false, false)) {
+        return PreviewWindow(
+            prefixEllipsis = false,
+            beforeCaret = beforeTokens.joinToString(""),
+            afterCaret = afterTokens.joinToString(""),
+            suffixEllipsis = false,
+        )
+    }
+
+    var leftCount = 0
+    var rightCount = 0
+    var preferLeft = true
+    while (true) {
+        var grew = false
+        val firstLeft = preferLeft
+        for (attempt in 0..1) {
+            val tryLeft = if (attempt == 0) firstLeft else !firstLeft
+            if (tryLeft && leftCount < beforeTokens.size) {
+                val nextLeft = leftCount + 1
+                val needLeft = hasMoreBefore || nextLeft < beforeTokens.size
+                val needRight = hasMoreAfter || rightCount < afterTokens.size
+                if (fits(nextLeft, rightCount, needLeft, needRight)) {
+                    leftCount = nextLeft
+                    grew = true
+                    break
+                }
+            } else if (!tryLeft && rightCount < afterTokens.size) {
+                val nextRight = rightCount + 1
+                val needLeft = hasMoreBefore || leftCount < beforeTokens.size
+                val needRight = hasMoreAfter || nextRight < afterTokens.size
+                if (fits(leftCount, nextRight, needLeft, needRight)) {
+                    rightCount = nextRight
+                    grew = true
+                    break
+                }
+            }
+        }
+        if (!grew) break
+        preferLeft = !preferLeft
+    }
+
+    val finalNeedLeft = hasMoreBefore || leftCount < beforeTokens.size
+    val finalNeedRight = hasMoreAfter || rightCount < afterTokens.size
+    val leftSlice = beforeTokens.takeLast(leftCount).joinToString("")
+    val rightSlice = afterTokens.take(rightCount).joinToString("")
+    return PreviewWindow(
+        prefixEllipsis = finalNeedLeft,
+        beforeCaret = leftSlice,
+        afterCaret = rightSlice,
+        suffixEllipsis = finalNeedRight,
+    )
+}
+
+private fun AnnotatedString.Builder.appendDraftSegment(segment: String) {
+    var start = 0
+    for (i in segment.indices) {
+        if (segment[i] == '↵') {
+            if (i > start) append(segment, start, i)
+            withStyle(SpanStyle(color = Color(0xFF7EE6CC), fontWeight = FontWeight.Medium)) {
+                append("↵")
+            }
+            start = i + 1
+        }
+    }
+    if (start < segment.length) {
+        append(segment, start, segment.length)
+    }
+}
+
 private fun annotatedDraftPreview(win: PreviewWindow): AnnotatedString =
     buildAnnotatedString {
         if (win.prefixEllipsis) {
             withStyle(SpanStyle(color = Color(0xFF7D8794))) { append("…") }
         }
-        append(win.beforeCaret)
+        appendDraftSegment(win.beforeCaret)
         withStyle(SpanStyle(color = Color(0xFF7EE6CC), fontWeight = FontWeight.Bold)) { append("|") }
-        append(win.afterCaret)
+        appendDraftSegment(win.afterCaret)
         if (win.suffixEllipsis) {
             withStyle(SpanStyle(color = Color(0xFF7D8794))) { append("…") }
         }

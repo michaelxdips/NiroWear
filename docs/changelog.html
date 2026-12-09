@@ -84,26 +84,27 @@
           <span class="section-kicker">Release Ledger</span>
           <h1 id="changelog-heading">Every NiroWear release, checksum, and measured change.</h1>
           <p>
-            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.4.2</code>.
+            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.0</code>.
           </p>
         </div>
 
         <div class="filter-toolbar">
           <div class="search-field">
             <label for="release-search">Filter releases by version, feature, SHA-256, or test metric</label>
-            <input id="release-search" type="search" placeholder="Search releases (e.g. Math, NiroBoard, v0.4.2, pairing)" />
+            <input id="release-search" type="search" placeholder="Search releases (e.g. Math, NiroBoard, v0.5.0, pairing)" />
           </div>
 
           <div class="dial-controls" style="justify-content: flex-start;" role="group" aria-label="Filter by release series">
             <button class="chip-btn" type="button" data-series="all" aria-pressed="true">All</button>
             <button class="chip-btn" type="button" data-series="unreleased" aria-pressed="false">Main (Unreleased)</button>
+            <button class="chip-btn" type="button" data-series="0.5" aria-pressed="false">0.5.x</button>
             <button class="chip-btn" type="button" data-series="0.4" aria-pressed="false">0.4.x</button>
             <button class="chip-btn" type="button" data-series="0.3" aria-pressed="false">0.3.x</button>
             <button class="chip-btn" type="button" data-series="0.2" aria-pressed="false">0.2.x</button>
             <button class="chip-btn" type="button" data-series="0.1" aria-pressed="false">0.1.x</button>
           </div>
 
-          <p id="release-count" class="tnum" aria-live="polite">Showing 16 of 16 recorded releases.</p>
+          <p id="release-count" class="tnum" aria-live="polite">Showing 17 of 17 recorded releases.</p>
         </div>
 
         <div id="release-empty" class="empty-state" hidden>
@@ -113,6 +114,23 @@
         </div>
 
         <div class="release-list">
+          <article class="release-card" data-release-item data-series-group="0.5">
+            <div class="release-meta">
+              <h2 class="release-version">0.5.0</h2>
+              <span class="release-date tnum">2026-12-09</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>26</dd></div>
+              <div><dt>Pre-tag APK</dt><dd>4,619,665 B (unsigned)</dd></div>
+              <div><dt>JVM Tests</dt><dd>427 tests / 61 suites (426 passed, 1 skipped)</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li>NiroBoard Next-Gen touch &amp; smart typing: <code>AlphabetGridTouchArbiter</code> (zero dead gaps, <code>-2.dp</code> thumb bias, <code>12.dp</code> edge absorption, slide-to-correct), <code>ScrubbableSpacebarKey</code> cursor scrubbing + newline hold, <code>20.dp</code> repeat slop + word-jump arrows, double-tap Shift Caps Lock, smart punctuation/pairs, and ultra-compact <code>180 dp</code> fitting.</li>
+              <li>STEM workflow engine: Band 2 <code>\macro</code> autocomplete strip, Hold <code>$/TeX</code> quick macro starter, reversible math shorthands with 2-step undo &amp; Redo, matrix/cases <code>[&amp;]</code>/<code>[↵]</code> chips, persisted <code>mathMruIds</code> 5-chip Category Picker row, and expanded JLaTeXMath 0.2.0 + programming symbols.</li>
+              <li>Draft Review &amp; parser hardening: <code>PREVIEW ↔ SOURCE</code> toggle with <code>1:1</code> caret, tap-to-move-caret, and 2-tap <code>Clear?</code> guard, <code>TextMeasurer</code> draft windowing, <code>110 ms</code> composer exit latching, and 5 <code>MathSpanScanner</code> + <code>MathPaletteEditor</code> fixes.</li>
+            </ul>
+          </article>
+
           <article class="release-card" data-release-item data-series-group="0.4">
             <div class="release-meta">
               <h2 class="release-version">0.4.2</h2>

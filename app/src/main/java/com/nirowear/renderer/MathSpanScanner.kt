@@ -50,6 +50,7 @@ internal object MathSpanScanner {
         var fenceOpenStart = 0
         var fenceOpenInfo = ""
         var fenceContentStart = 0
+        var fenceQuoted = false
         var lastDisplayEnd = -1
         var lineStartIdx = 0
         var inTableRow = false
@@ -59,22 +60,35 @@ internal object MathSpanScanner {
                 val endOfLine = findLineEnd(text, i)
                 val nextLineStart = advancePastLineBreak(text, endOfLine)
                 val line = text.substring(i, endOfLine)
+                val strippedLine = stripLeadingQuoteMarkers(line)
+                val hasQuotePrefix = strippedLine.length != line.length
 
                 if (fenceChar != null) {
-                    val closeMatch = FENCE_REGEX.find(line)
+                    // Only fences opened behind a blockquote strip `>` when matching their closer;
+                    // a top-level fence treats `> ``` ` as literal body text per CommonMark.
+                    val closeLine = if (fenceQuoted) strippedLine else line
+                    val closeMatch = FENCE_REGEX.find(closeLine)
                     if (closeMatch != null) {
                         val run = closeMatch.groupValues[1]
                         if (run.first() == fenceChar &&
                             run.length >= fenceLen &&
                             closeMatch.groupValues[2].isBlank()
                         ) {
+                            val bodyBounds =
+                                if (fenceQuoted) {
+                                    extractSingleLineQuotedFenceBodyBounds(text, fenceContentStart, i)
+                                } else {
+                                    fenceContentStart to i
+                                }
                             val innerBounds =
-                                extractPromotableFenceOffsets(
-                                    info = fenceOpenInfo,
-                                    text = text,
-                                    bodyStart = fenceContentStart,
-                                    bodyEnd = i,
-                                )
+                                bodyBounds?.let { (start, end) ->
+                                    extractPromotableFenceOffsets(
+                                        info = fenceOpenInfo,
+                                        text = text,
+                                        bodyStart = start,
+                                        bodyEnd = end,
+                                    )
+                                }
                             if (innerBounds != null) {
                                 spans +=
                                     MathSpan(
@@ -89,6 +103,7 @@ internal object MathSpanScanner {
                             fenceChar = null
                             fenceLen = 0
                             fenceOpenInfo = ""
+                            fenceQuoted = false
                         }
                     }
                     i = nextLineStart
@@ -97,7 +112,7 @@ internal object MathSpanScanner {
                 }
 
                 val openFence =
-                    FENCE_REGEX.find(line)?.takeIf { match ->
+                    FENCE_REGEX.find(strippedLine)?.takeIf { match ->
                         val run = match.groupValues[1]
                         run[0] == '~' || !match.groupValues[2].contains('`')
                     }
@@ -108,19 +123,20 @@ internal object MathSpanScanner {
                     fenceOpenStart = i
                     fenceOpenInfo = openFence.groupValues[2]
                     fenceContentStart = nextLineStart
+                    fenceQuoted = hasQuotePrefix
                     i = nextLineStart
                     lineStartIdx = nextLineStart
                     continue
                 }
 
-                val leadSpaces = leadingSpaces(line)
-                if (leadSpaces >= 4 || line.startsWith('\t')) {
+                val leadSpaces = leadingSpaces(strippedLine)
+                if (leadSpaces >= 4 || strippedLine.startsWith('\t')) {
                     i = nextLineStart
                     lineStartIdx = nextLineStart
                     continue
                 }
 
-                inTableRow = isTableRow(line)
+                inTableRow = isTableRow(strippedLine)
             }
 
             val ch = text[i]
@@ -142,7 +158,11 @@ internal object MathSpanScanner {
                 val closeEnd = findClosingBackticks(text, i + tickLen, tickLen)
                 if (closeEnd >= 0) {
                     i = closeEnd
-                    lineStartIdx = startOfCurrentLine(text, i)
+                    val newLineStart = startOfCurrentLine(text, i)
+                    if (newLineStart != lineStartIdx) {
+                        lineStartIdx = newLineStart
+                        inTableRow = refreshTableRow(text, i, lineStartIdx)
+                    }
                     continue
                 }
                 i += tickLen
@@ -224,29 +244,34 @@ internal object MathSpanScanner {
                                     lastDisplayEnd = closeIdx + 2
                                 }
                                 i = closeIdx + 2
-                                lineStartIdx = startOfCurrentLine(text, i)
-                                if (i > lineStartIdx) {
-                                    val rowLine = text.substring(lineStartIdx, findLineEnd(text, lineStartIdx))
-                                    inTableRow = isTableRow(rowLine)
+                                val newLineStart = startOfCurrentLine(text, i)
+                                if (newLineStart != lineStartIdx) {
+                                    lineStartIdx = newLineStart
+                                    inTableRow = refreshTableRow(text, i, lineStartIdx)
                                 }
                                 continue
                             }
                         } else if (inTableRow) {
                             val contentStart = i + 2
                             val lineEnd = findLineEnd(text, i)
-                            val closeIdx = findInlineClosingSameLine(text, "\\]", contentStart, lineEnd)
-                            if (closeIdx >= 0 && text.substring(contentStart, closeIdx).isNotBlank()) {
-                                spans +=
-                                    MathSpan(
-                                        outerStart = i,
-                                        innerStart = contentStart,
-                                        innerEnd = closeIdx,
-                                        outerEnd = closeIdx + 2,
-                                        kind = MathDelimKind.PAREN,
-                                        closed = true,
-                                    )
-                                i = closeIdx + 2
-                                continue
+                            val searchEnd = minOf(lineEnd, contentStart + MAX_INLINE_MATH_SCAN + 1)
+                            val closeIdx = findInlineClosingSameLine(text, "\\]", contentStart, searchEnd)
+                            if (closeIdx >= 0 && closeIdx - contentStart < MAX_INLINE_MATH_SCAN) {
+                                val raw = text.substring(contentStart, closeIdx)
+                                val activeEmpty = editingCaret != null && editingCaret in contentStart..closeIdx
+                                if (raw.isNotBlank() || activeEmpty) {
+                                    spans +=
+                                        MathSpan(
+                                            outerStart = i,
+                                            innerStart = contentStart,
+                                            innerEnd = closeIdx,
+                                            outerEnd = closeIdx + 2,
+                                            kind = MathDelimKind.PAREN,
+                                            closed = true,
+                                        )
+                                    i = closeIdx + 2
+                                    continue
+                                }
                             }
                         }
                         i += 2
@@ -275,10 +300,10 @@ internal object MathSpanScanner {
                                     )
                                 lastDisplayEnd = closeEnd
                                 i = closeEnd
-                                lineStartIdx = startOfCurrentLine(text, i)
-                                if (i > lineStartIdx) {
-                                    inTableRow =
-                                        isTableRow(text.substring(lineStartIdx, findLineEnd(text, lineStartIdx)))
+                                val newLineStart = startOfCurrentLine(text, i)
+                                if (newLineStart != lineStartIdx) {
+                                    lineStartIdx = newLineStart
+                                    inTableRow = refreshTableRow(text, i, lineStartIdx)
                                 }
                                 continue
                             } else if (editingCaret != null && editingCaret in i..text.length) {
@@ -351,28 +376,43 @@ internal object MathSpanScanner {
                                 lastDisplayEnd = closeIdx + 2
                             }
                             i = closeIdx + 2
-                            lineStartIdx = startOfCurrentLine(text, i)
-                            if (i > lineStartIdx) {
-                                inTableRow = isTableRow(text.substring(lineStartIdx, findLineEnd(text, lineStartIdx)))
+                            val newLineStart = startOfCurrentLine(text, i)
+                            if (newLineStart != lineStartIdx) {
+                                lineStartIdx = newLineStart
+                                inTableRow = refreshTableRow(text, i, lineStartIdx)
                             }
                             continue
                         }
-                    } else if (inTableRow && !hasThirdDollar && !prevIsDollar) {
+                    } else if (
+                        (inTableRow && !hasThirdDollar && !prevIsDollar) ||
+                        (
+                            inTableRow &&
+                                !prevIsDollar &&
+                                editingCaret == i + 2 &&
+                                text.startsWith("$$", i + 2) &&
+                                text.getOrNull(i + 4) != '$'
+                        )
+                    ) {
                         val contentStart = i + 2
                         val lineEnd = findLineEnd(text, i)
-                        val closeIdx = findInlineClosingSameLine(text, "$$", contentStart, lineEnd)
-                        if (closeIdx >= 0 && text.substring(contentStart, closeIdx).isNotBlank()) {
-                            spans +=
-                                MathSpan(
-                                    outerStart = i,
-                                    innerStart = contentStart,
-                                    innerEnd = closeIdx,
-                                    outerEnd = closeIdx + 2,
-                                    kind = MathDelimKind.PAREN,
-                                    closed = true,
-                                )
-                            i = closeIdx + 2
-                            continue
+                        val searchEnd = minOf(lineEnd, contentStart + MAX_INLINE_MATH_SCAN + 1)
+                        val closeIdx = findInlineClosingSameLine(text, "$$", contentStart, searchEnd)
+                        if (closeIdx >= 0 && closeIdx - contentStart < MAX_INLINE_MATH_SCAN) {
+                            val raw = text.substring(contentStart, closeIdx)
+                            val activeEmpty = editingCaret != null && editingCaret in contentStart..closeIdx
+                            if (raw.isNotBlank() || activeEmpty) {
+                                spans +=
+                                    MathSpan(
+                                        outerStart = i,
+                                        innerStart = contentStart,
+                                        innerEnd = closeIdx,
+                                        outerEnd = closeIdx + 2,
+                                        kind = MathDelimKind.PAREN,
+                                        closed = true,
+                                    )
+                                i = closeIdx + 2
+                                continue
+                            }
                         }
                     }
                     // Empty `$|$` fallback when no matching `$$` exists.
@@ -394,8 +434,9 @@ internal object MathSpanScanner {
                     continue
                 }
 
-                // Single `$`: reject if followed by whitespace (`$ x$`).
-                if (i + 1 >= text.length || text[i + 1].isWhitespace()) {
+                // Single `$`: reject leading whitespace (`$ x$`) unless actively editing `$ |$` / `$ x|$`.
+                val startsWithWhitespace = i + 1 < text.length && text[i + 1].isWhitespace()
+                if (i + 1 >= text.length || (startsWithWhitespace && (editingCaret == null || editingCaret <= i))) {
                     i += 1
                     continue
                 }
@@ -413,16 +454,33 @@ internal object MathSpanScanner {
                         val nextAfterClose = text.getOrNull(j + 1)
                         val validCloseFollower = nextAfterClose == null || !nextAfterClose.isDigit()
                         val currencyOpenSep = isCurrencyOpenSpan(raw)
+                        val activeCaretInSpan = editingCaret != null && editingCaret in contentStart..j
+                        val activeEmptySpace =
+                            startsWithWhitespace &&
+                                raw.isBlank() &&
+                                activeCaretInSpan &&
+                                isValidEditingSpaceCloseFollower(nextAfterClose)
+                        val leadingSpaceOk =
+                            !startsWithWhitespace ||
+                                (activeCaretInSpan && isValidEditingSpaceCloseFollower(nextAfterClose))
                         val trailingSpaceOk =
-                            raw.isNotEmpty() &&
+                            activeEmptySpace ||
                                 (
-                                    !raw.last().isWhitespace() ||
+                                    raw.isNotEmpty() &&
                                         (
-                                            editingCaret == j &&
-                                                (nextAfterClose == null || nextAfterClose.isWhitespace())
+                                            !raw.last().isWhitespace() ||
+                                                (
+                                                    editingCaret == j &&
+                                                        isValidEditingSpaceCloseFollower(nextAfterClose)
+                                                )
                                         )
                                 )
-                        if (raw.isNotBlank() && validCloseFollower && !currencyOpenSep && trailingSpaceOk) {
+                        if ((raw.isNotBlank() || activeEmptySpace) &&
+                            validCloseFollower &&
+                            !currencyOpenSep &&
+                            leadingSpaceOk &&
+                            trailingSpaceOk
+                        ) {
                             spans +=
                                 MathSpan(
                                     outerStart = i,
@@ -592,6 +650,57 @@ internal object MathSpanScanner {
         var count = 0
         while (count < line.length && line[count] == ' ') count++
         return count
+    }
+
+    private fun isValidEditingSpaceCloseFollower(next: Char?): Boolean =
+        next == null || next.isWhitespace() || next in ",.;:!?)]}\"'"
+
+    private fun refreshTableRow(
+        text: String,
+        pos: Int,
+        newLineStart: Int,
+    ): Boolean {
+        if (pos <= newLineStart) return false
+        val lineEnd = findLineEnd(text, newLineStart)
+        val fullLine = stripLeadingQuoteMarkers(text.substring(newLineStart, lineEnd))
+        val lead = leadingSpaces(fullLine)
+        if (lead < fullLine.length && fullLine[lead] == '|') return true
+        if (pos >= lineEnd) return false
+        return isTableRow(text.substring(pos, lineEnd))
+    }
+
+    private fun stripLeadingQuoteMarkers(line: String): String {
+        var idx = 0
+        while (idx < line.length) {
+            var cursor = idx
+            var spaces = 0
+            while (cursor < line.length && line[cursor] == ' ' && spaces < 3) {
+                cursor++
+                spaces++
+            }
+            if (cursor < line.length && line[cursor] == '>') {
+                idx = if (cursor + 1 < line.length && line[cursor + 1] == ' ') cursor + 2 else cursor + 1
+            } else {
+                break
+            }
+        }
+        return if (idx == 0) line else line.substring(idx)
+    }
+
+    private fun extractSingleLineQuotedFenceBodyBounds(
+        text: String,
+        bodyStart: Int,
+        bodyEnd: Int,
+    ): Pair<Int, Int>? {
+        if (bodyStart >= bodyEnd) return null
+        val body = text.substring(bodyStart, bodyEnd)
+        val stripped = stripLeadingQuoteMarkers(body)
+        val trimmedLine = stripped.trimEnd('\r', '\n')
+        return if (!trimmedLine.contains('\n') && !trimmedLine.contains('\r')) {
+            (bodyStart + (body.length - stripped.length)) to bodyEnd
+        } else {
+            null
+        }
     }
 
     internal val BARE_MATH_ENVS =

@@ -3,6 +3,18 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.5.0` pre-tag host, API 34 EN/ID emulator, R8 smoke & visual baseline (2026-12-09)
+
+- **Host release gate (`versionCode 26`, `versionName 0.5.0`, `app-release-unsigned.apk` = `4,619,665 B`)**:
+  - `:app:ktlintCheck`: **0** violations; `:app:lintDebug`: **0** errors / **0** source warnings (`GradleDependency:5`, `0` `UnusedResources`).
+  - `:app:testDebugUnitTest --rerun-tasks`: **427** tests across **61** suites (**426** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest.streamsFromConfiguredEndpoint`); EN/`in-ID` string parity **451** / **451**.
+  - `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, & `:app:assembleRelease`: **passed** (`assets/dexopt/baseline.prof = 8,565 B`, `baseline.profm = 1,043 B`, `mapping.txt = 49,361,488 B`, `RENDER_TORTURE_FIXTURE.md` absent, `allowBackup=false`, `com.google.android.wearable` `required=false`, non-debuggable).
+- **Disposable API 34 (`sdk_gwear_x86_64`, `466×466 @ 320 dpi`, SwiftShader)**:
+  - **Post-final-edit NiroBoard & JLaTeXMath batch (`en-US`)**: **22/22** passed (`NativeMathTest` `3/3` including all-catalog JLaTeXMath sweep, `NiroBoardComposeTest` `15/15`, `NiroBoardMainActivityComposeTest` `3/3`, `MathPaletteUiTest` `1/1`; `50.452s`).
+  - **Post-final-edit Indonesian locale (`id-ID`)**: **1/1** passed (`MathPaletteUiTest`; `14.006s`).
+  - **Full `androidTest` suite (`HostDrivenGate` excluded, immediately prior to final `DraftReviewOverlay` `paneTitle` tweak)**: **110/110** passed (`1,334.431s`).
+  - **R8 release smoke & visual check (`en-US`)**: locally signed smoke APK launched `COLD 797 ms` (`WaitTime 798 ms`), walked Menu, `Math keyboard`, Alphabet, `?123`, `\macro` autocomplete, Category Picker MRU Row 3, Matrix `[&]`/`[↵]` Band 2, and `DraftReviewOverlay` `Source` / `Clear?`, inspecting 7 bezel PNGs with **0** `AndroidRuntime:E` / `FATAL EXCEPTION`. (Physical Xiaomi Watch 2 `192.168.8.18:5555` was unreachable/offline during this session.)
+
 ## Release `v0.4.2` pre-tag host, API 34 EN/ID emulator, R8 smoke & Watch 2 preview baseline (2026-12-06)
 
 - **Host release gate (`versionCode 25`, `versionName 0.4.2`, `app-release-unsigned.apk` = `4,484,137 B`)**:

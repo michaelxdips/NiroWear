@@ -1,13 +1,16 @@
 package com.nirowear.ui
 
+import androidx.compose.ui.unit.Density
 import com.nirowear.chat.computeAlphabetBoardMetrics
 import com.nirowear.chat.computeMathPaletteMetrics
+import com.nirowear.data.ReaderTextSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class WatchMetricsTest {
     private val roundDiameters = listOf(192, 208, 225, 233, 240, 256)
@@ -265,5 +268,140 @@ class WatchMetricsTest {
         assertNotNull(midThumb)
         assertEquals(0.3f, midThumb!!.first, 0.001f)
         assertEquals(0.4f, midThumb.second, 0.001f)
+    }
+
+    @Test
+    fun alphabetAndMathPaletteFit180DpRound233Dp240DpSquareAndHighFontScale() {
+        // 1. Round 180 dp (small/low-density 384x384 class): 5-band height <= 180 dp, keyHeight >= 22 dp.
+        val round180 = computeWatchMetrics(widthDp = 180, heightDp = 180, isRound = true)
+        assertTrue(round180.compactChrome)
+        val alpha180 = computeAlphabetBoardMetrics(round180)
+        assertTrue(
+            "180 dp alpha keyHeightDp (${alpha180.keyHeightDp.value}) < 22 dp",
+            alpha180.keyHeightDp.value >= 22f,
+        )
+        val alpha180Total =
+            alpha180.topInsetDp.value +
+                alpha180.band1HeightDp.value +
+                alpha180.utilityHeightDp.value +
+                alpha180.keyHeightDp.value * 3f +
+                alpha180.actionHeightDp.value +
+                alpha180.bottomInsetDp.value +
+                alpha180.rowGapDp.value * 5f
+        assertTrue("180 dp alpha total height ($alpha180Total) > 180 dp", alpha180Total <= 180f)
+
+        val alpha180TopChord = chordWidthDp(180f, alpha180.topInsetDp.value)
+        assertTrue(180f - alpha180.topHorizontalDp.value * 2f <= alpha180TopChord)
+        val alpha180UtilY = alpha180.topInsetDp.value + alpha180.band1HeightDp.value + alpha180.rowGapDp.value
+        assertTrue(180f - alpha180.utilityHorizontalDp.value * 2f <= chordWidthDp(180f, alpha180UtilY))
+        val alpha180Row1Y = alpha180UtilY + alpha180.utilityHeightDp.value + alpha180.rowGapDp.value
+        assertTrue(180f - alpha180.row1HorizontalDp.value * 2f <= chordWidthDp(180f, alpha180Row1Y))
+        val alpha180Row2Y = alpha180Row1Y + alpha180.keyHeightDp.value + alpha180.rowGapDp.value
+        assertTrue(180f - alpha180.row2HorizontalDp.value * 2f <= chordWidthDp(180f, alpha180Row2Y))
+        val alpha180Row3FromBottom =
+            alpha180.bottomInsetDp.value + alpha180.actionHeightDp.value + alpha180.rowGapDp.value
+        assertTrue(180f - alpha180.row3HorizontalDp.value * 2f <= chordWidthDp(180f, alpha180Row3FromBottom))
+        val alpha180BottomChord = chordWidthDp(180f, alpha180.bottomInsetDp.value)
+        assertTrue(alpha180.actionMaxWidthDp.value <= alpha180BottomChord)
+        val alpha180ActionMin =
+            alpha180.sigmaWidthDp.value +
+                alpha180.spaceMinWidthDp.value +
+                alpha180.sendMinWidthDp.value +
+                alpha180.actionGapDp.value * 2f
+        assertTrue(alpha180ActionMin <= alpha180BottomChord)
+
+        val math180 = computeMathPaletteMetrics(round180)
+        assertEquals(2, math180.visibleGridRows)
+        assertTrue(math180.keyHeightDp.value >= 24f)
+        val math180Total =
+            math180.topInsetDp.value +
+                math180.band1HeightDp.value +
+                math180.band2HeightDp.value +
+                math180.gridHeightDp.value +
+                math180.utilityHeightDp.value +
+                math180.actionHeightDp.value +
+                math180.bottomInsetDp.value +
+                math180.bandGapDp.value * 4f
+        assertTrue("180 dp math total height ($math180Total) > 180 dp", math180Total <= 180f)
+        assertTrue(180f - math180.topHorizontalDp.value * 2f <= chordWidthDp(180f, math180.topInsetDp.value))
+        assertTrue(math180.actionMaxWidthDp.value <= chordWidthDp(180f, math180.bottomInsetDp.value))
+
+        // 2. Round 233 dp (466x466 @ 320 dpi, Xiaomi Watch 2) & Round 240 dp (480x480 @ 320 dpi)
+        val dp466At320 = (466f / (320f / 160f)).roundToInt()
+        val dp480At320 = (480f / (320f / 160f)).roundToInt()
+        assertEquals(233, dp466At320)
+        assertEquals(240, dp480At320)
+        for (d in listOf(dp466At320, dp480At320)) {
+            val m = computeWatchMetrics(widthDp = d, heightDp = d, isRound = true)
+            assertFalse(m.compactChrome)
+            val a = computeAlphabetBoardMetrics(m)
+            val p = computeMathPaletteMetrics(m)
+            assertEquals(3, p.visibleGridRows)
+            assertTrue(a.keyHeightDp.value >= 32f)
+            val aTotal =
+                a.topInsetDp.value +
+                    a.band1HeightDp.value +
+                    a.utilityHeightDp.value +
+                    a.keyHeightDp.value * 3f +
+                    a.actionHeightDp.value +
+                    a.bottomInsetDp.value +
+                    a.rowGapDp.value * 5f
+            val pTotal =
+                p.topInsetDp.value +
+                    p.band1HeightDp.value +
+                    p.band2HeightDp.value +
+                    p.gridHeightDp.value +
+                    p.utilityHeightDp.value +
+                    p.actionHeightDp.value +
+                    p.bottomInsetDp.value +
+                    p.bandGapDp.value * 4f
+            assertTrue("Alpha total ($aTotal) > ${d}dp", aTotal <= d.toFloat())
+            assertTrue("Math total ($pTotal) > ${d}dp", pTotal <= d.toFloat())
+        }
+
+        // 3. Square watches (227x227 and 180x180)
+        for ((w, h, expectedMathRows) in listOf(Triple(227, 227, 3), Triple(180, 180, 2))) {
+            val sq = computeWatchMetrics(widthDp = w, heightDp = h, isRound = false)
+            assertFalse(sq.isRound)
+            val a = computeAlphabetBoardMetrics(sq)
+            val p = computeMathPaletteMetrics(sq)
+            assertEquals(expectedMathRows, p.visibleGridRows)
+            assertTrue(a.keyHeightDp.value >= 22f)
+            assertTrue(p.keyHeightDp.value >= 24f)
+            assertTrue(a.actionMaxWidthDp.value <= w.toFloat())
+            assertTrue(p.actionMaxWidthDp.value <= w.toFloat())
+            val aTotal =
+                a.topInsetDp.value +
+                    a.band1HeightDp.value +
+                    a.utilityHeightDp.value +
+                    a.keyHeightDp.value * 3f +
+                    a.actionHeightDp.value +
+                    a.bottomInsetDp.value +
+                    a.rowGapDp.value * 5f
+            val pTotal =
+                p.topInsetDp.value +
+                    p.band1HeightDp.value +
+                    p.band2HeightDp.value +
+                    p.gridHeightDp.value +
+                    p.utilityHeightDp.value +
+                    p.actionHeightDp.value +
+                    p.bottomInsetDp.value +
+                    p.bandGapDp.value * 4f
+            assertTrue("Square ${w}x$h alpha total ($aTotal) > $h", aTotal <= h.toFloat())
+            assertTrue("Square ${w}x$h math total ($pTotal) > $h", pTotal <= h.toFloat())
+        }
+
+        // 4. High fontScale = 1.5f: dp board layout geometry remains bounded while keycap fontScale is capped.
+        val largeFontDensity = Density(density = 2.0f, fontScale = 1.5f)
+        assertEquals(1.15f, largeFontDensity.fontScale.coerceAtMost(1.15f), 0.0001f)
+        assertEquals(1.15f, ReaderTextSize.LARGE.scale, 0.0001f)
+        val dpUnderHighFontScale = (384f / largeFontDensity.density).roundToInt()
+        assertEquals(192, dpUnderHighFontScale)
+        val metricsHighFont =
+            computeWatchMetrics(widthDp = dpUnderHighFontScale, heightDp = dpUnderHighFontScale, isRound = true)
+        val alphaHighFont = computeAlphabetBoardMetrics(metricsHighFont)
+        val mathHighFont = computeMathPaletteMetrics(metricsHighFont)
+        assertTrue(alphaHighFont.keyHeightDp.value >= 26f)
+        assertEquals(2, mathHighFont.visibleGridRows)
     }
 }

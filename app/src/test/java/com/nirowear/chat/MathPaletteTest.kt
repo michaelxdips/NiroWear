@@ -2,6 +2,9 @@ package com.nirowear.chat
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.nirowear.data.MAX_MATH_MRU_STORED
+import com.nirowear.data.decodeMathMruIds
+import com.nirowear.renderer.MathSpanScanner
 import com.nirowear.renderer.NativeMathGuard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -154,10 +157,15 @@ class MathPaletteTest {
 
         val casesKey = MathPalette.keysByCategory.getValue(MathCategory.STRUCTURES).first { it.label == "{.." }
         val cases = MathPaletteEditor.insertKey(TextFieldValue("", TextRange(0)), casesKey)
-        assertEquals("\$\\begin{cases} \\\\ \\end{cases}\$", cases.text)
+        assertEquals("\$\\begin{cases} & \\\\ & \\end{cases}\$", cases.text)
         assertEquals(TextRange(15), cases.selection)
-        val casesRow2 = MathPaletteEditor.jumpNextSlot(cases)
-        val casesExit = MathPaletteEditor.jumpNextSlot(casesRow2)
+        val casesAmp1 = MathPaletteEditor.jumpNextSlot(cases)
+        assertEquals(TextRange(17), casesAmp1.selection)
+        val casesRow2 = MathPaletteEditor.jumpNextSlot(casesAmp1)
+        assertEquals(TextRange(20), casesRow2.selection)
+        val casesAmp2 = MathPaletteEditor.jumpNextSlot(casesRow2)
+        assertEquals(TextRange(22), casesAmp2.selection)
+        val casesExit = MathPaletteEditor.jumpNextSlot(casesAmp2)
         assertEquals(TextRange(cases.text.length), casesExit.selection)
 
         val alignedKey = MathPalette.keysByCategory.getValue(MathCategory.STRUCTURES).first { it.label == "=" }
@@ -473,5 +481,541 @@ class MathPaletteTest {
 
         val insideMathWord = MathPaletteEditor.deleteWordBackward(TextFieldValue("\$\\alpha + beta\$", TextRange(7)))
         assertEquals("\$ + beta\$", insideMathWord.text)
+    }
+
+    @Test
+    fun catalogIntegrityCoversAllKeysSecondariesInverseTrigOperatorsAndMathSecondaryByChar() {
+        val allSeenIds = mutableSetOf<String>()
+        for (key in MathPalette.allKeysWithSecondaries) {
+            assertTrue("unique id across primaries+secondaries: ${key.id}", allSeenIds.add(key.id))
+            assertFalse("no newline in label for ${key.id}", key.label.contains('\n'))
+            assertFalse("no newline in insert for ${key.id}", key.insert.contains('\n'))
+            assertFalse("no newline in unicodeInsert for ${key.id}", key.unicodeInsert.contains('\n'))
+            assertNotNull("findKeyById must resolve ${key.id}", MathPalette.findKeyById(key.id))
+        }
+
+        val alphaSecIds = mutableSetOf<String>()
+        for ((ch, sec) in NiroBoardController.mathSecondaryByChar) {
+            assertTrue("blank mathSecondaryByChar id for '$ch'", sec.id.isNotBlank())
+            assertTrue("duplicate mathSecondaryByChar id ${sec.id}", alphaSecIds.add(sec.id))
+            assertTrue("invalid descriptionRes for '$ch'", sec.descriptionRes != 0)
+        }
+
+        val dollar = MathPalette.findKeyById("dollar")!!
+        assertEquals("\\$", dollar.insert)
+        assertEquals("$", dollar.unicodeInsert)
+
+        val cases = MathPalette.findKeyById("cases")!!
+        assertTrue("cases must contain & slot", cases.insert.contains("&"))
+        assertEquals("\\begin{cases} & \\\\ & \\end{cases}", cases.insert)
+
+        for (id in listOf(
+            "sec_var_i", "sec_var_j", "sec_var_k", "sec_var_q", "sec_var_z",
+            "sec_arcsin", "sec_arccos", "sec_arctan",
+            "bmatrix", "vmatrix", "norm", "langle_rangle", "floor", "ceil",
+            "nroot", "text_box", "big_o", "det", "trace", "gcd", "bmod",
+            "varphi", "phi", "oplus", "otimes", "perp", "top", "parallel",
+        )) {
+            assertNotNull("missing catalog id=$id", MathPalette.findKeyById(id))
+        }
+
+        assertEquals("\\arcsin", MathPalette.findKeyById("sin")?.secondary?.insert)
+        assertEquals("\\arccos", MathPalette.findKeyById("cos")?.secondary?.insert)
+        assertEquals("\\arctan", MathPalette.findKeyById("tan")?.secondary?.insert)
+
+        val varphi = MathPalette.findKeyById("varphi")!!
+        val phi = MathPalette.findKeyById("phi")!!
+        assertEquals("\\varphi", varphi.insert)
+        assertEquals("φ", varphi.label)
+        assertEquals("\\phi", phi.insert)
+        assertEquals("ϕ", phi.label)
+
+        assertEquals("\\oplus", MathPalette.findKeyById("oplus")?.insert)
+        assertEquals("⊕", MathPalette.findKeyById("oplus")?.label)
+        assertEquals("\\otimes", MathPalette.findKeyById("otimes")?.insert)
+        assertEquals("⊗", MathPalette.findKeyById("otimes")?.label)
+        assertEquals("\\perp", MathPalette.findKeyById("perp")?.insert)
+        assertEquals("⊥", MathPalette.findKeyById("perp")?.label)
+        assertEquals("\\top", MathPalette.findKeyById("top")?.insert)
+        assertEquals("⊤", MathPalette.findKeyById("top")?.label)
+        assertEquals("\\parallel", MathPalette.findKeyById("parallel")?.insert)
+        assertEquals("∥", MathPalette.findKeyById("parallel")?.label)
+    }
+
+    @Test
+    fun fencedMathEditingSlotJumpAndDelimiterToggleWorkCleanly() {
+        val fenced = "```math\n\\frac{a}{}\n```"
+        assertTrue(MathPaletteEditor.isInsideMath(fenced, 12))
+        assertEquals("\\frac{a}{}", MathPaletteEditor.activeMathSpan(fenced, 12))
+        assertFalse(MathPaletteEditor.isInsideMath(fenced, 3))
+
+        val alpha = MathPalette.findKeyById("alpha")!!
+        val inserted = MathPaletteEditor.insertKey(TextFieldValue(fenced, TextRange(17)), alpha)
+        assertEquals("```math\n\\frac{a}{\\alpha}\n```", inserted.text)
+        assertEquals(TextRange(23), inserted.selection)
+
+        val jumpedDenom = MathPaletteEditor.jumpNextSlot(TextFieldValue(fenced, TextRange(15)))
+        assertEquals(TextRange(17), jumpedDenom.selection)
+        val jumpedExit = MathPaletteEditor.jumpNextSlot(jumpedDenom)
+        assertEquals(TextRange(fenced.length), jumpedExit.selection)
+
+        // Toggling on opening fence header, closing fence, or inside body exits cleanly without splitting fences.
+        assertEquals(
+            TextRange(fenced.length),
+            MathPaletteEditor.toggleMathDelimiters(TextFieldValue(fenced, TextRange(3))).selection,
+        )
+        assertEquals(
+            TextRange(fenced.length),
+            MathPaletteEditor.toggleMathDelimiters(TextFieldValue(fenced, TextRange(20))).selection,
+        )
+        assertEquals(
+            TextRange(fenced.length),
+            MathPaletteEditor.toggleMathDelimiters(TextFieldValue(fenced, TextRange(10))).selection,
+        )
+    }
+
+    @Test
+    fun dollarEscapingDigitSpacingAndLatexCommandBoundariesWork() {
+        val five = MathPalette.findKeyById("5")!!
+        val zero = MathPalette.findKeyById("0")!!
+        val dollar = MathPalette.findKeyById("dollar")!!
+
+        val digitAfterClosed = MathPaletteEditor.insertKey(TextFieldValue("\$x\$", TextRange(3)), five)
+        assertEquals("\$x\$ 5", digitAfterClosed.text)
+        val shorthandDigitAfterClosed =
+            MathPaletteEditor.insertRawWithShorthand(TextFieldValue("\$x\$", TextRange(3)), "5")
+        assertEquals("\$x\$ 5", shorthandDigitAfterClosed.result.text)
+
+        val currencyZero = MathPaletteEditor.insertKey(TextFieldValue("costs \$5", TextRange(8)), zero)
+        assertEquals("costs \$50", currencyZero.text)
+
+        val dollarInMath = MathPaletteEditor.insertKey(TextFieldValue("\$x\$", TextRange(2)), dollar)
+        assertEquals("\$x\\\$\$", dollarInMath.text)
+        assertTrue(MathSpanScanner.isInsideMath(dollarInMath.text, dollarInMath.selection.start))
+
+        val dollarOutsideMath = MathPaletteEditor.insertKey(TextFieldValue("price ", TextRange(6)), dollar)
+        assertEquals("price \$", dollarOutsideMath.text)
+
+        // Command token boundary: \sin + z -> \sin z, while \sin + h -> \sinh
+        val sinZ = MathPaletteEditor.insertRawWithShorthand(TextFieldValue("\$\\sin\$", TextRange(5)), "z")
+        assertEquals("\$\\sin z\$", sinZ.result.text)
+        val sinH = MathPaletteEditor.insertRawWithShorthand(TextFieldValue("\$\\sin\$", TextRange(5)), "h")
+        assertEquals("\$\\sinh\$", sinH.result.text)
+
+        val rawZ =
+            MathPaletteEditor.insertKey(
+                TextFieldValue("\$\\sin\$", TextRange(5)),
+                MathKey("z", "z", 1, isRaw = true, id = "tz"),
+            )
+        assertEquals("\$\\sin z\$", rawZ.text)
+        val rawH =
+            MathPaletteEditor.insertKey(
+                TextFieldValue("\$\\sin\$", TextRange(5)),
+                MathKey("h", "h", 1, isRaw = true, id = "th"),
+            )
+        assertEquals("\$\\sinh\$", rawH.text)
+    }
+
+    @Test
+    fun emptyTemplateBackspaceTwoStageExitAndGraphemeSurrogateSafetyWork() {
+        assertEquals(
+            TextFieldValue("\$\$", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\\frac{}{}\$", TextRange(7))),
+        )
+        assertEquals(
+            TextFieldValue("\$\\frac{a}{}\$", TextRange(8)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\\frac{a}{}\$", TextRange(10))),
+        )
+        assertEquals(
+            TextFieldValue("\$\$", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\\sqrt[]{}\$", TextRange(7))),
+        )
+        assertEquals(
+            TextFieldValue("\$\\sqrt[3]{}\$", TextRange(8)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\\sqrt[3]{}\$", TextRange(10))),
+        )
+        assertEquals(
+            TextFieldValue("\$\$", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\\left\\|\\right\\|\$", TextRange(8))),
+        )
+        assertEquals(
+            TextFieldValue("\$\$", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\\text{}\$", TextRange(7))),
+        )
+        assertEquals(
+            TextFieldValue("", TextRange(0)),
+            MathPaletteEditor.backspace(TextFieldValue("\$\$\$\$", TextRange(2))),
+        )
+        assertEquals(
+            TextFieldValue("a  b", TextRange(2)),
+            MathPaletteEditor.backspace(TextFieldValue("a \$\$\$\$ b", TextRange(4))),
+        )
+
+        // Two-stage tab exit on \sqrt[]{} and \left\|...\right\|
+        val nrootStep1 = MathPaletteEditor.jumpNextSlot(TextFieldValue("\$\\sqrt[]{}\$", TextRange(7)))
+        assertEquals(TextRange(9), nrootStep1.selection)
+        val nrootStep2 = MathPaletteEditor.jumpNextSlot(nrootStep1)
+        assertEquals(TextRange(11), nrootStep2.selection)
+
+        val normText = "\$\\left\\|x\\right\\| + y\$"
+        val normStep1 = MathPaletteEditor.jumpNextSlot(TextFieldValue(normText, TextRange(8)))
+        assertEquals(TextRange(17), normStep1.selection)
+        val normStep2 = MathPaletteEditor.jumpNextSlot(normStep1)
+        assertEquals(TextRange(normText.length), normStep2.selection)
+
+        // Grapheme & surrogate safety: emoji 😊, combining accent é, supplementary math glyph 𝑥
+        val emoji = "\uD83D\uDE0A"
+        assertEquals(TextRange(3), MathPaletteEditor.moveRight(TextFieldValue("a${emoji}b", TextRange(1))).selection)
+        assertEquals(TextRange(1), MathPaletteEditor.moveLeft(TextFieldValue("a${emoji}b", TextRange(3))).selection)
+        assertEquals(
+            TextFieldValue("ab", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("a${emoji}b", TextRange(3))),
+        )
+        assertEquals(
+            TextFieldValue("ab", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("a${emoji}b", TextRange(2))),
+        )
+        assertEquals(
+            TextFieldValue("hi ", TextRange(3)),
+            MathPaletteEditor.deleteWordBackward(TextFieldValue("hi $emoji", TextRange(5))),
+        )
+        assertEquals(
+            TextFieldValue("hi ", TextRange(3)),
+            MathPaletteEditor.deleteWordBackward(TextFieldValue("hi $emoji", TextRange(4))),
+        )
+
+        val accented = "cafe\u0301"
+        assertEquals(TextRange(3), MathPaletteEditor.moveLeft(TextFieldValue(accented, TextRange(5))).selection)
+        assertEquals(TextRange(5), MathPaletteEditor.moveRight(TextFieldValue(accented, TextRange(3))).selection)
+        assertEquals(
+            TextFieldValue("caf", TextRange(3)),
+            MathPaletteEditor.backspace(TextFieldValue(accented, TextRange(5))),
+        )
+        assertEquals(
+            TextFieldValue("my ", TextRange(3)),
+            MathPaletteEditor.deleteWordBackward(TextFieldValue("my $accented", TextRange(8))),
+        )
+
+        val suppMath = "\uD835\uDC65"
+        assertEquals(TextRange(1), MathPaletteEditor.moveLeft(TextFieldValue("a${suppMath}b", TextRange(3))).selection)
+        assertEquals(
+            TextFieldValue("ab", TextRange(1)),
+            MathPaletteEditor.backspace(TextFieldValue("a${suppMath}b", TextRange(3))),
+        )
+        assertEquals(
+            TextFieldValue("val ", TextRange(4)),
+            MathPaletteEditor.deleteWordBackward(TextFieldValue("val $suppMath", TextRange(6))),
+        )
+    }
+
+    @Test
+    fun mathUndoStackV2WordGroupingMaxDepthRedoAndTwoStepShorthandWork() {
+        val stack = MathUndoStack(maxDepth = 40)
+        val s0 = TextFieldValue("", TextRange(0))
+        val s1 = TextFieldValue("h", TextRange(1))
+        val s2 = TextFieldValue("hi", TextRange(2))
+        val s3 = TextFieldValue("hi ", TextRange(3))
+        val s4 = TextFieldValue("hi w", TextRange(4))
+
+        // Consecutive TYPING within 2000 ms groups into one snapshot; >2000 ms or different kind splits.
+        stack.pushEdit(s0, UndoEditKind.TYPING, timestampMs = 100L)
+        stack.pushEdit(s1, UndoEditKind.TYPING, timestampMs = 500L)
+        stack.pushEdit(s2, UndoEditKind.WHITESPACE, timestampMs = 700L)
+        stack.pushEdit(s3, UndoEditKind.TYPING, timestampMs = 800L)
+        stack.pushEdit(s4, UndoEditKind.TYPING, timestampMs = 3_500L)
+
+        assertEquals(s4, stack.undo(TextFieldValue("hi wo", TextRange(5))))
+        assertEquals(s3, stack.undo(s4))
+        assertEquals(s2, stack.undo(s3))
+        assertEquals(s0, stack.undo(s2))
+        assertFalse(stack.canUndo)
+        assertTrue(stack.canRedo)
+
+        // Redo round-trip and clearing redo on new forward edit.
+        assertEquals(s2, stack.redo(s0))
+        assertEquals(s3, stack.redo(s2))
+        assertTrue(stack.canRedo)
+        stack.pushEdit(s3, UndoEditKind.MACRO, timestampMs = 4_000L)
+        assertFalse(stack.canRedo)
+        assertNull(stack.redo(s3))
+
+        // maxDepth = 40 eviction
+        stack.clear()
+        for (i in 1..45) {
+            stack.pushEdit(TextFieldValue("m$i", TextRange(2)), UndoEditKind.MACRO, timestampMs = i * 100L)
+        }
+        var undoCount = 0
+        var cur = TextFieldValue("m46", TextRange(3))
+        while (stack.canUndo) {
+            cur = stack.undo(cur)!!
+            undoCount++
+        }
+        assertEquals(40, undoCount)
+        assertEquals("m6", cur.text)
+
+        // 2-step shorthand undo: 1st undo restores literal trigger ("$a->$"), 2nd removes last char ("$a-$")
+        stack.clear()
+        val beforeArrow = TextFieldValue("\$a-\$", TextRange(3))
+        val expanded = MathPaletteEditor.insertRawWithShorthand(beforeArrow, ">") as ShorthandOutcome.Expanded
+        val afterExpand = stack.applyShorthand(beforeArrow, expanded, timestampMs = 3_000L)
+        assertEquals("\$a\\to \$", afterExpand.text)
+
+        val step1 = stack.undo(afterExpand)!!
+        assertEquals("\$a->\$", step1.text)
+        val step2 = stack.undo(step1)!!
+        assertEquals("\$a-\$", step2.text)
+    }
+
+    @Test
+    fun mathShorthandsExpandInsideMathAndSkipTextCommandAndProse() {
+        val cases =
+            listOf(
+                Triple("\$a.\$", "..", "\$a\\ldots \$"),
+                Triple("\$a-\$", ">", "\$a\\to \$"),
+                Triple("\$a=\$", ">", "\$a\\Rightarrow \$"),
+                Triple("\$a<\$", "=", "\$a\\leq \$"),
+                Triple("\$a>\$", "=", "\$a\\geq \$"),
+                Triple("\$a!\$", "=", "\$a\\neq \$"),
+                Triple("\$a+\$", "-", "\$a\\pm \$"),
+                Triple("\$a-\$", "+", "\$a\\mp \$"),
+                Triple("\$a~\$", "=", "\$a\\approx \$"),
+                Triple("\$a<\$", "<", "\$a\\ll \$"),
+                Triple("\$a>\$", ">", "\$a\\gg \$"),
+            )
+        for ((initial, typed, expected) in cases) {
+            val caret = initial.length - 1
+            val outcome = MathPaletteEditor.insertRawWithShorthand(TextFieldValue(initial, TextRange(caret)), typed)
+            assertTrue(
+                "Expected ShorthandOutcome.Expanded for '$initial' + '$typed'",
+                outcome is ShorthandOutcome.Expanded,
+            )
+            assertEquals(expected, outcome.result.text)
+        }
+
+        // Skipped inside \text{...}
+        val inText = MathPaletteEditor.insertRawWithShorthand(TextFieldValue("\$\\text{a-}\$", TextRange(9)), ">")
+        assertTrue(inText is ShorthandOutcome.Plain)
+        assertEquals("\$\\text{a->}\$", inText.result.text)
+
+        // Skipped outside math
+        val inProse = MathPaletteEditor.insertRawWithShorthand(TextFieldValue("a-", TextRange(2)), ">")
+        assertTrue(inProse is ShorthandOutcome.Plain)
+        assertEquals("a->", inProse.result.text)
+
+        // Skipped when escaped
+        val escaped = MathPaletteEditor.insertRawWithShorthand(TextFieldValue("\$\\-\$", TextRange(3)), ">")
+        assertTrue(escaped is ShorthandOutcome.Plain)
+        assertEquals("\$\\->\$", escaped.result.text)
+    }
+
+    @Test
+    fun latexMacroIndexPrefixDetectionSearchAndCompletionWork() {
+        assertNull(LatexMacroIndex.activeLatexMacroPrefix("\\al", TextRange(0, 3)))
+        assertNull(LatexMacroIndex.activeLatexMacroPrefix("\\", TextRange(1)))
+        assertNull(LatexMacroIndex.activeLatexMacroPrefix("\\\\al", TextRange(4)))
+        assertNull(LatexMacroIndex.activeLatexMacroPrefix("\\zzzznope", TextRange(9)))
+
+        val unclosedMatch = LatexMacroIndex.activeLatexMacroPrefix("\$\\al", TextRange(4))
+        assertNotNull(unclosedMatch)
+        assertFalse(unclosedMatch!!.insideMath)
+        assertEquals("\\alpha", unclosedMatch.matches.first().command)
+
+        val inMathMatch = LatexMacroIndex.activeLatexMacroPrefix("\$\\al\$", TextRange(4))
+        assertNotNull(inMathMatch)
+        assertEquals(1, inMathMatch!!.prefixStart)
+        assertEquals(4, inMathMatch.prefixEnd)
+        assertEquals("\\al", inMathMatch.query)
+        assertTrue(inMathMatch.insideMath)
+        assertEquals("\\alpha", inMathMatch.matches.first().command)
+
+        // Outside math wraps in $...$ and lands inside {} for templates
+        val fracEntry = LatexMacroIndex.search("\\frac").first { it.command == "\\frac" }
+        val completedFrac = LatexMacroIndex.applyLatexMacroCompletion("\\fr", TextRange(3), fracEntry)
+        assertEquals("\$\\frac{}{}\$", completedFrac.text)
+        assertEquals(TextRange(7), completedFrac.selection)
+
+        // Outside math plain macro before digit adds trailing space after closing $
+        val alphaEntry = inMathMatch.matches.first()
+        val completedAlpha = LatexMacroIndex.applyLatexMacroCompletion("\\al1", TextRange(3), alphaEntry)
+        assertEquals("\$\\alpha\$ 1", completedAlpha.text)
+        assertEquals(TextRange(7), completedAlpha.selection)
+
+        // Inside math inserts space after preceding command
+        val completedInside = LatexMacroIndex.applyLatexMacroCompletion("\$\\sin\\al\$", TextRange(8), alphaEntry)
+        assertEquals("\$\\sin \\alpha\$", completedInside.text)
+        assertEquals(TextRange(12), completedInside.selection)
+    }
+
+    @Test
+    fun activeMathEnvDetectionCellRowAndNewlinePromotionWork() {
+        for (env in listOf("bmatrix", "pmatrix", "cases", "aligned")) {
+            val sample = "\$\\begin{$env} x \\end{$env}\$"
+            val caret = sample.indexOf(" x ") + 1
+            val active = MathPaletteEditor.activeMathEnv(sample, caret)
+            assertNotNull("Expected active env for $env", active)
+            assertEquals(env, active!!.envName)
+        }
+
+        // Unclosed env inside math is detected while editing
+        val unclosed = MathPaletteEditor.activeMathEnv("\$\\begin{bmatrix} 1", 18)
+        assertNotNull(unclosed)
+        assertEquals("bmatrix", unclosed!!.envName)
+
+        // Outside math or inside \begin{...} tag name returns null
+        assertNull(MathPaletteEditor.activeMathEnv("plain text", 5))
+        assertNull(MathPaletteEditor.activeMathEnv("\$\\begin{bmatrix} 1 \\end{bmatrix}\$", 4))
+
+        val cell = MathPaletteEditor.insertEnvCell(TextFieldValue("\$\\begin{bmatrix}a\\end{bmatrix}\$", TextRange(17)))
+        assertEquals("\$\\begin{bmatrix}a & \\end{bmatrix}\$", cell.text)
+        assertEquals(TextRange(20), cell.selection)
+
+        val row =
+            MathPaletteEditor.insertEnvRow(TextFieldValue("\$\\begin{bmatrix}a & b\\end{bmatrix}\$", TextRange(21)))
+        assertEquals("\$\\begin{bmatrix}a & b \\\\ \\end{bmatrix}\$", row.text)
+        assertEquals(TextRange(25), row.selection)
+
+        // Newline inside inline $...$ env promotes to $$...$$
+        val inlineEnv = "\$\\begin{cases} x & y \\end{cases}\$"
+        val promotedInline =
+            MathPaletteEditor.insertNewline(TextFieldValue(inlineEnv, TextRange(inlineEnv.indexOf("&") + 1)))
+        assertTrue(promotedInline.text.startsWith("\$\$\\begin{cases}"))
+        assertTrue(promotedInline.text.endsWith("\\end{cases}\$\$"))
+        assertTrue(promotedInline.text.contains('\n'))
+
+        // Newline inside \(...\) env also promotes to $$...$$
+        val parenEnv = "\\(\\begin{bmatrix} a \\end{bmatrix}\\)"
+        val promotedParen = MathPaletteEditor.insertNewline(TextFieldValue(parenEnv, TextRange(19)))
+        assertTrue(promotedParen.text.startsWith("\$\$\\begin{bmatrix}"))
+        assertTrue(promotedParen.text.endsWith("\\end{bmatrix}\$\$"))
+        assertTrue(promotedParen.text.contains('\n'))
+
+        // Display $$...$$ env stays $$...$$
+        val displayEnv = "\$\$\\begin{aligned} a &= b \\end{aligned}\$\$"
+        val stayedDisplay =
+            MathPaletteEditor.insertNewline(TextFieldValue(displayEnv, TextRange(displayEnv.indexOf("="))))
+        assertEquals("\$\$\\begin{aligned} a &\n= b \\end{aligned}\$\$", stayedDisplay.text)
+    }
+
+    @Test
+    fun smartPunctuationAndSmartPairsBehaveCleanly() {
+        val slid = MathPaletteEditor.insertSmartPunctuation(TextFieldValue("hello ", TextRange(6)), ",")
+        assertEquals("hello, ", slid.text)
+        assertEquals(TextRange(7), slid.selection)
+
+        val slidMid = MathPaletteEditor.insertSmartPunctuation(TextFieldValue("hello world", TextRange(6)), ",")
+        assertEquals("hello, world", slidMid.text)
+        assertEquals(TextRange(7), slidMid.selection)
+
+        // Decimal protection & no slide on double space, inside math, or after command
+        val decimal = MathPaletteEditor.insertSmartPunctuation(TextFieldValue("3", TextRange(1)), ".")
+        assertEquals("3.", decimal.text)
+        assertEquals(TextRange(2), decimal.selection)
+
+        val doubleSpace = MathPaletteEditor.insertSmartPunctuation(TextFieldValue("hello  ", TextRange(7)), ",")
+        assertEquals("hello  ,", doubleSpace.text)
+
+        val insideMathPunct = MathPaletteEditor.insertSmartPunctuation(TextFieldValue("\$a \$", TextRange(3)), ",")
+        assertEquals("\$a ,\$", insideMathPunct.text)
+
+        val afterMacroPunct = MathPaletteEditor.insertSmartPunctuation(TextFieldValue("\\alpha ", TextRange(7)), ".")
+        assertEquals("\\alpha .", afterMacroPunct.text)
+
+        // Smart pairs, selection wrapping, overtype-skip, backslash guard, and empty-pair backspace
+        assertEquals(
+            TextFieldValue("()", TextRange(1)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("", TextRange(0)), '('),
+        )
+        assertEquals(
+            TextFieldValue("[]", TextRange(1)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("", TextRange(0)), '['),
+        )
+        assertEquals(
+            TextFieldValue("{}", TextRange(1)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("", TextRange(0)), '{'),
+        )
+        assertEquals(
+            TextFieldValue("\"\"", TextRange(1)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("", TextRange(0)), '"'),
+        )
+
+        assertEquals(
+            TextFieldValue("(expr)", TextRange(6)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("expr", TextRange(0, 4)), '('),
+        )
+
+        assertEquals(
+            TextFieldValue("()", TextRange(2)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("()", TextRange(1)), ')'),
+        )
+        assertEquals(
+            TextFieldValue("[]", TextRange(2)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("[]", TextRange(1)), ']'),
+        )
+        assertEquals(
+            TextFieldValue("{}", TextRange(2)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("{}", TextRange(1)), '}'),
+        )
+        assertEquals(
+            TextFieldValue("\"\"", TextRange(2)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("\"\"", TextRange(1)), '"'),
+        )
+
+        assertEquals(
+            TextFieldValue("\\(", TextRange(2)),
+            MathPaletteEditor.insertSmartPair(TextFieldValue("\\", TextRange(1)), '('),
+        )
+
+        assertEquals(
+            TextFieldValue("", TextRange(0)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("()", TextRange(1))),
+        )
+        assertEquals(
+            TextFieldValue("", TextRange(0)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("[]", TextRange(1))),
+        )
+        assertEquals(
+            TextFieldValue("", TextRange(0)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("{}", TextRange(1))),
+        )
+        assertEquals(
+            TextFieldValue("", TextRange(0)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("\"\"", TextRange(1))),
+        )
+        assertEquals(
+            TextFieldValue("()", TextRange(1)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("(a)", TextRange(2))),
+        )
+    }
+
+    @Test
+    fun mathMruCatalogAndDecodeMathMruIdsPreserveOrderDeduplicateAndPad() {
+        // Empty resolves to 5 timeless defaults
+        val defaults = MathMruCatalog.resolveMruKeys(emptyList())
+        assertEquals(listOf("frac", "sqrt", "sup", "sub", "sum"), defaults.map { it.id })
+        assertEquals(emptyList<MathKey>(), MathMruCatalog.resolveMruKeys(emptyList(), padWithDefaults = false))
+
+        // Recency ordering, deduplication, unknown ID resilience, and fallback padding to 5
+        val resolved =
+            MathMruCatalog.resolveMruKeys(
+                listOf("bogus_id", "alpha", "frac", "alpha", "ghost", "bmatrix"),
+                maxCount = 5,
+                padWithDefaults = true,
+            )
+        assertEquals(listOf("alpha", "frac", "bmatrix", "sqrt", "sup"), resolved.map { it.id })
+
+        // recordUsage prepends, deduplicates, drops unknown IDs, and caps at maxStored
+        val recorded1 = MathMruCatalog.recordUsage(listOf("sqrt", "bad_id", "alpha"), "alpha", maxStored = 12)
+        assertEquals(listOf("alpha", "sqrt"), recorded1)
+        val ignoredUnknown = MathMruCatalog.recordUsage(recorded1, "does_not_exist", maxStored = 12)
+        assertEquals(recorded1, ignoredUnknown)
+        val capped = MathMruCatalog.recordUsage(listOf("sqrt", "sup", "sub"), "sum", maxStored = 3)
+        assertEquals(listOf("sum", "sqrt", "sup"), capped)
+
+        // decodeMathMruIds from ProviderSettings
+        assertEquals(emptyList<String>(), decodeMathMruIds(null))
+        assertEquals(emptyList<String>(), decodeMathMruIds("   "))
+        assertEquals(listOf("alpha", "frac", "sum"), decodeMathMruIds(" alpha , frac, , alpha , sum "))
+        val many = (1..20).joinToString(",") { "k$it" }
+        assertEquals(MAX_MATH_MRU_STORED, decodeMathMruIds(many).size)
     }
 }

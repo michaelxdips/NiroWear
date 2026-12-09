@@ -16,6 +16,7 @@ internal data class NiroBoardPageState(
     val lastMathCategory: MathCategory = MathCategory.KEYPAD,
     val manualOverrideInsideMath: Boolean? = null,
     val punctuationLayer: Boolean = false,
+    val deferPageSwitch: Boolean = false,
 )
 
 internal enum class ShiftMode {
@@ -37,7 +38,9 @@ internal data class PunctKey(
     val label: String,
     val insert: String = label,
     val secondary: String? = null,
-)
+) {
+    val isNewline: Boolean get() = insert == "\n"
+}
 
 internal sealed interface NiroBoardEvent {
     data class ManualToMath(
@@ -82,6 +85,7 @@ internal sealed interface NiroBoardEvent {
     data class CaretMoved(
         val text: String,
         val caret: Int,
+        val fromContinuousGesture: Boolean = false,
     ) : NiroBoardEvent
 
     data class DelimToggled(
@@ -94,6 +98,14 @@ internal sealed interface NiroBoardEvent {
         val beforeCaret: Int,
         val afterText: String,
         val afterCaret: Int,
+        val fromContinuousGesture: Boolean = false,
+    ) : NiroBoardEvent
+
+    data object BeginDeferredPageSwitch : NiroBoardEvent
+
+    data class SettleDeferredPageSwitch(
+        val text: String,
+        val caret: Int,
     ) : NiroBoardEvent
 }
 
@@ -129,8 +141,8 @@ internal object NiroBoardController {
         listOf(
             AlphabetKey('z', "!"),
             AlphabetKey('x', "'"),
-            AlphabetKey('c', ":"),
-            AlphabetKey('v', ";"),
+            AlphabetKey('c', "\""),
+            AlphabetKey('v', "`"),
             AlphabetKey('b', ","),
             AlphabetKey('n', "."),
             AlphabetKey('m', "?"),
@@ -138,24 +150,24 @@ internal object NiroBoardController {
 
     val punctRow1: List<PunctKey> =
         listOf(
-            PunctKey("p_1", "1"),
-            PunctKey("p_2", "2"),
-            PunctKey("p_3", "3"),
-            PunctKey("p_4", "4"),
-            PunctKey("p_5", "5"),
-            PunctKey("p_6", "6"),
-            PunctKey("p_7", "7"),
-            PunctKey("p_8", "8"),
-            PunctKey("p_9", "9"),
-            PunctKey("p_0", "0"),
+            PunctKey("p_1", "1", secondary = "°"),
+            PunctKey("p_2", "2", secondary = "@"),
+            PunctKey("p_3", "3", secondary = "#"),
+            PunctKey("p_4", "4", secondary = "$"),
+            PunctKey("p_5", "5", secondary = "%"),
+            PunctKey("p_6", "6", secondary = "&"),
+            PunctKey("p_7", "7", secondary = "<"),
+            PunctKey("p_8", "8", secondary = ">"),
+            PunctKey("p_9", "9", secondary = "{"),
+            PunctKey("p_0", "0", secondary = "}"),
         )
 
     val punctRow2: List<PunctKey> =
         listOf(
             PunctKey("p_dot", ".", secondary = "…"),
-            PunctKey("p_comma", ",", secondary = ";"),
+            PunctKey("p_comma", ",", secondary = "~"),
             PunctKey("p_qmark", "?"),
-            PunctKey("p_bang", "!", secondary = "~"),
+            PunctKey("p_bang", "!"),
             PunctKey("p_apos", "'", secondary = "\""),
             PunctKey("p_minus", "-", secondary = "_"),
             PunctKey("p_plus", "+", secondary = "±"),
@@ -167,17 +179,17 @@ internal object NiroBoardController {
         listOf(
             PunctKey("p_lparen", "(", secondary = "["),
             PunctKey("p_rparen", ")", secondary = "]"),
-            PunctKey("p_colon", ":", secondary = "{"),
-            PunctKey("p_semi", ";", secondary = "}"),
-            PunctKey("p_pipe", "|", secondary = "~"),
-            PunctKey("p_at", "@", secondary = "#"),
+            PunctKey("p_colon", ":", secondary = ";"),
+            PunctKey("p_pipe", "|", secondary = "≈"),
             PunctKey("p_eq", "=", secondary = "≠"),
+            PunctKey("p_tick", "`", secondary = "```"),
+            PunctKey("p_enter", "↵", insert = "\n"),
         )
 
     val mathSecondaryByChar: Map<Char, MathKey> =
         linkedMapOf(
-            'a' to MathKey("^", "^{}", R.string.chat_math_key_sup, id = "alpha_math_sup"),
-            's' to MathKey("_", "_{}", R.string.chat_math_key_sub, id = "alpha_math_sub"),
+            'a' to MathKey("^", "^{}", R.string.chat_math_key_sup, forceMathWrap = true, id = "alpha_math_sup"),
+            's' to MathKey("_", "_{}", R.string.chat_math_key_sub, forceMathWrap = true, id = "alpha_math_sub"),
             'd' to MathKey("*", "*", R.string.chat_math_key_star, isRaw = true, id = "alpha_math_star"),
             'f' to MathKey("/", "/", R.string.chat_math_key_slash, isRaw = true, id = "alpha_math_slash"),
             'g' to MathKey("|", "|", R.string.chat_math_key_pipe, isRaw = true, id = "alpha_math_pipe"),
@@ -210,6 +222,7 @@ internal object NiroBoardController {
                         page = NiroBoardPage.Math(state.lastMathCategory),
                         manualOverrideInsideMath = if (!inside) false else null,
                         punctuationLayer = false,
+                        deferPageSwitch = false,
                     )
                 }
 
@@ -219,14 +232,19 @@ internal object NiroBoardController {
                         page = NiroBoardPage.Alphabet,
                         manualOverrideInsideMath = if (inside) true else null,
                         punctuationLayer = false,
+                        deferPageSwitch = false,
                     )
                 }
 
                 NiroBoardEvent.TogglePunctuation -> {
                     if (state.page is NiroBoardPage.Alphabet) {
-                        state.copy(punctuationLayer = !state.punctuationLayer)
+                        state.copy(punctuationLayer = !state.punctuationLayer, deferPageSwitch = false)
                     } else {
-                        state.copy(page = NiroBoardPage.Alphabet, punctuationLayer = true)
+                        state.copy(
+                            page = NiroBoardPage.Alphabet,
+                            punctuationLayer = true,
+                            deferPageSwitch = false,
+                        )
                     }
                 }
 
@@ -234,6 +252,7 @@ internal object NiroBoardController {
                     state.copy(
                         page = NiroBoardPage.Math(event.category),
                         lastMathCategory = event.category,
+                        deferPageSwitch = false,
                     )
                 }
 
@@ -277,7 +296,13 @@ internal object NiroBoardController {
                             event.afterCaret,
                             editingMode = true,
                         )
-                    val effective = clearStaleOverride(state, afterInside)
+                    val autoReturnPunct =
+                        if (state.punctuationLayer && (event.inserted == " " || event.inserted == ". ")) {
+                            false
+                        } else {
+                            state.punctuationLayer
+                        }
+                    val effective = clearStaleOverride(state, afterInside).copy(punctuationLayer = autoReturnPunct)
                     if (effective.manualOverrideInsideMath != null) {
                         effective
                     } else if (!afterInside) {
@@ -292,7 +317,7 @@ internal object NiroBoardController {
                         MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
                     val afterInside =
                         MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
-                    val effective = clearStaleOverride(state, afterInside)
+                    val effective = clearStaleOverride(state, afterInside).copy(deferPageSwitch = false)
                     when {
                         effective.manualOverrideInsideMath != null -> effective
                         beforeInside && !afterInside -> effective.copy(page = NiroBoardPage.Alphabet)
@@ -302,14 +327,18 @@ internal object NiroBoardController {
                 }
 
                 is NiroBoardEvent.CaretMoved -> {
-                    val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
-                    val effective = clearStaleOverride(state, inside)
-                    if (effective.manualOverrideInsideMath != null) {
-                        effective
-                    } else if (inside) {
-                        effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                    if (state.deferPageSwitch || event.fromContinuousGesture) {
+                        state.copy(deferPageSwitch = true)
                     } else {
-                        effective.copy(page = NiroBoardPage.Alphabet)
+                        val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
+                        val effective = clearStaleOverride(state, inside)
+                        if (effective.manualOverrideInsideMath != null) {
+                            effective
+                        } else if (inside) {
+                            effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                        } else {
+                            effective.copy(page = NiroBoardPage.Alphabet)
+                        }
                     }
                 }
 
@@ -318,31 +347,52 @@ internal object NiroBoardController {
                     state.copy(
                         page = if (inside) NiroBoardPage.Math(state.lastMathCategory) else NiroBoardPage.Alphabet,
                         manualOverrideInsideMath = null,
+                        deferPageSwitch = false,
                     )
                 }
 
                 is NiroBoardEvent.Deleted -> {
-                    val beforeInside =
-                        MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
-                    val afterInside =
-                        MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
-                    val effective = clearStaleOverride(state, afterInside)
-                    when {
-                        effective.manualOverrideInsideMath != null -> {
-                            effective
-                        }
+                    if (state.deferPageSwitch || event.fromContinuousGesture) {
+                        state.copy(deferPageSwitch = true)
+                    } else {
+                        val beforeInside =
+                            MathSpanScanner.isInsideMath(event.beforeText, event.beforeCaret, editingMode = true)
+                        val afterInside =
+                            MathSpanScanner.isInsideMath(event.afterText, event.afterCaret, editingMode = true)
+                        val effective = clearStaleOverride(state, afterInside)
+                        when {
+                            effective.manualOverrideInsideMath != null -> {
+                                effective
+                            }
 
-                        beforeInside && !afterInside -> {
-                            effective.copy(page = NiroBoardPage.Alphabet)
-                        }
+                            beforeInside && !afterInside -> {
+                                effective.copy(page = NiroBoardPage.Alphabet)
+                            }
 
-                        !beforeInside && afterInside -> {
-                            effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
-                        }
+                            !beforeInside && afterInside -> {
+                                effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                            }
 
-                        else -> {
-                            effective
+                            else -> {
+                                effective
+                            }
                         }
+                    }
+                }
+
+                NiroBoardEvent.BeginDeferredPageSwitch -> {
+                    state.copy(deferPageSwitch = true)
+                }
+
+                is NiroBoardEvent.SettleDeferredPageSwitch -> {
+                    val inside = MathSpanScanner.isInsideMath(event.text, event.caret, editingMode = true)
+                    val effective = clearStaleOverride(state.copy(deferPageSwitch = false), inside)
+                    if (effective.manualOverrideInsideMath != null) {
+                        effective
+                    } else if (inside) {
+                        effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                    } else {
+                        effective.copy(page = NiroBoardPage.Alphabet)
                     }
                 }
             }
@@ -376,7 +426,21 @@ internal object NiroBoardController {
         while (i >= 0 && text[i] == ' ') i--
         if (i < 0) return true
         val hadSpaceAfterPunct = i < pos - 1
-        return hadSpaceAfterPunct && (text[i] == '.' || text[i] == '?' || text[i] == '!')
+        if (text[i] == '\n' || text[i] == '\r') return true
+        if (hadSpaceAfterPunct && (text[i] == '.' || text[i] == '?' || text[i] == '!')) return true
+        if (!hadSpaceAfterPunct && (text[i] == '"' || text[i] == '\'')) {
+            var beforeQuote = i - 1
+            while (beforeQuote >= 0 && text[beforeQuote] == ' ') beforeQuote--
+            if (beforeQuote < 0) return true
+            if (text[beforeQuote] == '\n' || text[beforeQuote] == '\r') return true
+            val hadSpaceBeforeQuote = beforeQuote < i - 1
+            if (hadSpaceBeforeQuote &&
+                (text[beforeQuote] == '.' || text[beforeQuote] == '?' || text[beforeQuote] == '!')
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     fun effectiveShiftForDisplay(
