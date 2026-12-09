@@ -8,6 +8,9 @@ HSPLcom/nirowear/chat/StreamParseKt;->**(**)**
 HSPLcom/nirowear/chat/MathPaletteScreenKt;->**(**)**
 HSPLcom/nirowear/chat/MathPaletteEditor;->**(**)**
 HSPLcom/nirowear/chat/MathPalette;->**(**)**
+HSPLcom/nirowear/chat/MathUndoStack;->**(**)**
+HSPLcom/nirowear/chat/LatexMacroIndex;->**(**)**
+HSPLcom/nirowear/chat/MathMruCatalog;->**(**)**
 HSPLcom/nirowear/chat/NiroBoardController;->**(**)**
 HSPLcom/nirowear/data/ChatDatabase;->**(**)**
 HSPLcom/nirowear/data/ChatDatabaseKt;->**(**)**
@@ -41,6 +44,10 @@ Lcom/nirowear/chat/ChatViewModel;
 Lcom/nirowear/chat/ChatViewModelKt;
 Lcom/nirowear/chat/MathPaletteScreenKt;
 Lcom/nirowear/chat/MathPaletteEditor;
+Lcom/nirowear/chat/MathPalette;
+Lcom/nirowear/chat/MathUndoStack;
+Lcom/nirowear/chat/LatexMacroIndex;
+Lcom/nirowear/chat/MathMruCatalog;
 Lcom/nirowear/chat/NiroBoardController;
 Lcom/nirowear/data/ChatDatabase;
 Lcom/nirowear/data/ProviderSettings;

@@ -2,7 +2,14 @@ package com.nirowear.renderer
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.test.platform.app.InstrumentationRegistry
+import com.nirowear.chat.LatexMacroIndex
+import com.nirowear.chat.MathPalette
+import com.nirowear.chat.MathPaletteEditor
+import com.nirowear.chat.NiroBoardController
+import com.nirowear.chat.ShorthandOutcome
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -80,5 +87,81 @@ class NativeMathTest {
                 drawable!!
                 assertTrue(drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0)
             }
+        }
+
+    private fun sampleForCatalogInsert(raw: String): String {
+        val normalized =
+            when (raw) {
+                "^" -> return "x^2"
+                "_" -> return "x_n"
+                "^\\circ" -> return "90^\\circ"
+                "\\begin{pmatrix} & \\\\ & \\end{pmatrix}" -> "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"
+                "\\begin{bmatrix} & \\\\ & \\end{bmatrix}" -> "\\begin{bmatrix} a & b \\\\ c & d \\end{bmatrix}"
+                "\\begin{vmatrix} & \\\\ & \\end{vmatrix}" -> "\\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix}"
+                "\\begin{matrix} & \\\\ & \\end{matrix}" -> "\\begin{matrix} a & b \\\\ c & d \\end{matrix}"
+                "\\begin{cases} & \\\\ & \\end{cases}" -> "\\begin{cases} a & x>0 \\\\ b & x\\le 0 \\end{cases}"
+                "\\begin{aligned} &= \\\\ &= \\end{aligned}" -> "\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}"
+                "\\begin{align} &= \\\\ &= \\end{align}" -> "\\begin{align} a &= b \\\\ c &= d \\end{align}"
+                "\\begin{gather} \\\\ \\end{gather}" -> "\\begin{gather} a \\\\ b \\end{gather}"
+                "\\left|\\right|" -> "\\left|X\\right|"
+                "\\left\\|\\right\\|" -> "\\left\\|X\\right\\|"
+                "\\langle \\rangle" -> "\\langle X \\rangle"
+                "\\lfloor \\rfloor" -> "\\lfloor X \\rfloor"
+                "\\lceil \\rceil" -> "\\lceil X \\rceil"
+                else -> raw
+            }
+        val plugged =
+            normalized
+                .replace("[]", "[3]")
+                .replace("{}", "{X}")
+        return if (plugged.startsWith("^{") || plugged.startsWith("_{")) {
+            "x$plugged"
+        } else {
+            plugged
+        }
+    }
+
+    @Test fun entireMathCatalogMacrosAndShorthandsRenderInJLatexMath() =
+        runBlocking {
+            val targets = linkedMapOf<String, String>()
+
+            for (key in MathPalette.allKeysWithSecondaries) {
+                targets["catalog:${key.id}"] = sampleForCatalogInsert(key.insert)
+            }
+            for ((ch, key) in NiroBoardController.mathSecondaryByChar) {
+                targets["alphaSec:$ch:${key.id}"] = sampleForCatalogInsert(key.insert)
+            }
+            for (entry in LatexMacroIndex.entries) {
+                targets["macro:${entry.command}"] = sampleForCatalogInsert(entry.insert)
+            }
+
+            val shorthandTriggers =
+                listOf("...", "->", "=>", "<=", ">=", "!=", "+-", "-+", "~=", "<<", ">>")
+            for (trigger in shorthandTriggers) {
+                val base = "\$a ${trigger.dropLast(1)}"
+                val state = TextFieldValue("$base\$", TextRange(base.length))
+                val outcome = MathPaletteEditor.insertRawWithShorthand(state, trigger.last().toString())
+                assertTrue("Expected shorthand expansion for $trigger", outcome is ShorthandOutcome.Expanded)
+                val expanded = outcome as ShorthandOutcome.Expanded
+                targets["shorthand:$trigger"] = sampleForCatalogInsert(expanded.replacement.trim())
+            }
+
+            assertTrue("Expected non-trivial catalog sweep", targets.size >= 140)
+            val failures = mutableListOf<String>()
+            for ((name, source) in targets) {
+                val result = runCatching { NativeMathRenderer.renderPreview(source, 24f) }
+                result.exceptionOrNull()?.let { ex ->
+                    failures += "$name ($source) threw ${ex::class.simpleName}: ${ex.message}"
+                    return@let
+                }
+                val drawable = result.getOrNull()
+                if (drawable == null) {
+                    failures += "$name ($source) returned null Drawable"
+                } else if (drawable.intrinsicWidth <= 0 || drawable.intrinsicHeight <= 0) {
+                    failures +=
+                        "$name ($source) invalid size ${drawable.intrinsicWidth}x${drawable.intrinsicHeight}"
+                }
+            }
+            assertTrue("Catalog render failures:\n${failures.joinToString("\n")}", failures.isEmpty())
         }
 }

@@ -190,6 +190,10 @@ class MathPaletteUiTest {
 
             // Pick Struct -> insert a/b -> auto-flows to KEYPAD in TeX mode; fill 1 and 2 -> scaled preview + Undo
             clickTag("niroboard_cat_pick")
+            val heightDp = app.resources.displayMetrics.heightPixels / app.resources.displayMetrics.density
+            if (heightDp >= 230f) {
+                assertTagsWithinBounds(listOf("niroboard_mru_alpha"))
+            }
             clickTag("niroboard_cat_structures")
             clickTag("niroboard_key_frac")
             clickTag("niroboard_key_1")
@@ -205,6 +209,22 @@ class MathPaletteUiTest {
                 SystemClock.sleep(150)
             }
             assertNull("Undo must revert denominator 2", findByContent("\\frac{1}{2}"))
+
+            // Review overlay Preview <-> Source controls fit within watch bounds and Edit returns cleanly.
+            clickTag("niroboard_draft")
+            awaitTag("niroboard_review")
+            assertTagsWithinBounds(
+                listOf(
+                    "niroboard_review_mode_preview",
+                    "niroboard_review_mode_source",
+                    "niroboard_review_clear",
+                    "niroboard_review_edit",
+                    "niroboard_review_send",
+                ),
+            )
+            clickTag("niroboard_review_mode_source")
+            assertTagsWithinBounds(listOf("niroboard_review_home", "niroboard_review_end"))
+            clickTag("niroboard_review_edit")
 
             // ABC swaps to in-app Alphabet page; Gboard button opens system composer preserving draft.
             clickTag("niroboard_abc")

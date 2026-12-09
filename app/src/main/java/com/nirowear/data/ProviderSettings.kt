@@ -42,6 +42,9 @@ private val Context.providerData by preferencesDataStore("providers")
 /** Bounded like the History flow: a transient read may self-heal, a broken store must not spin. */
 private const val MAX_READ_RETRIES = 3L
 
+/** Maximum recent math palette key IDs persisted across sessions. */
+internal const val MAX_MATH_MRU_STORED = 12
+
 private val credentialRefPattern = Regex("[a-f0-9-]{36}")
 
 enum class ReaderTextSize(
@@ -65,6 +68,7 @@ data class ProviderSettingsState(
     val error: String? = null,
     val textSize: ReaderTextSize = ReaderTextSize.STANDARD,
     val mathKeyboardEnabled: Boolean = false,
+    val mathMruIds: List<String> = emptyList(),
 ) {
     val selected: ProviderProfile? get() = profiles.find { it.id == selectedId }
 }
@@ -78,6 +82,7 @@ class ProviderSettings(
     private val selectedKey = stringPreferencesKey("selected_profile")
     private val textSizeKey = stringPreferencesKey("reader_text_size")
     private val mathKeyboardKey = booleanPreferencesKey("math_keyboard_enabled")
+    private val mathMruKey = stringPreferencesKey("math_mru_ids")
     private val mutex = Mutex()
     val state =
         store.data
@@ -99,6 +104,7 @@ class ProviderSettings(
                         selectedId = readableSelection(profiles, prefs[selectedKey]),
                         textSize = ReaderTextSize.fromStored(prefs[textSizeKey]),
                         mathKeyboardEnabled = prefs[mathKeyboardKey] ?: false,
+                        mathMruIds = decodeMathMruIds(prefs[mathMruKey]),
                     )
                 } catch (
                     _: Exception,
@@ -252,6 +258,19 @@ class ProviderSettings(
                 prefs[mathKeyboardKey] = enabled
             }
         }
+
+    /** Prepends [id] to the persisted math-palette MRU list, deduplicating and capping at [MAX_MATH_MRU_STORED]. */
+    suspend fun recordMathMru(id: String) {
+        if (id.isBlank()) return
+        val entry = id.trim()
+        mutex.withLock {
+            store.edit { prefs ->
+                val current = decodeMathMruIds(prefs[mathMruKey])
+                val updated = (listOf(entry) + current).distinct().take(MAX_MATH_MRU_STORED)
+                prefs[mathMruKey] = updated.joinToString(",")
+            }
+        }
+    }
 
     suspend fun delete(id: String) =
         mutex.withLock {
@@ -444,3 +463,16 @@ internal fun readableSelection(
     profiles: List<ProviderProfile>,
     selectedId: String?,
 ): String? = selectedId?.takeIf { id -> profiles.any { it.id == id } } ?: profiles.firstOrNull()?.id
+
+/** Decodes comma-separated math-palette MRU IDs, ignoring blank entries and capping to [MAX_MATH_MRU_STORED]. */
+internal fun decodeMathMruIds(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw
+        .split(',')
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .take(MAX_MATH_MRU_STORED)
+        .toList()
+}
