@@ -7,6 +7,7 @@ interface MathRenderer {
     suspend fun render(
         source: String,
         textSizePx: Float,
+        maxWidthPx: Int = 0,
     ): Drawable?
 
     /**
@@ -19,5 +20,6 @@ interface MathRenderer {
     fun cached(
         source: String,
         textSizePx: Float,
+        maxWidthPx: Int = 0,
     ): Drawable? = null
 }

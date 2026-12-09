@@ -1,6 +1,7 @@
 package com.nirowear.data
 
 import android.os.CancellationSignal
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -15,6 +16,7 @@ import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 
 @Entity(
@@ -48,6 +50,7 @@ data class Conversation(
     @PrimaryKey val id: String,
     val title: String,
     val updatedAt: Long,
+    @ColumnInfo(defaultValue = "0") val pinned: Boolean = false,
 )
 
 @Entity(
@@ -88,6 +91,8 @@ data class SearchHit(
     val conversationId: String,
     val role: String,
     val rawContent: String,
+    val conversationTitle: String = "",
+    val updatedAt: Long = 0L,
 )
 
 /**
@@ -106,40 +111,76 @@ fun ChatDatabase.searchMessages(
     input: String,
     limit: Int = 40,
     cancellationSignal: CancellationSignal? = null,
-): List<SearchHit> {
+): List<SearchHit> = searchMessagesChecked(input, limit, cancellationSignal).getOrElse { emptyList() }
+
+/**
+ * Checked variant of [searchMessages] that returns [Result.failure] on SQLite / I/O errors
+ * instead of masking them as empty results. Matches across both message bodies and conversation
+ * titles.
+ */
+fun ChatDatabase.searchMessagesChecked(
+    input: String,
+    limit: Int = 40,
+    cancellationSignal: CancellationSignal? = null,
+): Result<List<SearchHit>> {
     val terms = likeTerms(input)
-    if (terms.isEmpty()) return emptyList()
+    if (terms.isEmpty()) return Result.success(emptyList())
     val plainTerms = unescapeLikeTerms(terms)
     val anchorTerm = plainTerms.firstOrNull().orEmpty()
-    val where = terms.joinToString(" AND ") { "rawContent LIKE ? ESCAPE '\\'" }
+    val where = terms.joinToString(" AND ") { "(m.rawContent LIKE ? ESCAPE '\\' OR c.title LIKE ? ESCAPE '\\')" }
     // Bound each cell in SQLite before crossing Android's 2 MB CursorWindow so a single >2 MB row
     // cannot throw SQLiteBlobTooBigException and wipe all matching search results.
     val sql =
-        "SELECT id, conversationId, role, " +
-            "CASE WHEN length(rawContent) <= 8192 THEN rawContent " +
-            "ELSE substr(rawContent, max(1, instr(lower(rawContent), lower(?)) - 200), 600) END, " +
-            "CASE WHEN length(rawContent) > 8192 AND instr(lower(rawContent), lower(?)) > 201 THEN 1 ELSE 0 END " +
-            "FROM messages WHERE $where ORDER BY id DESC LIMIT ?"
-    val bindArgs = (listOf(anchorTerm, anchorTerm) + terms.map { "%$it%" } + limit.toString()).toTypedArray<Any>()
-    return runCatching<List<SearchHit>> {
-        openHelper.readableDatabase
-            .query(SimpleSQLiteQuery(sql, bindArgs), cancellationSignal)
-            .use { cursor ->
-                val hits = mutableListOf<SearchHit>()
+        "SELECT m.id, m.conversationId, m.role, " +
+            "CASE WHEN length(m.rawContent) <= 8192 THEN m.rawContent " +
+            "ELSE substr(m.rawContent, max(1, instr(lower(m.rawContent), lower(?)) - 200), 600) END, " +
+            "CASE WHEN length(m.rawContent) > 8192 AND instr(lower(m.rawContent), lower(?)) > 201 THEN 1 ELSE 0 END, " +
+            "c.title, c.updatedAt " +
+            "FROM messages m " +
+            "JOIN conversations c ON m.conversationId = c.id " +
+            "WHERE $where ORDER BY m.id DESC LIMIT ?"
+    val bindArgs =
+        buildList<Any> {
+            add(anchorTerm)
+            add(anchorTerm)
+            for (term in terms) {
+                add("%$term%")
+                add("%$term%")
+            }
+            add(limit.toString())
+        }.toTypedArray()
+    return try {
+        val hits =
+            run {
+                val query = SimpleSQLiteQuery(sql, bindArgs)
+                if (cancellationSignal != null) {
+                    openHelper.readableDatabase.query(query, cancellationSignal)
+                } else {
+                    openHelper.readableDatabase.query(query)
+                }
+            }.use { cursor ->
+                val list = mutableListOf<SearchHit>()
                 while (cursor.moveToNext()) {
                     val snippet = extractSearchSnippetPlain(cursor.getString(3), plainTerms)
                     val leadingTruncated = cursor.getInt(4) == 1 && !snippet.startsWith("…")
-                    hits +=
+                    list +=
                         SearchHit(
-                            cursor.getLong(0),
-                            cursor.getString(1),
-                            cursor.getString(2),
-                            if (leadingTruncated && snippet.isNotEmpty()) "…$snippet" else snippet,
+                            messageId = cursor.getLong(0),
+                            conversationId = cursor.getString(1),
+                            role = cursor.getString(2),
+                            rawContent = if (leadingTruncated && snippet.isNotEmpty()) "…$snippet" else snippet,
+                            conversationTitle = cursor.getString(5).orEmpty(),
+                            updatedAt = cursor.getLong(6),
                         )
                 }
-                hits
+                list
             }
-    }.getOrElse { emptyList() }
+        Result.success(hits)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
 }
 
 @Dao
@@ -164,8 +205,14 @@ interface ChatDao {
                 .toString(),
     ) = putComposerDraft(StoredComposerDraft(text, revision))
 
-    @Query("SELECT * FROM conversations ORDER BY updatedAt DESC")
+    @Query("SELECT * FROM conversations ORDER BY pinned DESC, updatedAt DESC")
     fun conversations(): Flow<List<Conversation>>
+
+    @Query("UPDATE conversations SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(
+        id: String,
+        pinned: Boolean,
+    ): Int
 
     @Query("SELECT * FROM conversations ORDER BY updatedAt DESC LIMIT 1")
     suspend fun latestConversation(): Conversation?
@@ -480,13 +527,20 @@ internal fun formatConversationTitle(
 
 @Database(
     entities = [Conversation::class, StoredMessage::class, StoredOpenAiPhases::class, StoredComposerDraft::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun chats(): ChatDao
 
     companion object {
+        val MIGRATION_3_4 =
+            object : Migration(3, 4) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+
         val MIGRATION_2_3 =
             object : Migration(2, 3) {
                 override fun migrate(db: SupportSQLiteDatabase) {

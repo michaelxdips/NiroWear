@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -53,6 +54,7 @@ internal fun providerHttpClient(): OkHttpClient =
             chain.proceed(request)
         }.connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
@@ -230,9 +232,7 @@ internal class ProviderHttp(
                                         fun frameLimit(candidate: CharSequence): Long {
                                             if (!allowLargeTerminalFrame) return normalMaxFrameBytes
                                             val head = if (frame.isNotEmpty()) frame else candidate
-                                            return if (currentEvent == "response.completed" ||
-                                                head.contains("\"response.completed\"")
-                                            ) {
+                                            return if (isLargeTerminalFrame(currentEvent, head)) {
                                                 largeMaxFrameBytes
                                             } else {
                                                 normalMaxFrameBytes
@@ -367,6 +367,22 @@ internal class ProviderHttp(
 }
 
 private val SSE_LINE_DELIMS = "\r\n".encodeUtf8()
+
+private val LARGE_TERMINAL_EVENT_TYPES =
+    setOf(
+        "response.completed",
+        "response.incomplete",
+        "response.output_text.done",
+        "response.content_part.done",
+        "response.output_item.done",
+    )
+
+private fun isLargeTerminalFrame(
+    currentEvent: String,
+    head: CharSequence,
+): Boolean =
+    currentEvent in LARGE_TERMINAL_EVENT_TYPES ||
+        LARGE_TERMINAL_EVENT_TYPES.any { eventType -> head.contains("\"$eventType\"") }
 
 /**
  * Reads one SSE line ended by `\n`, `\r\n`, or bare `\r` (or EOF), enforcing [maxBytes] across the

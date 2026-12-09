@@ -2,6 +2,10 @@ package com.nirowear.provider
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -297,6 +301,51 @@ class CompatibleProviderTest {
                 val largeResult = provider.listModels(p, SecretValue("test")) as ModelDiscoveryResult.Models
                 assertEquals(300, largeResult.ids.size)
                 assertTrue(largeResult.ids.contains("openrouter/model-1"))
+            }
+        }
+
+    @Test
+    fun v051AlternatingRolesReasoningDetailsToolCallsAndHttp402408Work() =
+        runBlocking {
+            val decoder = CompatibleStreamDecoder()
+            assertEquals(
+                listOf(StreamEvent.Working),
+                decoder.accept("""{"choices":[{"delta":{"reasoning_details":[{"text":"step 1"}]}}]}"""),
+            )
+            assertEquals(
+                listOf(StreamEvent.Working),
+                decoder.accept("""{"choices":[{"delta":{"thinking":"step 2"}}]}"""),
+            )
+            assertEquals(
+                listOf(StreamEvent.TextDelta("answer"), StreamEvent.Truncated),
+                decoder.accept("""{"choices":[{"delta":{"content":"answer"},"finish_reason":"tool_calls"}]}"""),
+            )
+
+            assertEquals(ProviderError.RATE_LIMITED, httpError(402))
+            assertEquals(ProviderError.TIMEOUT, httpError(408))
+
+            MockWebServer().use { server ->
+                val p = profile.copy(baseUrl = server.url("/v1").toString())
+                val provider = OpenAiCompatibleProvider(allowLocalHttp = true)
+                server.enqueue(
+                    MockResponse()
+                        .setHeader("Content-Type", "text/event-stream")
+                        .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+                )
+                val adjacentUsers =
+                    ChatRequest(
+                        listOf(
+                            ChatMessage(ChatRole.USER, "First question"),
+                            ChatMessage(ChatRole.USER, "Follow up"),
+                        ),
+                    )
+                assertEquals(
+                    listOf(StreamEvent.TextDelta("ok"), StreamEvent.Completed),
+                    provider.streamChat(adjacentUsers, p, SecretValue("test-key")).toList(),
+                )
+                val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                val roles = body.getValue("messages").jsonArray.map { it.jsonObject.getValue("role").jsonPrimitive.content }
+                assertEquals(listOf("system", "user"), roles)
             }
         }
 

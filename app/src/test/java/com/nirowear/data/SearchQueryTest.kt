@@ -96,4 +96,18 @@ class SearchQueryTest {
             }
         }
     }
+
+    @Test
+    fun findSearchMatchRangesAndWordBoundaryEllipsisWork() {
+        val text = "Linear algebra eigenvalues converge quickly"
+        val ranges = findSearchMatchRanges(text, listOf("eigen", "ALGEBRA"))
+        assertEquals(2, ranges.size)
+        assertEquals("algebra", text.substring(ranges[0].first, ranges[0].last + 1))
+        assertEquals("eigen", text.substring(ranges[1].first, ranges[1].last + 1))
+
+        val longText = "prefix word " + "filler ".repeat(12) + "eigenvalue target suffix " + "tail ".repeat(10)
+        val snippet = extractSearchSnippetPlain(longText, listOf("eigenvalue"), maxChars = 40)
+        assertTrue(snippet.contains("eigenvalue"))
+        assertTrue(snippet.startsWith("…") || snippet.endsWith("…"))
+    }
 }

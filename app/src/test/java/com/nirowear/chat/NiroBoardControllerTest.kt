@@ -368,5 +368,18 @@ class NiroBoardControllerTest {
             )
         assertFalse(settledInside.deferPageSwitch)
         assertEquals(NiroBoardPage.Math(MathCategory.GREEK), settledInside.page)
+
+        // Accepting a \macro autocomplete suggestion keeps the user on Alphabet.
+        val macroStaysAlphabet =
+            NiroBoardController.reducePage(
+                NiroBoardPageState(page = NiroBoardPage.Alphabet),
+                NiroBoardEvent.MacroCompleted(
+                    beforeText = "\$\\al\$",
+                    beforeCaret = 4,
+                    afterText = "\$\\alpha \$",
+                    afterCaret = 9,
+                ),
+            )
+        assertEquals(NiroBoardPage.Alphabet, macroStaysAlphabet.page)
     }
 }

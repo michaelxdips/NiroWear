@@ -105,9 +105,11 @@ internal object NativeMathGuard {
      * prove the result fits, and a refusal costs only the typeset form (the source text is shown).
      */
     private fun ruleSizesAreBounded(source: String): Boolean {
-        if (!source.contains("\\rule") || !RULE_NAME.containsMatchIn(source)) return true
-        val matches = RULE.findAll(source).toList()
-        if (matches.size != RULE_NAME.findAll(source).count()) return false
+        if (!source.contains("\\rule")) return true
+        val ruleOccurrences = RULE_NAME.findAll(source).filter { isUnescapedMatch(source, it.range.first) }.toList()
+        if (ruleOccurrences.isEmpty()) return true
+        val matches = RULE.findAll(source).filter { isUnescapedMatch(source, it.range.first) }.toList()
+        if (matches.size != ruleOccurrences.size) return false
         return matches.all { match ->
             val raiseGroup = match.groups[1]?.value
             val raiseOk =
@@ -135,20 +137,25 @@ internal object NativeMathGuard {
         return balancedAndBounded(source)
     }
 
+    private fun isUnescapedMatch(
+        source: String,
+        startIndex: Int,
+    ): Boolean {
+        var backslashes = 0
+        var i = startIndex - 1
+        while (i >= 0 && source[i] == '\\') {
+            backslashes++
+            i--
+        }
+        return backslashes % 2 == 0
+    }
+
     /**
      * Only flag a forbidden command when its leading `\` is unescaped (preceded by an even
      * number of backslashes), so `\\def` (LaTeX line break followed by word `def`) is admitted.
      */
     private fun containsForbiddenCommand(source: String): Boolean =
-        FORBIDDEN.findAll(source).any { match ->
-            var backslashes = 0
-            var i = match.range.first - 1
-            while (i >= 0 && source[i] == '\\') {
-                backslashes++
-                i--
-            }
-            backslashes % 2 == 0
-        }
+        FORBIDDEN.findAll(source).any { match -> isUnescapedMatch(source, match.range.first) }
 
     /**
      * Counts real group delimiters and checks balance in a single pass.

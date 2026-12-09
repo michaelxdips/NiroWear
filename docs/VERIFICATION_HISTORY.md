@@ -3,6 +3,17 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.5.1` pre-tag host, API 34 EN/ID emulator, R8 smoke & visual baseline (2026-12-09)
+
+- **Host release gate (`versionCode 27`, `versionName 0.5.1`, `app-release-unsigned.apk` = `4,796,405 B`)**:
+  - `:app:ktlintCheck`: **0** violations; `:app:lintDebug`: **0** errors / **0** source warnings (`GradleDependency=5`, `0` `UnusedResources`, `0` `PluralsCandidate`).
+  - `:app:testDebugUnitTest --rerun-tasks`: **443** tests across **62** suites (**442** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest`); EN/`in-ID` parity **479** / **479** `<string>` + `renderer_strings.xml` (**11** `<string>`, **4** `<plurals>` each).
+  - `:app:assembleRelease`: **passed** (`assets/dexopt/baseline.prof = 7,140 B`, `baseline.profm = 1,088 B`, `mapping.txt = 53,346,080 B`, `RENDER_TORTURE_FIXTURE.md` absent, `allowBackup=false`, `com.google.android.wearable` `required=false`, non-debuggable).
+- **Disposable API 34 (`sdk_gwear_x86_64`, `466×466 @ 320 dpi`, SwiftShader)**:
+  - **Post-final-edit `v0.5.1` verification (`en-US`)**: `NativeMathTest` **4/4**, `MathRtlPanTest` **2/2**, `ChatDatabaseMigrationTest` **1/1**, `NiroBoardComposeTest` **21/21**, `MathPaletteUiTest` **1/1**, `ModelSwitcherUiTest` **2/2** (`33.699s`).
+  - **EN regression (`StoppedStatusUiTest` `1/1`, `StreamFinalizationTest` `3/3`, `HistoryReadFailureTest` `1/1`, `ComposerImeCommitTest` `1/1`, `StopButtonCenterTest` `1/1`, `CodeBlockPanCueTest` `1/1`, `LinkActionsTest` `1/1`, `QuoteSemanticsTest` `1/1`) & `id-ID` parity (`MathPaletteUiTest` `1/1`, `RendererLocalizationTest` `3/3`)**: passed (`4/4` `id-ID` in `49.18s`); earlier untouched UI/provider suites (`WideInlineMathTest`, `NiroBoardMainActivityComposeTest`, `StreamingUiTest`, `ReaderSemanticsTest`, `ReaderNavigationTest`, `RotaryInputTest`, `ProviderSetupUiTest`, `PairingUiTest`) passed **21/21**.
+- **R8 release smoke & visual baseline (`nirowear-a`)**: Locally debug-signed release copy launched `LaunchState: COLD` (`TotalTime: 2699 ms` / `WaitTime: 2760 ms` first launch; `1687 ms` / `1807 ms` subsequent cold starts), walked Home, Menu, Voice/Math toggles, NiroBoard Alphabet (`niroboard_voice` Band 1 + Band 2 ```` ``` ```` + `?123` + `$`), Math `123` keypad, and `DraftReviewOverlay` `Source` (`$$$$` highlight) with **0** `AndroidRuntime:E` and visually verified 466 px bezel screenshots.
+
 ## Release `v0.5.0` pre-tag host, API 34 EN/ID emulator, R8 smoke & visual baseline (2026-12-09)
 
 - **Host release gate (`versionCode 26`, `versionName 0.5.0`, `app-release-unsigned.apk` = `4,619,665 B`)**:

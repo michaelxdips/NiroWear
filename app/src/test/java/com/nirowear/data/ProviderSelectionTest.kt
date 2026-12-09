@@ -4,6 +4,7 @@ import com.nirowear.provider.ProviderProfile
 import com.nirowear.provider.ProviderType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -83,5 +84,20 @@ class ProviderSelectionTest {
         assertEquals("future", nextSelection(listOf(profile("a")), "future", "a", storedIds(document)))
         // Deleting the profile that IS selected still falls back, readable or not.
         assertEquals("a", nextSelection(listOf(profile("a")), "future", "future", storedIds(document)))
+    }
+
+    @Test
+    fun recentModelsEncodingRoundTripsUpToCapAndDeduplicates() {
+        val raw =
+            encodeRecentModelsByProfile(
+                mapOf(
+                    "p1" to listOf("m1", "m2", "m3", "m4", "m5", "m6", "m7"),
+                    "p2" to listOf("x1"),
+                ),
+            )
+        val decoded = decodeRecentModelsByProfile(raw)
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5", "m6"), decoded["p1"])
+        assertEquals(listOf("x1"), decoded["p2"])
+        assertTrue(decodeRecentModelsByProfile("not-json").isEmpty())
     }
 }

@@ -45,6 +45,23 @@ private const val MAX_READ_RETRIES = 3L
 /** Maximum recent math palette key IDs persisted across sessions. */
 internal const val MAX_MATH_MRU_STORED = 12
 
+/** Maximum recent model IDs remembered per provider profile. */
+internal const val MAX_RECENT_MODELS_PER_PROFILE = 6
+
+enum class VoiceLanguagePref {
+    AUTO,
+    ENGLISH,
+    INDONESIAN,
+    SYSTEM,
+    ;
+
+    fun next(): VoiceLanguagePref = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromStored(raw: String?): VoiceLanguagePref = entries.firstOrNull { it.name == raw } ?: AUTO
+    }
+}
+
 private val credentialRefPattern = Regex("[a-f0-9-]{36}")
 
 enum class ReaderTextSize(
@@ -69,6 +86,8 @@ data class ProviderSettingsState(
     val textSize: ReaderTextSize = ReaderTextSize.STANDARD,
     val mathKeyboardEnabled: Boolean = false,
     val mathMruIds: List<String> = emptyList(),
+    val voiceLanguagePref: VoiceLanguagePref = VoiceLanguagePref.AUTO,
+    val recentModelsByProfile: Map<String, List<String>> = emptyMap(),
 ) {
     val selected: ProviderProfile? get() = profiles.find { it.id == selectedId }
 }
@@ -83,6 +102,8 @@ class ProviderSettings(
     private val textSizeKey = stringPreferencesKey("reader_text_size")
     private val mathKeyboardKey = booleanPreferencesKey("math_keyboard_enabled")
     private val mathMruKey = stringPreferencesKey("math_mru_ids")
+    private val voiceLanguagePrefKey = stringPreferencesKey("voice_language_pref")
+    private val recentModelsKey = stringPreferencesKey("recent_models_by_profile")
     private val mutex = Mutex()
     val state =
         store.data
@@ -105,6 +126,8 @@ class ProviderSettings(
                         textSize = ReaderTextSize.fromStored(prefs[textSizeKey]),
                         mathKeyboardEnabled = prefs[mathKeyboardKey] ?: false,
                         mathMruIds = decodeMathMruIds(prefs[mathMruKey]),
+                        voiceLanguagePref = VoiceLanguagePref.fromStored(prefs[voiceLanguagePrefKey]),
+                        recentModelsByProfile = decodeRecentModelsByProfile(prefs[recentModelsKey]),
                     )
                 } catch (
                     _: Exception,
@@ -196,8 +219,14 @@ class ProviderSettings(
                                 allowLanHttp =
                                     profile.allowLanHttp && profile.type == ProviderType.OPENAI_COMPATIBLE,
                             )
+                        val decoded = decode(raw)
+                        val existingIdx = decoded.indexOfFirst { it.id == profile.id }
                         val profiles =
-                            decode(raw).filterNot { it.id == profile.id } + persisted
+                            if (existingIdx >= 0) {
+                                decoded.toMutableList().apply { set(existingIdx, persisted) }
+                            } else {
+                                decoded + persisted
+                            }
                         // Preserve entries this build cannot decode instead of erasing them: an erased
                         // entry loses its credential reference, and cleanup would then delete its key.
                         prefs[profilesKey] = encodePreserving(profiles, raw)
@@ -259,6 +288,34 @@ class ProviderSettings(
             }
         }
 
+    suspend fun setVoiceLanguagePref(pref: VoiceLanguagePref) =
+        mutex.withLock {
+            store.edit { prefs ->
+                prefs[voiceLanguagePrefKey] = pref.name
+            }
+        }
+
+    /** Records [modelId] at the front of [profileId]'s recent-model history (capped at [MAX_RECENT_MODELS_PER_PROFILE]). */
+    suspend fun recordRecentModel(
+        profileId: String,
+        modelId: String,
+    ) {
+        val cleanProfile = profileId.trim()
+        val cleanModel = modelId.trim()
+        if (cleanProfile.isEmpty() || cleanModel.isEmpty() || cleanModel.length > 256) return
+        mutex.withLock {
+            store.edit { prefs ->
+                val current = decodeRecentModelsByProfile(prefs[recentModelsKey]).toMutableMap()
+                val updatedForProfile =
+                    (listOf(cleanModel) + current[cleanProfile].orEmpty())
+                        .distinct()
+                        .take(MAX_RECENT_MODELS_PER_PROFILE)
+                current[cleanProfile] = updatedForProfile
+                prefs[recentModelsKey] = encodeRecentModelsByProfile(current)
+            }
+        }
+    }
+
     /** Prepends [id] to the persisted math-palette MRU list, deduplicating and capping at [MAX_MATH_MRU_STORED]. */
     suspend fun recordMathMru(id: String) {
         if (id.isBlank()) return
@@ -297,6 +354,10 @@ class ProviderSettings(
                         // unrelated provider — the opposite of what readableSelection promises.
                         val selection = nextSelection(kept, prefs[selectedKey], id, storedIds(raw))
                         if (selection != null) prefs[selectedKey] = selection else prefs.remove(selectedKey)
+                        val recent = decodeRecentModelsByProfile(prefs[recentModelsKey])
+                        if (id in recent) {
+                            prefs[recentModelsKey] = encodeRecentModelsByProfile(recent - id)
+                        }
                     }
                 // Same rule as save() and recover(): cleanup deletes any ciphertext whose ref is absent, so
                 // the set must include entries this build cannot parse. Using the decoded refs here
@@ -476,3 +537,41 @@ internal fun decodeMathMruIds(raw: String?): List<String> {
         .take(MAX_MATH_MRU_STORED)
         .toList()
 }
+
+internal fun decodeRecentModelsByProfile(raw: String?): Map<String, List<String>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyMap()
+    val out = linkedMapOf<String, List<String>>()
+    for ((profileId, element) in obj) {
+        if (profileId.isBlank()) continue
+        val models =
+            runCatching { element.jsonArray }
+                .getOrNull()
+                ?.mapNotNull { item ->
+                    val prim = item as? JsonPrimitive
+                    if (prim != null && prim.isString) prim.content.trim().takeIf { it.isNotEmpty() } else null
+                }?.distinct()
+                ?.take(MAX_RECENT_MODELS_PER_PROFILE)
+                .orEmpty()
+        if (models.isNotEmpty()) out[profileId] = models
+    }
+    return out
+}
+
+internal fun encodeRecentModelsByProfile(map: Map<String, List<String>>): String =
+    buildJsonObject {
+        for ((profileId, models) in map) {
+            if (profileId.isBlank()) continue
+            val clean =
+                models
+                    .asSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .take(MAX_RECENT_MODELS_PER_PROFILE)
+                    .toList()
+            if (clean.isNotEmpty()) {
+                put(profileId, JsonArray(clean.map(::JsonPrimitive)))
+            }
+        }
+    }.toString()

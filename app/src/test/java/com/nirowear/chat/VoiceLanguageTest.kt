@@ -1,6 +1,8 @@
 package com.nirowear.chat
 
+import com.nirowear.data.VoiceLanguagePref
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.Locale
 
@@ -33,5 +35,13 @@ class VoiceLanguageTest {
         // The app has no French strings, so it shows English and must ask for English too.
         assertEquals("en-US", voiceLanguageTag(Locale.FRANCE))
         assertEquals("en-US", voiceLanguageTag(Locale.JAPAN))
+    }
+
+    @Test
+    fun voiceLanguagePrefOverridesAndSystemModeWork() {
+        assertEquals("en-US", voiceLanguageTag(Locale("id", "ID"), VoiceLanguagePref.ENGLISH))
+        assertEquals("id-ID", voiceLanguageTag(Locale.US, VoiceLanguagePref.INDONESIAN))
+        assertEquals("id-ID", voiceLanguageTag(Locale("id", "ID"), VoiceLanguagePref.AUTO))
+        assertNull(voiceLanguageTag(Locale.US, VoiceLanguagePref.SYSTEM))
     }
 }

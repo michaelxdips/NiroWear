@@ -142,5 +142,13 @@ class NativeMathGuardTest {
         assertTrue("LaTeX line break before 'def' (\\\\def) must pass", NativeMathGuard.isSafe("a \\\\def = b"))
         assertFalse("actual \\def macro must remain blocked", NativeMathGuard.isSafe("\\def\\foo{bar}"))
         assertFalse("three backslashes before def means newline + \\def, so must block", NativeMathGuard.isSafe("a \\\\\\def\\foo{bar}"))
+        assertTrue(
+            "LaTeX line break before 'rule' (\\\\rule) must pass",
+            NativeMathGuard.isSafe("a \\\\rule[99999pt]{1pt}{1pt}"),
+        )
+        assertFalse(
+            "Unescaped oversized \\rule after line break (\\\\\\rule) must still block",
+            NativeMathGuard.isSafe("a \\\\\\rule[99999pt]{1pt}{1pt}"),
+        )
     }
 }

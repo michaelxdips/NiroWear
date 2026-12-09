@@ -39,39 +39,7 @@ private const val ANTHROPIC_VERSION = "2026-10-21"
  */
 private const val METADATA_TIMEOUT_MS = 15_000L
 private const val MAX_METADATA_CACHE_ENTRIES = 64
-
-/**
- * Documented StopReason values. All of them end the message; only the presence of `message_stop`
- * proves the stream completed, so none of these may be treated as a failure.
- */
-private val KNOWN_STOP_REASONS =
-    setOf(
-        "end_turn",
-        "max_tokens",
-        "stop_sequence",
-        "tool_use",
-        "pause_turn",
-        "refusal",
-        "model_context_window_exceeded",
-    )
-
-/**
- * Stop reasons that END the answer EARLY, whatever caused them.
- *
- * `max_tokens` and `model_context_window_exceeded` are length caps. `pause_turn` means the server
- * paused a long turn and expects the client to resend to continue — this client never resends, so the
- * answer is genuinely unfinished. `tool_use` means the model stopped to call a tool that this product
- * neither renders nor executes. All four were counted as Completed, so a cut answer was stored
- * SUCCESS with no status line: the exact undisclosed-cut class [StreamEvent.Truncated] exists to
- * remove, and Gemini's CONTINUATION was already reported this way.
- */
-private val CUT_STOP_REASONS =
-    setOf(
-        "max_tokens",
-        "model_context_window_exceeded",
-        "pause_turn",
-        "tool_use",
-    )
+private const val DEFAULT_MAX_TOKENS = 8_192
 
 class AnthropicProvider(
     client: OkHttpClient = providerHttpClient(),
@@ -89,6 +57,14 @@ class AnthropicProvider(
      */
     private val maxTokensByModel = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+    private fun cacheMaxTokens(
+        key: String,
+        value: Int,
+    ) {
+        if (maxTokensByModel.size >= MAX_METADATA_CACHE_ENTRIES) maxTokensByModel.clear()
+        maxTokensByModel[key] = value
+    }
+
     override suspend fun validate(
         profile: ProviderProfile,
         secret: SecretValue,
@@ -99,13 +75,14 @@ class AnthropicProvider(
         secret: SecretValue,
     ): ModelDiscoveryResult =
         try {
+            val normalizedBase = Endpoints.normalize(profile.baseUrl, allowLocalHttp)
             val ids = mutableSetOf<String>()
             val cursors = mutableSetOf<String>()
             var cursor: String? = null
             do {
                 val url =
                     Endpoints
-                        .compatible(profile.baseUrl, "models", allowLocalHttp)
+                        .compatible(normalizedBase, "models", allowLocalHttp)
                         .newBuilder()
                         .addQueryParameter("limit", "1000")
                         .apply { cursor?.let { addQueryParameter("after_id", it) } }
@@ -119,8 +96,16 @@ class AnthropicProvider(
                 val root = Json.parseToJsonElement(payloadText).jsonObject
                 // One malformed entry must not discard an otherwise valid list.
                 root["data"]?.jsonArray.orEmpty().forEach { element ->
-                    val id = (element as? JsonObject)?.get("id").stringOrNull()
-                    if (id != null && id.isNotBlank() && id.length <= 256) ids += id
+                    val entry = element as? JsonObject ?: return@forEach
+                    val id = entry["id"].stringOrNull()
+                    if (id != null && id.isNotBlank() && id.length <= 256) {
+                        ids += id
+                        val maxTokens =
+                            (entry["max_tokens"] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+                        if (maxTokens != null && maxTokens > 0) {
+                            cacheMaxTokens("$normalizedBase|$id", maxTokens)
+                        }
+                    }
                     // ponytail: 10k discovered IDs; raise after watch picker/heap acceptance.
                     require(ids.size <= 10_000)
                 }
@@ -202,32 +187,27 @@ class AnthropicProvider(
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: SafeProviderException) {
+                                if (error.error == ProviderError.INVALID_CREDENTIAL ||
+                                    error.error == ProviderError.PERMISSION_DENIED
+                                ) {
+                                    throw error
+                                }
                                 if (error.error == ProviderError.MODEL_UNAVAILABLE) deterministic = true
                                 null
                             } catch (_: Exception) {
                                 null
                             }
                         if (fetched != null && fetched > 0) {
-                            if (maxTokensByModel.size >= MAX_METADATA_CACHE_ENTRIES) maxTokensByModel.clear()
-                            maxTokensByModel[metadataKey] = fetched
+                            cacheMaxTokens(metadataKey, fetched)
                             fetched
                         } else if (deterministic) {
-                            if (maxTokensByModel.size >= MAX_METADATA_CACHE_ENTRIES) maxTokensByModel.clear()
-                            maxTokensByModel[metadataKey] = -1
+                            cacheMaxTokens(metadataKey, -1)
                             -1
                         } else {
                             null
                         }
                     }
-                // Fallback output budget when model metadata is unavailable.
-                //
-                // 4096, not 8192: metadata is the only honest source, and a value ABOVE a model's own
-                // cap is rejected with a 400, which fails the whole turn. 4096 is within the documented
-                // maximum for every Messages model, so the worst case with unknown metadata is a
-                // disclosed Truncated answer instead of no answer at all.
-                // ponytail: raise only from provider limit metadata; a one-shot retry with a smaller cap
-                // on a 400 would let this be optimistic again.
-                val maxTokens = reportedMaxTokens?.takeIf { it > 0 } ?: 4_096
+                val maxTokens = reportedMaxTokens?.takeIf { it > 0 } ?: DEFAULT_MAX_TOKENS
                 val payload =
                     buildJsonObject {
                         put("model", profile.selectedModelId)
@@ -294,6 +274,7 @@ internal class AnthropicStreamDecoder {
     private var nextIndex = 0
     private var reason: String? = null
     private var hasText = false
+    private var hasActivity = false
 
     /** Indices of blocks we deliberately do not render (thinking, tool_use, ...). */
     private val skipped = mutableSetOf<Int>()
@@ -329,12 +310,20 @@ internal class AnthropicStreamDecoder {
                     // is still the only thing that proves success.
                     if (content.getValue("type").jsonPrimitive.content != "text") {
                         skipped.add(index)
+                        hasActivity = true
                         // A thinking block that streams for minutes is the provider WORKING, not a
                         // dead socket: it must keep the idle deadline alive without being rendered.
                         listOf(StreamEvent.Working)
                     } else {
                         block = index
-                        val text = requireNotNull(content["text"].stringOrNull())
+                        val text =
+                            if (content.containsKey("text")) {
+                                val primitive = content.getValue("text").jsonPrimitive
+                                require(primitive.isString)
+                                primitive.content
+                            } else {
+                                ""
+                            }
                         if (text.isNotEmpty()) {
                             hasText = true
                             listOf(StreamEvent.TextDelta(text))
@@ -398,33 +387,55 @@ internal class AnthropicStreamDecoder {
                 }
 
                 "message_stop" -> {
-                    // `hasText` is deliberately NOT required: a refusal, or a reply made only of
-                    // thinking blocks, legitimately ends with no text. message_stop plus a stop_reason
-                    // is the protocol's own completion proof.
-                    //
-                    // A MISSING stop_reason is not a framing fault either (the SDK types it
-                    // `StopReason | null`): requiring it turned a fully delivered answer into
-                    // "Stream interrupted" with the whole text underneath. But text IS required when
-                    // the reason is absent — a stream that ends here having said nothing proves
-                    // nothing, and saving it as SUCCESS left a permanently blank answer.
-                    require(started && block == null && (reason == null || reason in KNOWN_STOP_REASONS))
-                    if (reason == "refusal") {
-                        listOf(
-                            if (hasText) StreamEvent.Truncated else StreamEvent.Failure(ProviderError.PROMPT_BLOCKED),
-                        )
-                    } else if (reason == null && !hasText) {
-                        listOf(StreamEvent.Failure(ProviderError.PROTOCOL))
-                    } else if (reason in CUT_STOP_REASONS) {
-                        listOf(StreamEvent.Truncated)
-                    } else {
-                        listOf(StreamEvent.Completed)
+                    require(started && block == null)
+                    when (reason) {
+                        "refusal" -> {
+                            listOf(
+                                if (hasText) {
+                                    StreamEvent.Truncated
+                                } else {
+                                    StreamEvent.Failure(
+                                        ProviderError.PROMPT_BLOCKED,
+                                    )
+                                },
+                            )
+                        }
+
+                        null -> {
+                            listOf(
+                                if (hasText) StreamEvent.Completed else StreamEvent.Failure(ProviderError.PROTOCOL),
+                            )
+                        }
+
+                        "end_turn", "stop_sequence" -> {
+                            listOf(
+                                if (hasText || hasActivity) {
+                                    StreamEvent.Completed
+                                } else {
+                                    StreamEvent.Failure(ProviderError.PROTOCOL)
+                                },
+                            )
+                        }
+
+                        else -> {
+                            // Documented cut reasons (max_tokens, model_context_window_exceeded,
+                            // pause_turn, tool_use) and any unknown future stop_reason disclose
+                            // Truncated when text arrived, or fail PROTOCOL if nothing was emitted.
+                            listOf(
+                                if (hasText) StreamEvent.Truncated else StreamEvent.Failure(ProviderError.PROTOCOL),
+                            )
+                        }
                     }
                 }
 
                 "error" -> {
+                    val errorObj = root["error"] as? JsonObject
                     listOf(
                         StreamEvent.Failure(
-                            anthropicError((root["error"] as? JsonObject)?.get("type").stringOrNull()),
+                            anthropicError(
+                                errorObj?.get("type").stringOrNull(),
+                                errorObj?.get("message").stringOrNull(),
+                            ),
                         ),
                     )
                 }
@@ -440,42 +451,59 @@ internal class AnthropicStreamDecoder {
 }
 
 /** One mapping for the error type, whether it arrives in the stream or in a non-2xx body. */
-private fun anthropicError(type: String?): ProviderError =
+private fun anthropicError(
+    type: String?,
+    message: String? = null,
+): ProviderError =
     when (type) {
-        "authentication_error" -> ProviderError.INVALID_CREDENTIAL
-        "permission_error" -> ProviderError.PERMISSION_DENIED
-        "not_found_error" -> ProviderError.MODEL_UNAVAILABLE
-        "rate_limit_error" -> ProviderError.RATE_LIMITED
-        "api_error", "overloaded_error" -> ProviderError.SERVER
-        else -> ProviderError.HTTP
+        "authentication_error" -> {
+            ProviderError.INVALID_CREDENTIAL
+        }
+
+        "permission_error" -> {
+            ProviderError.PERMISSION_DENIED
+        }
+
+        "not_found_error" -> {
+            ProviderError.MODEL_UNAVAILABLE
+        }
+
+        "rate_limit_error" -> {
+            ProviderError.RATE_LIMITED
+        }
+
+        "api_error", "overloaded_error" -> {
+            ProviderError.SERVER
+        }
+
+        "invalid_request_error" -> {
+            if (message?.contains("credit balance", ignoreCase = true) == true) {
+                ProviderError.RATE_LIMITED
+            } else {
+                ProviderError.HTTP
+            }
+        }
+
+        else -> {
+            ProviderError.HTTP
+        }
     }
 
 /**
  * The reason Anthropic gives in a non-2xx body, which the status alone cannot express.
  *
- * A 400 is `invalid_request_error` for a malformed request, a `max_tokens` above the model's cap (the
- * case the 4096 fallback invites) or an exhausted credit balance — three different user actions behind
- * one status. Only a type this build recognises is returned; null lets the status mapping stand.
+ * A 400 is `invalid_request_error` for a malformed request, a `max_tokens` above the model's cap,
+ * or an exhausted credit balance — three different user actions behind one status. Only a reason
+ * this build recognises is returned; null lets the status mapping stand.
  */
 internal fun anthropicHttpError(body: String): ProviderError? {
-    val type =
+    val error =
         runCatching {
             Json
                 .parseToJsonElement(body)
                 .jsonObject["error"]
                 ?.jsonObject
-                ?.get("type")
-                .stringOrNull()
-        }.getOrNull()
-    return when (type) {
-        "authentication_error",
-        "permission_error",
-        "not_found_error",
-        "rate_limit_error",
-        "api_error",
-        "overloaded_error",
-        -> anthropicError(type)
-
-        else -> null
-    }
+        }.getOrNull() ?: return null
+    val mapped = anthropicError(error["type"].stringOrNull(), error["message"].stringOrNull())
+    return mapped.takeIf { it != ProviderError.HTTP }
 }

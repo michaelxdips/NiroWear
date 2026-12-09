@@ -7,12 +7,14 @@ import android.graphics.drawable.Drawable
 import android.widget.Toast
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -41,6 +44,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -228,9 +233,17 @@ fun DocumentBlock(
                         },
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val isTaskChecked = block.marker.endsWith("☑")
+                val isTaskUnchecked = block.marker.endsWith("☐")
                 Text(
                     block.marker,
                     fontSize = 16.sp,
+                    color =
+                        when {
+                            isTaskChecked -> Color(0xFF81C784)
+                            isTaskUnchecked -> Color(0xFF99AABB)
+                            else -> Color.Unspecified
+                        },
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.widthIn(min = 22.dp),
@@ -255,9 +268,10 @@ fun DocumentBlock(
         }
 
         is ContentBlock.Code -> {
+            val lang = block.language.ifEmpty { null }
             Column {
-                CodeHeaderBar(language = block.language.ifEmpty { null })
-                CodeBlockScrollable(block.source)
+                CodeHeaderBar(language = lang)
+                CodeBlockScrollable(code = block.source, language = lang)
             }
         }
 
@@ -289,7 +303,7 @@ fun DocumentBlock(
                             if (cell.isEmpty()) {
                                 Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
                             } else {
-                                RichText(cell, measurer = measurer)
+                                RichText(cell, measurer = measurer, compactLinks = true)
                             }
                         }
                     }
@@ -318,13 +332,17 @@ fun DocumentBlock(
     }
 }
 
-/** Draws edge fades, slate cue bars, and gesture exclusion only along directions where [scroll] can pan. */
+/** Draws edge fades, slate cue bars, bottom progress bar, and gesture exclusion when [scroll] can pan. */
 internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
     this
         .then(if (scroll.canScrollForward || scroll.canScrollBackward) Modifier.systemGestureExclusion() else Modifier)
         .drawWithCache {
             val cueColor = Color(0xFF99AABB)
+            val trackColor = Color(0xFF2B3440)
+            val thumbColor = Color(0xFF4DD0E1)
             val barWidth = 2.dp.toPx()
+            val trackHeight = 2.dp.toPx()
+            val trackInsetX = 6.dp.toPx().coerceAtMost(size.width / 6f)
             val fadeWidth = 18.dp.toPx().coerceAtMost(size.width / 3f)
             val insetY = 6.dp.toPx().coerceAtMost(size.height / 4f)
             val barHeight = (size.height - insetY * 2f).coerceAtLeast(0f)
@@ -372,6 +390,28 @@ internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
                         size = Size(barWidth, barHeight),
                     )
                 }
+                val maxScroll = scroll.maxValue
+                val trackWidth = (size.width - trackInsetX * 2f).coerceAtLeast(0f)
+                if (maxScroll > 0 && trackWidth > 0f && size.height > trackHeight * 2f) {
+                    val trackY = size.height - trackHeight
+                    drawRect(
+                        color = trackColor,
+                        topLeft = Offset(trackInsetX, trackY),
+                        size = Size(trackWidth, trackHeight),
+                    )
+                    val visibleW = size.width
+                    val totalW = (visibleW + maxScroll).coerceAtLeast(1f)
+                    val thumbFraction = (visibleW / totalW).coerceIn(0.12f, 1f)
+                    val thumbW = (trackWidth * thumbFraction).coerceAtLeast(trackHeight * 2f).coerceAtMost(trackWidth)
+                    val progress = (scroll.value.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+                    val orderedProgress = if (isRtl) 1f - progress else progress
+                    val thumbLeft = trackInsetX + (trackWidth - thumbW) * orderedProgress
+                    drawRect(
+                        color = thumbColor,
+                        topLeft = Offset(thumbLeft, trackY),
+                        size = Size(thumbW, trackHeight),
+                    )
+                }
             }
         }
 
@@ -390,19 +430,22 @@ private fun CodeHeaderBar(language: String?) {
 @Composable
 private fun CodeBlockScrollable(
     code: String,
+    language: String? = null,
     topPaddingDp: Dp = 6.dp,
     bottomPaddingDp: Dp = 6.dp,
+    shape: Shape = RoundedCornerShape(8.dp),
+    scroll: ScrollState = rememberScrollState(),
 ) {
-    val scroll = rememberScrollState()
+    val highlighted = remember(code, language) { CodeSyntaxHighlighter.highlight(code, language) }
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(shape)
             .background(Color(0xFF10141A))
             .horizontalPanCues(scroll),
     ) {
         Text(
-            code,
+            highlighted,
             fontFamily = FontFamily.Monospace,
             fontSize = 14.sp,
             lineHeight = 20.sp,
@@ -428,6 +471,7 @@ private fun CodeBlockScrollable(
 internal fun RenderUnitView(
     unit: RenderUnit,
     measurer: TextMeasurer = rememberTextMeasurer(),
+    codeScrollStates: Map<String, ScrollState> = emptyMap(),
 ) {
     when (unit) {
         is RenderUnit.Whole -> {
@@ -435,21 +479,51 @@ internal fun RenderUnitView(
         }
 
         is RenderUnit.CodeChunk -> {
+            val fallbackScroll = rememberScrollState()
+            val sharedScroll = codeScrollStates[unit.blockKey] ?: fallbackScroll
+            val chunkShape =
+                when {
+                    unit.isFirstChunk && unit.isLastChunk -> RoundedCornerShape(8.dp)
+                    unit.isFirstChunk -> RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+                    unit.isLastChunk -> RoundedCornerShape(bottomStart = 8.dp, bottomEnd = 8.dp)
+                    else -> RectangleShape
+                }
             Column {
                 if (unit.isFirstChunk && unit.language != null) {
                     CodeHeaderBar(language = unit.language)
                 }
                 CodeBlockScrollable(
                     code = unit.text,
+                    language = unit.highlightLanguage ?: unit.language,
                     topPaddingDp = if (unit.isFirstChunk) 6.dp else 0.dp,
                     bottomPaddingDp = if (unit.isLastChunk) 6.dp else 0.dp,
+                    shape = chunkShape,
+                    scroll = sharedScroll,
                 )
             }
         }
 
         is RenderUnit.TableRowUnit -> {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val cardShape = RoundedCornerShape(10.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(Color(0xFF0E1218))
+                            .border(1.dp, Color(0xFF232A34), cardShape)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (unit.totalRows > 1) {
+                        Text(
+                            text = "${unit.rowIndex + 1} / ${unit.totalRows}",
+                            fontSize = 10.sp,
+                            color = Color(0xFF8E99A8),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     unit.cells.forEachIndexed { index, cell ->
                         val label = unit.headers.getOrNull(index).orEmpty()
                         // Heading semantics only on the first row, so a 100-row table does not become
@@ -466,7 +540,7 @@ internal fun RenderUnitView(
                         if (cell.isEmpty()) {
                             Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
                         } else {
-                            RichText(cell, measurer = measurer)
+                            RichText(cell, measurer = measurer, compactLinks = true)
                         }
                     }
                 }
@@ -510,6 +584,7 @@ private fun RichText(
     semanticsHeading: Boolean = heading != null,
     textColor: Color = Color.White,
     measurer: TextMeasurer = rememberTextMeasurer(),
+    compactLinks: Boolean = false,
 ) {
     val links = remember(content) { content.mapNotNull { it.link }.filter { isOpenableLink(it) }.distinct() }
     val linkActions = links.isNotEmpty()
@@ -523,7 +598,7 @@ private fun RichText(
                     semanticsHeading = semanticsHeading,
                     textColor = textColor,
                 )
-                LinkActions(links)
+                if (compactLinks) CompactLinkChips(links) else LinkActions(links)
             }
             return
         }
@@ -538,7 +613,8 @@ private fun RichText(
         return
     }
     val density = LocalDensity.current
-    val math = rememberMathList(content)
+    val mathFontSize = if (heading != null) headingFontSize(heading) else 18.sp
+    val math = rememberMathList(content, fontSize = mathFontSize)
     val fallbackSize = headingFontSize(heading)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val width = with(density) { maxWidth.toPx() }
@@ -583,7 +659,7 @@ private fun RichText(
             if (linkActions) {
                 Column {
                     InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
-                    LinkActions(links)
+                    if (compactLinks) CompactLinkChips(links) else LinkActions(links)
                 }
             } else {
                 InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
@@ -604,7 +680,12 @@ private fun RichText(
                             textColor = textColor,
                         )
                     }
-                    MathContent(content[index].text, complete = true, preResolvedDrawable = math[index])
+                    MathContent(
+                        source = content[index].text,
+                        complete = true,
+                        preResolvedDrawable = math[index],
+                        fontSize = mathFontSize,
+                    )
                     start = index + 1
                 }
                 if (start <
@@ -618,7 +699,47 @@ private fun RichText(
                         textColor = textColor,
                     )
                 }
-                if (linkActions) LinkActions(links)
+                if (linkActions) {
+                    if (compactLinks) CompactLinkChips(links) else LinkActions(links)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactLinkChips(links: List<String>) {
+    val context = LocalContext.current
+    val shown = links.take(MAX_LINK_ACTIONS)
+    val chipShape = RoundedCornerShape(14.dp)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        shown.forEach { link ->
+            val label = linkHostLabel(link) ?: link
+            Box(
+                modifier =
+                    Modifier
+                        .heightIn(max = 28.dp)
+                        .clip(chipShape)
+                        .background(Color(0xFF1A2636))
+                        .border(1.dp, Color(0xFF3A4F6B), chipShape)
+                        .clickable {
+                            openHttpLink(context, link)?.let {
+                                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                            }
+                        }.padding(horizontal = 10.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    color = Color(0xFFA8C7FA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -729,8 +850,9 @@ private fun InlineRichText(
             }
         }
     var pendingInlineLink by remember(content) { mutableStateOf<String?>(null) }
+    val strikeFlags = remember(content) { content.map { ResponseParser.isStrikethrough(it) } }
     val text =
-        remember(content, math, heading, context) {
+        remember(content, strikeFlags, math, heading, context) {
             buildAnnotatedString {
                 append(paragraphDirectionMarker(content))
                 content.forEachIndexed { index, span ->
@@ -742,6 +864,27 @@ private fun InlineRichText(
                     // mailto: and javascript: used to render blue and underlined with no click action,
                     // so the reader was told "this is tappable" and nothing happened.
                     val link = span.link?.takeIf { isOpenableLink(it) }
+                    val isStrike = strikeFlags.getOrNull(index) == true
+                    val decoration =
+                        when {
+                            link != null && isStrike -> {
+                                TextDecoration.combine(
+                                    listOf(TextDecoration.Underline, TextDecoration.LineThrough),
+                                )
+                            }
+
+                            link != null -> {
+                                TextDecoration.Underline
+                            }
+
+                            isStrike -> {
+                                TextDecoration.LineThrough
+                            }
+
+                            else -> {
+                                null
+                            }
+                        }
                     val style =
                         SpanStyle(
                             fontWeight = if (span.bold || heading != null) FontWeight.Bold else null,
@@ -749,7 +892,7 @@ private fun InlineRichText(
                             fontFamily = if (span.code) FontFamily.Monospace else null,
                             background = if (span.code) Color(0xFF25282D) else Color.Unspecified,
                             color = if (link != null) Color(0xFFA8C7FA) else Color.Unspecified,
-                            textDecoration = if (link != null) TextDecoration.Underline else null,
+                            textDecoration = decoration,
                         )
                     withStyle(style) {
                         if (link != null) {

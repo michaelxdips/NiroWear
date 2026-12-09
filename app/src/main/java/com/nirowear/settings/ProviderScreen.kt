@@ -56,6 +56,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -89,6 +90,7 @@ import com.nirowear.provider.ProviderProfile
 import com.nirowear.provider.ProviderType
 import com.nirowear.provider.SafeProviderException
 import com.nirowear.provider.SecretValue
+import com.nirowear.security.CredentialUnavailable
 import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.rememberWatchMetrics
 import kotlinx.coroutines.CancellationException
@@ -106,6 +108,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.Locale
 import java.util.UUID
 
@@ -158,6 +161,26 @@ internal fun hasLocalNetworkPermission(context: Context): Boolean =
     Build.VERSION.SDK_INT < 37 ||
         ContextCompat.checkSelfPermission(context, ACCESS_LOCAL_NETWORK_PERMISSION) ==
         PackageManager.PERMISSION_GRANTED
+
+private fun needsLocalNetworkPermission(
+    baseUrl: String,
+    allowLanHttp: Boolean,
+): Boolean {
+    if (allowLanHttp) return true
+    val host =
+        runCatching {
+            baseUrl
+                .trim()
+                .toHttpUrl()
+                .host
+                .lowercase(Locale.US)
+        }.getOrNull() ?: return false
+    return Endpoints.isRfc1918Ipv4(host) ||
+        host == "localhost" ||
+        host == "127.0.0.1" ||
+        host == "10.0.2.2" ||
+        host.endsWith(".local")
+}
 
 private fun ProviderType.nameRes(): Int =
     when (this) {
@@ -225,8 +248,10 @@ fun ProviderScreen(
     var reveal by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var formModelFilter by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmDelete by remember(edit?.id) { mutableStateOf(false) }
+    var savedSecondaryProfileId by remember { mutableStateOf<String?>(null) }
     // Guards a double tap while the listener is being created off the UI thread: a second tap would
     // otherwise build a second server and bind a second port.
     var pairingStarting by remember { mutableStateOf(false) }
@@ -238,10 +263,21 @@ fun ProviderScreen(
     var pairing by remember { mutableStateOf<PairingServer?>(null) }
     var pairingWifi by remember { mutableStateOf<PairingWifiSession?>(null) }
     var pairingConnected by remember { mutableStateOf(false) }
+    var pairingHasSavedKey by remember { mutableStateOf(false) }
     var pairingShowWifiAction by remember { mutableStateOf(false) }
     var pairingFetchScope by remember { mutableStateOf<CoroutineScope?>(null) }
     var pairingNote by remember { mutableStateOf("") }
     var remainingSecs by remember(pairing) { mutableIntStateOf(pairing?.remainingSeconds() ?: 0) }
+    val selectedProfile = state.selected
+    val inPickerMode = modelPicker && !adding && editId == null && selectedProfile != null
+    var pickerQuery by remember(selectedProfile?.id) { mutableStateOf("") }
+    var pickerModelCache by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
+    var pickerLoading by remember(selectedProfile?.id) { mutableStateOf(false) }
+    var pickerError by remember(selectedProfile?.id) { mutableStateOf("") }
+    var pickerNeedsLanPermission by remember(selectedProfile?.id) { mutableStateOf(false) }
+    var pickerRetryNonce by remember { mutableIntStateOf(0) }
+    var pickerForceRefreshId by remember { mutableStateOf<String?>(null) }
+    var pickingProvider by remember(inPickerMode) { mutableStateOf(false) }
     var pendingLocalNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val localNetworkPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -253,6 +289,8 @@ fun ProviderScreen(
                 val denied = resources.getString(R.string.provider_local_network_denied)
                 pairingNote = denied
                 message = denied
+                pickerError = denied
+                pickerNeedsLanPermission = true
             }
         }
     // Remote input is what makes typing on a watch tolerable, so advertise it only when the enabled
@@ -261,25 +299,33 @@ fun ProviderScreen(
     val listState = rememberLazyListState()
     BindSimpleRotaryScroll(listState)
     LaunchedEffect(adding, edit?.id, pairing != null, modelPicker) { listState.scrollToItem(0) }
-    LaunchedEffect(type, base, key, allowLanHttp, edit?.id) { models = emptyList() }
-    val selectedProfile = state.selected
-    val inPickerMode = modelPicker && !adding && editId == null && selectedProfile != null
-    var pickerQuery by remember(selectedProfile?.id) { mutableStateOf("") }
-    var pickerModels by remember(selectedProfile?.id) { mutableStateOf<List<String>>(emptyList()) }
-    var pickerLoading by remember { mutableStateOf(false) }
-    var pickerError by remember(selectedProfile?.id) { mutableStateOf("") }
-    var pickingProvider by remember(inPickerMode) { mutableStateOf(false) }
-    LaunchedEffect(inPickerMode, selectedProfile?.id) {
+    LaunchedEffect(type, base, key, allowLanHttp, edit?.id) {
+        models = emptyList()
+        formModelFilter = ""
+    }
+    LaunchedEffect(inPickerMode, selectedProfile?.id, pickerRetryNonce) {
         val target = selectedProfile ?: return@LaunchedEffect
         if (!inPickerMode) return@LaunchedEffect
-        if (target.allowLanHttp && !hasLocalNetworkPermission(context)) {
+        val forceRefresh = pickerForceRefreshId == target.id
+        if (forceRefresh) pickerForceRefreshId = null
+        val cached = pickerModelCache[target.id]
+        if (cached != null && !forceRefresh) {
             pickerLoading = false
-            pickerModels = emptyList()
+            pickerError = ""
+            pickerNeedsLanPermission = false
+            return@LaunchedEffect
+        }
+        if (needsLocalNetworkPermission(target.baseUrl, target.allowLanHttp) &&
+            !hasLocalNetworkPermission(context)
+        ) {
+            pickerLoading = false
+            pickerNeedsLanPermission = true
             pickerError = resources.getString(R.string.provider_local_network_denied)
             return@LaunchedEffect
         }
         pickerLoading = true
         pickerError = ""
+        pickerNeedsLanPermission = false
         try {
             val adapter = app.provider(target.type)
             if (adapter == null) {
@@ -293,11 +339,12 @@ fun ProviderScreen(
                 } ?: ModelDiscoveryResult.Unavailable(ProviderError.TIMEOUT)
             when (result) {
                 is ModelDiscoveryResult.Models -> {
-                    pickerModels = result.ids
+                    pickerModelCache = pickerModelCache + (target.id to result.ids)
+                    pickerError = ""
+                    pickerNeedsLanPermission = false
                 }
 
                 is ModelDiscoveryResult.Unavailable -> {
-                    pickerModels = emptyList()
                     val specific = errorText(resources, result.error.code(hasText = false))
                     pickerError =
                         if (specific != null) {
@@ -309,8 +356,10 @@ fun ProviderScreen(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: CredentialUnavailable) {
+            pickerError = resources.getString(R.string.provider_error_credential_reentry)
+            pickerNeedsLanPermission = false
         } catch (_: Exception) {
-            pickerModels = emptyList()
             pickerError = resources.getString(R.string.provider_models_unavailable)
         } finally {
             pickerLoading = false
@@ -365,13 +414,16 @@ fun ProviderScreen(
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
-    val keepScreenOn = pairing != null
-    DisposableEffect(keepScreenOn) {
+    val keepScreenOn = pairingStarting || pairing != null
+    val view = LocalView.current
+    DisposableEffect(keepScreenOn, view) {
         val window = (context as? android.app.Activity)?.window
         if (keepScreenOn) {
+            view.keepScreenOn = true
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
+            view.keepScreenOn = false
             if (keepScreenOn) {
                 window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
@@ -412,23 +464,34 @@ fun ProviderScreen(
     // persistence path and no way for an arriving key to skip the promotion probe. Manual entry
     // passes its field value; a paired key is handed over directly so it never has to exist in
     // the revealable editing state.
-    suspend fun saveProfile(explicit: SecretValue? = null): Boolean {
+    suspend fun saveProfileWithError(explicit: SecretValue? = null): String? {
         busy = true
         val hadPrevious = editId != null && state.profiles.any { it.id == editId }
+        val priorSelectedId = state.selectedId
         try {
+            val targetProfile = profile()
             val supplied = explicit ?: key.takeIf { it.isNotBlank() }?.let { requireCleanManualKey(it) }
             val cleaned =
-                app.settings.save(profile(), supplied) { p, candidate ->
+                app.settings.save(targetProfile, supplied) { p, candidate ->
                     // A missing adapter is a configuration error, not a null to assert away:
                     // report it as a validation failure the user can see.
                     val adapter = app.provider(p.type) ?: return@save ProviderError.PROTOCOL
                     adapter.validate(p, candidate)
+                }
+            runCatching { app.settings.recordRecentModel(targetProfile.id, targetProfile.selectedModelId) }
+            pickerModelCache = pickerModelCache - targetProfile.id
+            savedSecondaryProfileId =
+                if (priorSelectedId != null && priorSelectedId != targetProfile.id) {
+                    targetProfile.id
+                } else {
+                    null
                 }
             key = ""
             editId = null
             adding = false
             allowLanHttp = false
             models = emptyList()
+            formModelFilter = ""
             confirmDelete = false
             pairingNote = ""
             message =
@@ -437,9 +500,13 @@ fun ProviderScreen(
                 } else {
                     resources.getString(R.string.provider_saved_cleanup_pending)
                 }
-            return true
+            return null
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: CredentialUnavailable) {
+            val reentry = resources.getString(R.string.provider_error_credential_reentry)
+            message = reentry
+            return reentry
         } catch (failure: Exception) {
             // A rejected replacement key arrives as SafeProviderException from the promotion probe.
             // Naming the cause beats "Secure save failed" when the real problem is a 401.
@@ -479,11 +546,52 @@ fun ProviderScreen(
                         resources.getString(R.string.provider_save_failed)
                     }
                 }
-            return false
+            return when {
+                failure is SafeProviderException -> {
+                    if (failure.error == ProviderError.CREDENTIAL_REENTRY) {
+                        resources.getString(R.string.provider_error_credential_reentry)
+                    } else {
+                        failure.error.name
+                    }
+                }
+
+                failure.message == INVALID_KEY_CHARS_MSG ||
+                    failure.message == "Invalid credential format" ||
+                    failure.message == "API key required" -> {
+                    "INVALID_KEY"
+                }
+
+                failure.message == "HTTPS required" -> {
+                    "HTTPS_REQUIRED"
+                }
+
+                failure.message == "Enter API base, not request endpoint" -> {
+                    "BASE_IS_ENDPOINT"
+                }
+
+                failure.message == "Enter valid HTTPS API base URL" ||
+                    failure.message == "Base URL cannot contain credentials, query or fragment" -> {
+                    "INVALID_URL"
+                }
+
+                failure.message == "Selected model ID required" -> {
+                    "MODEL_REQUIRED"
+                }
+
+                failure.message == "Display name required" -> {
+                    resources.getString(R.string.provider_error_name_required)
+                }
+
+                else -> {
+                    "WATCH_SAVE_FAILED"
+                }
+            }
         } finally {
             busy = false
         }
     }
+
+    suspend fun saveProfile(explicit: SecretValue? = null): Boolean = saveProfileWithError(explicit) == null
 
     fun stopPairing(note: String = "") {
         pairingJob?.cancel()
@@ -500,6 +608,7 @@ fun ProviderScreen(
         pairingWifi?.close()
         pairingWifi = null
         pairingConnected = false
+        pairingHasSavedKey = false
         pairingNote = note
     }
 
@@ -517,9 +626,34 @@ fun ProviderScreen(
             allowLanHttp = false
             pairingShowWifiAction = false
             models = emptyList()
+            formModelFilter = ""
             confirmDelete = false
             message = ""
         }
+    }
+
+    fun openEdit(target: ProviderProfile) {
+        stopPairing()
+        formOpJob?.cancel()
+        formOpJob = null
+        busy = false
+        editId = target.id
+        adding = false
+        type = target.type
+        name = target.displayName
+        base = target.baseUrl
+        model = target.selectedModelId
+        allowLanHttp = target.allowLanHttp
+        key = ""
+        validated = false
+        reveal = false
+        models = emptyList()
+        formModelFilter = ""
+        confirmDelete = false
+        pairingShowWifiAction = false
+        pairingNote = ""
+        savedSecondaryProfileId = null
+        message = resources.getString(R.string.provider_key_configured)
     }
 
     fun closeModelPicker() {
@@ -554,10 +688,12 @@ fun ProviderScreen(
      */
     fun startPairing() {
         if (pairingStarting) return
-        val preset = PairingPreset(type, name.trim(), base.trim(), model.trim(), effectiveAllowLanHttp())
-        val wasEditingId = edit?.id
+        val wasEditingProfile = edit
+        val wasEditingId = wasEditingProfile?.id
+        val basePreset = PairingPreset(type, name.trim(), base.trim(), model.trim(), effectiveAllowLanHttp())
         pairingStarting = true
         pairingConnected = false
+        pairingHasSavedKey = false
         pairingShowWifiAction = false
         pairingNote = resources.getString(R.string.provider_pairing_starting)
         val fetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -567,9 +703,14 @@ fun ProviderScreen(
             scope.launch {
                 var acquiredWifi: PairingWifiSession? = null
                 var acquiredServer: PairingServer? = null
+                var presetHasSavedKey = false
                 val result =
                     try {
                         withContext(Dispatchers.IO) {
+                            presetHasSavedKey =
+                                wasEditingProfile != null &&
+                                runCatching { app.secrets.read(wasEditingProfile.credentialRef) }.isSuccess
+                            val preset = basePreset.copy(hasSavedKey = presetHasSavedKey)
                             val wifi =
                                 acquirePairingWifi(
                                     context,
@@ -599,6 +740,22 @@ fun ProviderScreen(
                                                                 ?: return@async ModelDiscoveryResult.Unavailable(
                                                                     ProviderError.PROVIDER_UNSUPPORTED,
                                                                 )
+                                                        val secretToUse =
+                                                            if (req.apiKey.isNotBlank()) {
+                                                                SecretValue(sanitizeKey(req.apiKey))
+                                                            } else if (wasEditingProfile != null) {
+                                                                try {
+                                                                    app.secrets.read(wasEditingProfile.credentialRef)
+                                                                } catch (_: CredentialUnavailable) {
+                                                                    return@async ModelDiscoveryResult.Unavailable(
+                                                                        ProviderError.CREDENTIAL_REENTRY,
+                                                                    )
+                                                                }
+                                                            } else {
+                                                                return@async ModelDiscoveryResult.Unavailable(
+                                                                    ProviderError.INVALID_CREDENTIAL,
+                                                                )
+                                                            }
                                                         val temp =
                                                             ProviderProfile(
                                                                 "pairing-fetch",
@@ -614,11 +771,53 @@ fun ProviderScreen(
                                                                 allowLanHttp = req.allowLanHttp,
                                                             )
                                                         withTimeoutOrNull(DISCOVERY_BUDGET_MS) {
-                                                            adapter.listModels(
-                                                                temp,
-                                                                SecretValue(sanitizeKey(req.apiKey)),
-                                                            )
+                                                            adapter.listModels(temp, secretToUse)
                                                         } ?: ModelDiscoveryResult.Unavailable(ProviderError.TIMEOUT)
+                                                    }.await()
+                                            }
+                                        },
+                                        onValidatePayload = { payload ->
+                                            runBlocking {
+                                                fetchScope
+                                                    .async {
+                                                        val adapter =
+                                                            app.provider(payload.type)
+                                                                ?: return@async ProviderError.PROVIDER_UNSUPPORTED
+                                                        val secretToUse =
+                                                            if (payload.apiKey.isNotBlank()) {
+                                                                SecretValue(sanitizeKey(payload.apiKey))
+                                                            } else if (wasEditingProfile != null) {
+                                                                try {
+                                                                    app.secrets.read(wasEditingProfile.credentialRef)
+                                                                } catch (_: CredentialUnavailable) {
+                                                                    return@async ProviderError.CREDENTIAL_REENTRY
+                                                                }
+                                                            } else {
+                                                                return@async ProviderError.INVALID_CREDENTIAL
+                                                            }
+                                                        val temp =
+                                                            ProviderProfile(
+                                                                id = wasEditingProfile?.id ?: "pairing-validate",
+                                                                type = payload.type,
+                                                                displayName =
+                                                                    payload.name.ifBlank {
+                                                                        resources.getString(payload.type.nameRes())
+                                                                    },
+                                                                baseUrl =
+                                                                    Endpoints.normalize(
+                                                                        payload.baseUrl,
+                                                                        BuildConfig.DEBUG,
+                                                                        payload.allowLanHttp,
+                                                                    ),
+                                                                selectedModelId = payload.modelId,
+                                                                credentialRef =
+                                                                    wasEditingProfile?.credentialRef
+                                                                        ?: "00000000-0000-0000-0000-000000000000",
+                                                                allowLanHttp = payload.allowLanHttp,
+                                                            )
+                                                        withTimeoutOrNull(DISCOVERY_BUDGET_MS) {
+                                                            adapter.validate(temp, secretToUse)
+                                                        } ?: ProviderError.TIMEOUT
                                                     }.await()
                                             }
                                         },
@@ -639,17 +838,18 @@ fun ProviderScreen(
                                                 }
                                             }
                                         },
-                                        onAcceptPayload = { payload ->
+                                        onAcceptPayloadWithError = { payload ->
                                             if (!scope.isActive) {
-                                                false
+                                                "WATCH_SAVE_FAILED"
                                             } else {
-                                                val deferred = CompletableDeferred<Boolean>()
+                                                // Empty string sentinel means success; null from withTimeoutOrNull means timeout.
+                                                val deferred = CompletableDeferred<String>()
                                                 lateinit var saveJob: Job
                                                 saveJob =
                                                     scope.launch {
                                                         try {
                                                             if (pairing !== created || !isActive) {
-                                                                deferred.complete(false)
+                                                                deferred.complete("WATCH_SAVE_FAILED")
                                                                 return@launch
                                                             }
                                                             editId = wasEditingId
@@ -657,6 +857,7 @@ fun ProviderScreen(
                                                             reveal = false
                                                             validated = false
                                                             models = emptyList()
+                                                            formModelFilter = ""
                                                             type = payload.type
                                                             name =
                                                                 payload.name.ifBlank {
@@ -667,28 +868,35 @@ fun ProviderScreen(
                                                             allowLanHttp = payload.allowLanHttp
                                                             // Never repopulate a saved key into an editable field.
                                                             key = ""
-                                                            val saved =
-                                                                saveProfile(SecretValue(sanitizeKey(payload.apiKey)))
-                                                            if (!saved && message.isNotBlank()) {
+                                                            val suppliedSecret =
+                                                                payload.apiKey
+                                                                    .takeIf { it.isNotBlank() }
+                                                                    ?.let { SecretValue(sanitizeKey(it)) }
+                                                            val errorCode = saveProfileWithError(suppliedSecret)
+                                                            if (errorCode != null && message.isNotBlank()) {
                                                                 pairingNote = message
                                                             }
-                                                            deferred.complete(saved)
+                                                            deferred.complete(errorCode.orEmpty())
                                                         } catch (cancelled: CancellationException) {
-                                                            deferred.complete(false)
+                                                            deferred.complete("WATCH_SAVE_FAILED")
                                                             throw cancelled
                                                         } catch (_: Exception) {
-                                                            deferred.complete(false)
+                                                            deferred.complete("WATCH_SAVE_FAILED")
                                                         } finally {
                                                             if (pairingAcceptJob === saveJob) pairingAcceptJob = null
                                                         }
                                                     }
                                                 pairingAcceptJob = saveJob
-                                                val accepted =
+                                                val outcome =
                                                     runBlocking {
-                                                        withTimeoutOrNull(25_000L) { deferred.await() } == true
+                                                        withTimeoutOrNull(25_000L) { deferred.await() }
                                                     }
-                                                if (!accepted) saveJob.cancel()
-                                                accepted
+                                                if (outcome == null) {
+                                                    saveJob.cancel()
+                                                    "WATCH_SAVE_FAILED"
+                                                } else {
+                                                    outcome.ifEmpty { null }
+                                                }
                                             }
                                         },
                                         onPayload = {
@@ -755,6 +963,7 @@ fun ProviderScreen(
                         }
                         pairingWifi = wifi
                         pairing = created
+                        pairingHasSavedKey = presetHasSavedKey
                         pairingShowWifiAction = false
                         pairingNote =
                             if (isPrivateAddress(wifi.host)) {
@@ -785,7 +994,7 @@ fun ProviderScreen(
                     start = metrics.listHorizontalDp,
                     end = metrics.listHorizontalDp,
                     top = metrics.listVerticalDp,
-                    bottom = metrics.listVerticalDp + if (metrics.isRound) 44.dp else 0.dp,
+                    bottom = metrics.listVerticalDp + if (metrics.isRound) 48.dp else 0.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -850,6 +1059,41 @@ fun ProviderScreen(
                 }
             } else if (inPickerMode) {
                 val active = selectedProfile
+                val applyPickerModel: (String) -> Unit = { chosenId ->
+                    formOpJob?.cancel()
+                    lateinit var job: Job
+                    job =
+                        scope.launch {
+                            busy = true
+                            pickerError = ""
+                            try {
+                                app.settings.save(active.copy(selectedModelId = chosenId), null)
+                                runCatching { app.settings.recordRecentModel(active.id, chosenId) }
+                                if (formOpJob === job) {
+                                    message = resources.getString(R.string.provider_saved_ok)
+                                    savedSecondaryProfileId = null
+                                    modelPicker = false
+                                    if (initialModelPicker) onBack()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: CredentialUnavailable) {
+                                if (formOpJob === job) {
+                                    pickerError = resources.getString(R.string.provider_error_credential_reentry)
+                                }
+                            } catch (_: Exception) {
+                                if (formOpJob === job) {
+                                    pickerError = resources.getString(R.string.provider_save_failed)
+                                }
+                            } finally {
+                                if (formOpJob === job) {
+                                    formOpJob = null
+                                    busy = false
+                                }
+                            }
+                        }
+                    formOpJob = job
+                }
                 if (state.profiles.size >= 2) {
                     item {
                         OutlinedButton(
@@ -879,20 +1123,40 @@ fun ProviderScreen(
                                     }
                                 }
                             }
+                            val pillContent: @Composable () -> Unit = {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        p.displayName,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        p.selectedModelId,
+                                        fontSize = 11.sp,
+                                        color =
+                                            if (isSel) {
+                                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                             if (isSel) {
                                 Button(
                                     onClick = selectProv,
                                     enabled = !busy,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        p.displayName,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        fontSize = 13.sp,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    pillContent()
                                 }
                             } else {
                                 OutlinedButton(
@@ -900,14 +1164,7 @@ fun ProviderScreen(
                                     onClick = selectProv,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text(
-                                        p.displayName,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        fontSize = 13.sp,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                    pillContent()
                                 }
                             }
                         }
@@ -924,35 +1181,7 @@ fun ProviderScreen(
                         Button(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy,
-                            onClick = {
-                                formOpJob?.cancel()
-                                lateinit var job: Job
-                                job =
-                                    scope.launch {
-                                        busy = true
-                                        pickerError = ""
-                                        try {
-                                            app.settings.save(active.copy(selectedModelId = typedModel), null)
-                                            if (formOpJob === job) {
-                                                message = resources.getString(R.string.provider_saved_ok)
-                                                modelPicker = false
-                                                if (initialModelPicker) onBack()
-                                            }
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (_: Exception) {
-                                            if (formOpJob === job) {
-                                                pickerError = resources.getString(R.string.provider_save_failed)
-                                            }
-                                        } finally {
-                                            if (formOpJob === job) {
-                                                formOpJob = null
-                                                busy = false
-                                            }
-                                        }
-                                    }
-                                formOpJob = job
-                            },
+                            onClick = { applyPickerModel(typedModel) },
                         ) {
                             Text(
                                 "${stringResource(R.string.provider_model_use_manual)}: $typedModel",
@@ -975,62 +1204,120 @@ fun ProviderScreen(
                     }
                 } else if (pickerError.isNotBlank()) {
                     item { Text(pickerError, fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
-                }
-                val filteredPickerModels =
-                    if (typedModel.isEmpty()) {
-                        pickerModels
-                    } else {
-                        pickerModels.filter { it.contains(typedModel, ignoreCase = true) }
-                    }
-                items(filteredPickerModels, key = { "pick-model-$it" }) { id ->
-                    val isCurrent = id == active.selectedModelId
-                    val applyModel: () -> Unit = {
-                        formOpJob?.cancel()
-                        lateinit var job: Job
-                        job =
-                            scope.launch {
-                                busy = true
-                                pickerError = ""
-                                try {
-                                    app.settings.save(active.copy(selectedModelId = id), null)
-                                    if (formOpJob === job) {
-                                        message = resources.getString(R.string.provider_saved_ok)
-                                        modelPicker = false
-                                        if (initialModelPicker) onBack()
+                    if (pickerNeedsLanPermission ||
+                        (
+                            needsLocalNetworkPermission(active.baseUrl, active.allowLanHttp) &&
+                                !hasLocalNetworkPermission(context)
+                        )
+                    ) {
+                        item {
+                            OutlinedButton(
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    withLocalNetworkPermission {
+                                        pickerForceRefreshId = active.id
+                                        pickerRetryNonce++
                                     }
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    if (formOpJob === job) {
-                                        pickerError = resources.getString(R.string.provider_save_failed)
-                                    }
-                                } finally {
-                                    if (formOpJob === job) {
-                                        formOpJob = null
-                                        busy = false
-                                    }
-                                }
+                                },
+                            ) {
+                                Text(
+                                    stringResource(R.string.chat_model_grant_lan),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    fontSize = 13.sp,
+                                )
                             }
-                        formOpJob = job
+                        }
                     }
-                    if (isCurrent) {
-                        Button(
-                            onClick = applyModel,
-                            enabled = !busy,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                id,
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
+                    item {
                         OutlinedButton(
-                            onClick = applyModel,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                val triggerRetry = {
+                                    pickerForceRefreshId = active.id
+                                    pickerRetryNonce++
+                                }
+                                if (needsLocalNetworkPermission(active.baseUrl, active.allowLanHttp)) {
+                                    withLocalNetworkPermission { triggerRetry() }
+                                } else {
+                                    triggerRetry()
+                                }
+                            },
+                        ) {
+                            Text(
+                                stringResource(R.string.chat_model_retry),
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+                val activeModelId = active.selectedModelId.trim()
+                val recentModels =
+                    state.recentModelsByProfile[active.id]
+                        .orEmpty()
+                        .asSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && it != activeModelId }
+                        .distinct()
+                        .take(6)
+                        .toList()
+                val cachedModels = pickerModelCache[active.id].orEmpty()
+                val discoveredOnly =
+                    cachedModels
+                        .asSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && it != activeModelId && it !in recentModels }
+                        .distinct()
+                        .toList()
+                val showPinnedActive =
+                    activeModelId.isNotEmpty() &&
+                        (typedModel.isEmpty() || activeModelId.contains(typedModel, ignoreCase = true))
+                val filteredRecent =
+                    if (typedModel.isEmpty()) {
+                        recentModels
+                    } else {
+                        recentModels.filter { it.contains(typedModel, ignoreCase = true) }
+                    }
+                val filteredDiscovered =
+                    if (typedModel.isEmpty()) {
+                        discoveredOnly
+                    } else {
+                        discoveredOnly.filter { it.contains(typedModel, ignoreCase = true) }
+                    }
+                if (showPinnedActive) {
+                    item(key = "pick-pinned-$activeModelId") {
+                        Button(
+                            onClick = { applyPickerModel(activeModelId) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                activeModelId,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                fontSize = 13.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (filteredRecent.isNotEmpty()) {
+                    item(key = "pick-recent-header") {
+                        Text(
+                            stringResource(R.string.chat_model_recent),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                    items(filteredRecent, key = { "pick-recent-$it" }) { id ->
+                        OutlinedButton(
+                            onClick = { applyPickerModel(id) },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -1043,6 +1330,22 @@ fun ProviderScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                    }
+                }
+                items(filteredDiscovered, key = { "pick-model-$it" }) { id ->
+                    OutlinedButton(
+                        onClick = { applyPickerModel(id) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            id,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             } else if (!adding && editId == null) {
@@ -1065,11 +1368,56 @@ fun ProviderScreen(
                         )
                     }
                 }
+                val savedSecondary = savedSecondaryProfileId?.let { id -> state.profiles.find { it.id == id } }
+                val currentActive = state.selected
+                if (savedSecondary != null && currentActive != null && savedSecondary.id != currentActive.id) {
+                    item(key = "secondary-provider-hint") {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                stringResource(
+                                    R.string.provider_row_selected,
+                                    currentActive.displayName,
+                                    currentActive.selectedModelId,
+                                ),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    scope.launch {
+                                        try {
+                                            app.settings.select(savedSecondary.id)
+                                            savedSecondaryProfileId = null
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            message = resources.getString(R.string.provider_select_failed)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    "→ ${savedSecondary.displayName}",
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
                 if (selectedProfile != null) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(
-                                onClick = { modelPicker = true },
+                                onClick = {
+                                    savedSecondaryProfileId = null
+                                    modelPicker = true
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
@@ -1081,23 +1429,7 @@ fun ProviderScreen(
                                 )
                             }
                             OutlinedButton(
-                                onClick = {
-                                    editId = selectedProfile.id
-                                    adding = false
-                                    type = selectedProfile.type
-                                    name = selectedProfile.displayName
-                                    base = selectedProfile.baseUrl
-                                    model = selectedProfile.selectedModelId
-                                    allowLanHttp = selectedProfile.allowLanHttp
-                                    key = ""
-                                    validated = false
-                                    reveal = false
-                                    models = emptyList()
-                                    confirmDelete = false
-                                    pairingShowWifiAction = false
-                                    pairingNote = ""
-                                    message = resources.getString(R.string.provider_key_configured)
-                                },
+                                onClick = { openEdit(selectedProfile) },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text(
@@ -1112,6 +1444,7 @@ fun ProviderScreen(
                     }
                 }
                 val orderedProfiles = state.profiles.sortedByDescending { it.id == state.selectedId }
+                val stackProfileRow = fontScale >= 1.3f || (metrics.compactChrome && fontScale >= 1.15f)
                 items(orderedProfiles, key = { it.id }) { p ->
                     val isSelected = state.selectedId == p.id
                     val label =
@@ -1128,6 +1461,7 @@ fun ProviderScreen(
                         scope.launch {
                             try {
                                 app.settings.select(p.id)
+                                savedSecondaryProfileId = null
                             } catch (
                                 cancelled: CancellationException,
                             ) {
@@ -1137,13 +1471,48 @@ fun ProviderScreen(
                             }
                         }
                     }
-                    if (isSelected) {
-                        Button(onClick = selectProfile, modifier = Modifier.fillMaxWidth()) {
-                            Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val selectButton: @Composable (Modifier) -> Unit = { mod ->
+                        if (isSelected) {
+                            Button(onClick = selectProfile, modifier = mod) {
+                                Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            OutlinedButton(onClick = selectProfile, modifier = mod) {
+                                Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    val editButton: @Composable (Modifier) -> Unit = { mod ->
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = { openEdit(p) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = mod,
+                        ) {
+                            Text(
+                                stringResource(R.string.chat_math_review_edit),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (stackProfileRow) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            selectButton(Modifier.fillMaxWidth())
+                            editButton(Modifier.fillMaxWidth())
                         }
                     } else {
-                        OutlinedButton(onClick = selectProfile, modifier = Modifier.fillMaxWidth()) {
-                            Text(label, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            selectButton(Modifier.weight(1f))
+                            editButton(Modifier.wrapContentWidth())
                         }
                     }
                 }
@@ -1181,6 +1550,8 @@ fun ProviderScreen(
                                     validated = false
                                     reveal = false
                                     models = emptyList()
+                                    formModelFilter = ""
+                                    savedSecondaryProfileId = null
                                     pairingShowWifiAction = false
                                     pairingNote = ""
                                     message = presetMessage
@@ -1210,6 +1581,18 @@ fun ProviderScreen(
                             color = Color(0xFFFFD28A),
                             modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally),
                         )
+                        if (pairingHasSavedKey) {
+                            Text(
+                                stringResource(R.string.chat_pairing_saved_key),
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                stringResource(R.string.chat_pairing_secondary_hint),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (pairingNote.isNotBlank()) {
                             Text(pairingNote, fontSize = 13.sp, color = Color(0xFFFFD28A))
                         }
@@ -1504,6 +1887,16 @@ fun ProviderScreen(
                                         }
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
+                                    } catch (_: CredentialUnavailable) {
+                                        if (input == Triple(type, base, key) &&
+                                            inputLan == allowLanHttp &&
+                                            inputProfileId == edit?.id &&
+                                            (adding || editId != null)
+                                        ) {
+                                            models = emptyList()
+                                            formModelFilter = ""
+                                            message = resources.getString(R.string.provider_error_credential_reentry)
+                                        }
                                     } catch (failure: Exception) {
                                         if (input == Triple(type, base, key) &&
                                             inputLan == allowLanHttp &&
@@ -1527,7 +1920,11 @@ fun ProviderScreen(
                                 }
                             formOpJob = job
                         }
-                        if (effectiveAllowLanHttp()) withLocalNetworkPermission { runDiscover() } else runDiscover()
+                        if (needsLocalNetworkPermission(base, effectiveAllowLanHttp())) {
+                            withLocalNetworkPermission { runDiscover() }
+                        } else {
+                            runDiscover()
+                        }
                     }) {
                         Text(
                             stringResource(R.string.provider_discover_models),
@@ -1560,99 +1957,85 @@ fun ProviderScreen(
                         Text(message, fontSize = 14.sp, color = msgColor)
                     }
                 }
-                if (models.isNotEmpty()) {
-                    item {
-                        OutlinedButton(
-                            onClick = { models = emptyList() },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                stringResource(R.string.provider_hide_models),
-                                fontSize = 13.sp,
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                    }
-                }
-                items(models, key = { it }) { id ->
-                    Button(onClick = {
-                        model = id
-                        validated = false
-                        models = emptyList()
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            id,
-                            fontSize = 14.sp,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-                }
                 item {
                     OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
-                        formOpJob?.cancel()
-                        lateinit var job: Job
-                        job =
-                            scope.launch {
-                                busy = true
-                                validated = false
-                                message = ""
-                                val inputKey = key
-                                val inputType = type
-                                val inputProfileId = edit?.id
-                                try {
-                                    val p = profile()
-                                    val adapter = app.provider(p.type)
-                                    if (adapter == null) {
-                                        message = resources.getString(R.string.provider_type_unavailable)
-                                        return@launch
-                                    }
-                                    val error = adapter.validate(p, secret(p))
-                                    if (!adding && editId == null) return@launch
-                                    if (p.type != type || p.displayName != name.trim() ||
-                                        p.baseUrl !=
-                                        runCatching {
-                                            Endpoints.normalize(base, BuildConfig.DEBUG, effectiveAllowLanHttp())
-                                        }.getOrNull() ||
-                                        p.selectedModelId != model.trim() ||
-                                        p.allowLanHttp != effectiveAllowLanHttp() ||
-                                        key != inputKey ||
-                                        inputProfileId != edit?.id
-                                    ) {
-                                        message = resources.getString(R.string.provider_inputs_changed)
-                                        return@launch
-                                    }
-                                    validated = error == null
-                                    message =
-                                        error
-                                            ?.let { errorText(resources, it.code(hasText = false)) }
-                                            ?: resources.getString(R.string.provider_connected)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    if (inputProfileId == edit?.id &&
-                                        inputType == type &&
-                                        (adding || editId != null)
-                                    ) {
+                        fun runValidate() {
+                            formOpJob?.cancel()
+                            lateinit var job: Job
+                            job =
+                                scope.launch {
+                                    busy = true
+                                    validated = false
+                                    message = ""
+                                    val inputKey = key
+                                    val inputType = type
+                                    val inputProfileId = edit?.id
+                                    try {
+                                        val p = profile()
+                                        val adapter = app.provider(p.type)
+                                        if (adapter == null) {
+                                            message = resources.getString(R.string.provider_type_unavailable)
+                                            return@launch
+                                        }
+                                        val error = adapter.validate(p, secret(p))
+                                        if (!adding && editId == null) return@launch
+                                        if (p.type != type || p.displayName != name.trim() ||
+                                            p.baseUrl !=
+                                            runCatching {
+                                                Endpoints.normalize(base, BuildConfig.DEBUG, effectiveAllowLanHttp())
+                                            }.getOrNull() ||
+                                            p.selectedModelId != model.trim() ||
+                                            p.allowLanHttp != effectiveAllowLanHttp() ||
+                                            key != inputKey ||
+                                            inputProfileId != edit?.id
+                                        ) {
+                                            message = resources.getString(R.string.provider_inputs_changed)
+                                            return@launch
+                                        }
+                                        validated = error == null
                                         message =
-                                            if (failure.message == INVALID_KEY_CHARS_MSG) {
-                                                resources.getString(R.string.provider_key_invalid_chars)
-                                            } else {
-                                                validationCause(failure)
-                                                    ?.let { errorText(resources, it.code(hasText = false)) }
-                                                    ?: validationErrorText(resources, failure)
-                                                    ?: resources.getString(R.string.provider_error_check_fields)
-                                            }
-                                    }
-                                } finally {
-                                    if (formOpJob === job) {
-                                        formOpJob = null
-                                        busy = false
+                                            error
+                                                ?.let { errorText(resources, it.code(hasText = false)) }
+                                                ?: resources.getString(R.string.provider_connected)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: CredentialUnavailable) {
+                                        if (inputProfileId == edit?.id &&
+                                            inputType == type &&
+                                            (adding || editId != null)
+                                        ) {
+                                            validated = false
+                                            message = resources.getString(R.string.provider_error_credential_reentry)
+                                        }
+                                    } catch (failure: Exception) {
+                                        if (inputProfileId == edit?.id &&
+                                            inputType == type &&
+                                            (adding || editId != null)
+                                        ) {
+                                            message =
+                                                if (failure.message == INVALID_KEY_CHARS_MSG) {
+                                                    resources.getString(R.string.provider_key_invalid_chars)
+                                                } else {
+                                                    validationCause(failure)
+                                                        ?.let { errorText(resources, it.code(hasText = false)) }
+                                                        ?: validationErrorText(resources, failure)
+                                                        ?: resources.getString(R.string.provider_error_check_fields)
+                                                }
+                                        }
+                                    } finally {
+                                        if (formOpJob === job) {
+                                            formOpJob = null
+                                            busy = false
+                                        }
                                     }
                                 }
-                            }
-                        formOpJob = job
+                            formOpJob = job
+                        }
+                        if (needsLocalNetworkPermission(base, effectiveAllowLanHttp())) {
+                            withLocalNetworkPermission { runValidate() }
+                        } else {
+                            runValidate()
+                        }
                     }) {
                         Text(
                             stringResource(R.string.provider_validate),
@@ -1698,7 +2081,11 @@ fun ProviderScreen(
                                         }
                                     formOpJob = job
                                 }
-                                if (effectiveAllowLanHttp()) withLocalNetworkPermission { runSave() } else runSave()
+                                if (needsLocalNetworkPermission(base, effectiveAllowLanHttp())) {
+                                    withLocalNetworkPermission { runSave() }
+                                } else {
+                                    runSave()
+                                }
                             },
                         ) {
                             Text(
@@ -1716,6 +2103,51 @@ fun ProviderScreen(
                         }
                     }
                 }
+                if (models.isNotEmpty()) {
+                    item {
+                        OutlinedButton(
+                            onClick = {
+                                models = emptyList()
+                                formModelFilter = ""
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(R.string.provider_hide_models),
+                                fontSize = 13.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    item {
+                        Entry(stringResource(R.string.provider_model_filter_hint), formModelFilter) {
+                            formModelFilter = it
+                        }
+                    }
+                    val filterQuery = formModelFilter.trim()
+                    val filteredFormModels =
+                        if (filterQuery.isEmpty()) {
+                            models
+                        } else {
+                            models.filter { it.contains(filterQuery, ignoreCase = true) }
+                        }
+                    items(filteredFormModels, key = { "form-model-$it" }) { id ->
+                        Button(onClick = {
+                            model = id
+                            validated = false
+                            models = emptyList()
+                            formModelFilter = ""
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                id,
+                                fontSize = 14.sp,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
                 val deleting = edit
                 if (deleting != null) {
                     item {
@@ -1727,7 +2159,7 @@ fun ProviderScreen(
                         }
                         OutlinedButton(
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = !busy,
+                            enabled = !busy && !pairingStarting && pairing == null,
                             colors =
                                 ButtonDefaults.buttonColors(
                                     containerColor =
@@ -1736,7 +2168,7 @@ fun ProviderScreen(
                                 ),
                             border =
                                 ButtonDefaults.outlinedButtonBorder(
-                                    enabled = !busy,
+                                    enabled = !busy && !pairingStarting && pairing == null,
                                     borderColor =
                                         if (confirmDelete) {
                                             MaterialTheme.colorScheme.error
@@ -1758,7 +2190,15 @@ fun ProviderScreen(
                                         busy = true
                                         try {
                                             app.settings.delete(deleting.id)
+                                            pickerModelCache = pickerModelCache - deleting.id
                                             editId = null
+                                            adding = false
+                                            allowLanHttp = false
+                                            models = emptyList()
+                                            formModelFilter = ""
+                                            validated = false
+                                            savedSecondaryProfileId = null
+                                            modelPicker = false
                                             key = ""
                                             confirmDelete = false
                                             message = resources.getString(R.string.provider_deleted)

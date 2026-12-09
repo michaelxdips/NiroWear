@@ -3,7 +3,9 @@ package com.nirowear.renderer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -119,8 +121,34 @@ class NativeMathRendererTest {
         assertTrue(macros.contains("""\overset{0}{\st{y}}"""))
         assertTrue(macros.contains("""\boldsymbol{z}"""))
         assertFalse(macros.contains("""\textcolor"""))
-        assertTrue(macros.contains("""\quad(\text{a_{1}})"""))
+        assertTrue(macros.contains("""\quad(\text{a\_{1}})"""))
 
         assertFalse(NativeMathRenderer.shouldCacheMiss(NativeMathRenderer.Outcome.TransientError))
+    }
+
+    @Test
+    fun mathLineBreakerWrapsLongEquationAndRespectsSkipEnvironments() {
+        val longEq = "a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 = b_1 + b_2 + b_3 + b_4 + b_5 + b_6"
+        val wrapped = MathLineBreaker.wrapTopLevelEquation(longEq, maxColsEstimate = 20)
+        assertNotNull("Long equation should wrap into aligned lines", wrapped)
+        assertTrue(wrapped!!.contains("\\begin{aligned}"))
+        assertTrue(wrapped.contains("\\\\"))
+
+        val alreadyAligned = "\\begin{aligned} a + b &= c + d + e + f + g + h \\\\ x &= y \\end{aligned}"
+        assertNull("Multi-row / skip environments must not be double-wrapped", MathLineBreaker.wrapTopLevelEquation(alreadyAligned, 12))
+    }
+
+    @Test
+    fun normalizerHandlesV051UnicodeScriptsTextEscapesAndNewMacros() {
+        val out =
+            normalizeLatexForJLatexMath(
+                "x² + y³ + aₙ + \\coloneq + \\eqcolon + \\xleftrightarrow{f} + \\xlongequal{!} + \\dv{y}{x} + \\pdv{u}{t} + \\text{v_1 #2}",
+            )
+        assertFalse("Superscript Unicode should normalize", out.contains("²"))
+        assertFalse("Subscript Unicode should normalize", out.contains("ₙ"))
+        assertTrue("Expected \\text underscore escape", out.contains("v\\_1"))
+        assertTrue("Expected \\text hash escape", out.contains("\\#2"))
+        assertTrue("Expected \\dv differential normalization", out.contains("\\frac{d"))
+        assertTrue("Expected \\pdv partial differential normalization", out.contains("\\partial"))
     }
 }

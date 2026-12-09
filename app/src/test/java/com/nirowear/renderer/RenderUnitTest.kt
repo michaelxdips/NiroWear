@@ -107,4 +107,40 @@ class RenderUnitTest {
             assertEquals(1, u25[1].lines.size)
         }
     }
+
+    @Test
+    fun v051ResponseParserStrikethroughTaskListsTablesAndCodeChunksWork() {
+        val md =
+            """
+            Hello ~~old~~ **new**
+
+            - [ ] Todo item
+            - [x] Done item
+
+            | A | B |
+            | --- | --- |
+            | ${'$'}x \mid y${'$'} | c\|d |
+            | r2 | e2 |
+            """.trimIndent()
+        val blocks = ResponseParser.parse(md)
+        val para = blocks.filterIsInstance<ContentBlock.Paragraph>().first()
+        assertTrue(para.content.any { it.text == "old" && ResponseParser.isStrikethrough(it) })
+
+        val entries = blocks.filterIsInstance<ContentBlock.ListEntry>()
+        assertEquals(listOf("☐", "☑"), entries.map { it.marker })
+
+        val tableBlock = blocks.filterIsInstance<ContentBlock.Table>().single()
+        assertEquals(2, tableBlock.rows.size)
+
+        val longCode = (1..30).joinToString("\n") { "val l$it = $it" }
+        val units =
+            renderUnitsFor(
+                blocks(ContentBlock.Code("kotlin", longCode)),
+                historyKeysFor(blocks(ContentBlock.Code("kotlin", longCode))),
+            )
+        val chunks = units.filterIsInstance<RenderUnit.CodeChunk>()
+        assertEquals(2, chunks.size)
+        assertEquals(setOf(chunks[0].blockKey), setOf(chunks[1].blockKey))
+        assertEquals("kotlin", chunks[0].highlightLanguage)
+    }
 }

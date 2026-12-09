@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -261,7 +262,7 @@ internal class OpenAiStreamDecoder {
                 }
 
                 "error" -> {
-                    listOf(StreamEvent.Failure(openAiError(root)))
+                    listOf(StreamEvent.Failure(openAiError((root["error"] as? JsonObject) ?: root)))
                 }
 
                 "response.incomplete" -> {
@@ -346,22 +347,60 @@ internal class OpenAiStreamDecoder {
     private fun phase(item: JsonObject): String? {
         val value = item["phase"] ?: return null
         if (value == JsonNull) return null
-        require(
-            value is JsonPrimitive &&
-                value.isString &&
-                (value.content == "commentary" || value.content == "final_answer"),
-        )
-        return value.content
+        require(value is JsonPrimitive && value.isString)
+        return value.content.takeIf { it == "commentary" || it == "final_answer" }
     }
 }
 
-internal fun openAiError(element: JsonElement?): ProviderError =
-    when ((element as? JsonObject)?.get("code").stringOrNull()) {
-        "invalid_api_key" -> ProviderError.INVALID_CREDENTIAL
-        "permission_denied" -> ProviderError.PERMISSION_DENIED
-        "model_not_found" -> ProviderError.MODEL_UNAVAILABLE
-        "rate_limit_exceeded", "insufficient_quota", "credit_balance_exhausted" -> ProviderError.RATE_LIMITED
-        "server_error", "server_is_overloaded" -> ProviderError.SERVER
+internal fun openAiError(element: JsonElement?): ProviderError {
+    val errorObject = element as? JsonObject ?: return ProviderError.HTTP
+    val codeElement = errorObject["code"]
+    codeElement.stringOrNull()?.let { code ->
+        val mapped = openAiErrorToken(code)
+        if (mapped != ProviderError.HTTP) return mapped
+    }
+    val numericCode = (codeElement as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+    if (numericCode != null && numericCode in 401..599) {
+        val mapped = httpError(numericCode)
+        if (mapped != ProviderError.HTTP) return mapped
+    }
+    errorObject["type"].stringOrNull()?.let { type ->
+        val mapped = openAiErrorToken(type)
+        if (mapped != ProviderError.HTTP) return mapped
+    }
+    return ProviderError.HTTP
+}
+
+private fun openAiErrorToken(token: String): ProviderError =
+    when (token) {
+        "invalid_api_key",
+        "authentication_error",
+        -> ProviderError.INVALID_CREDENTIAL
+
+        "permission_denied",
+        "permission_error",
+        -> ProviderError.PERMISSION_DENIED
+
+        "model_not_found",
+        "not_found_error",
+        -> ProviderError.MODEL_UNAVAILABLE
+
+        "rate_limit_exceeded",
+        "rate_limit_error",
+        "insufficient_quota",
+        "credit_balance_exhausted",
+        -> ProviderError.RATE_LIMITED
+
+        "server_error",
+        "server_is_overloaded",
+        "api_error",
+        "overloaded_error",
+        -> ProviderError.SERVER
+
+        "timeout",
+        "timeout_error",
+        -> ProviderError.TIMEOUT
+
         else -> ProviderError.HTTP
     }
 

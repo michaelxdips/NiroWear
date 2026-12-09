@@ -15,6 +15,7 @@ import com.nirowear.NiroApplication
 import com.nirowear.data.Conversation
 import com.nirowear.data.StoredMessage
 import com.nirowear.data.StoredOpenAiPhases
+import com.nirowear.data.VoiceLanguagePref
 import com.nirowear.data.formatConversationTitle
 import com.nirowear.provider.ChatMessage
 import com.nirowear.provider.ChatRequest
@@ -101,12 +102,14 @@ private class TurnRefused(
 data class ChatState(
     val rawMarkdown: String? = null,
     val generating: Boolean = false,
+    val working: Boolean = false,
     val interrupted: Boolean = false,
     val error: String? = null,
     val conversationId: String? = null,
     val loadedConversationId: String? = null,
     val unsaved: Boolean = false,
     val turnSeq: Long = 0L,
+    val editTruncateCount: Int = 0,
 )
 
 /** Deterministic local stream, not a provider response. */
@@ -467,11 +470,73 @@ class ChatViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                mutableState.update { it.copy(error = FailureToken.SEND_FAILED) }
+                mutableState.update { it.copy(error = FailureToken.DELETE_FAILED) }
             } finally {
                 mutableDeletingIds.update { it - id }
             }
         }
+    }
+
+    fun renameConversation(
+        conversationId: String,
+        newTitle: String,
+    ) {
+        val normalized = formatConversationTitle(newTitle, fallback = "")
+        if (initFailed || !ready.isCompleted || normalized.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    requireDao().retitle(conversationId, normalized)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.update { it.copy(error = FailureToken.HISTORY_UNREADABLE) }
+            }
+        }
+    }
+
+    fun togglePinConversation(
+        conversationId: String,
+        pinned: Boolean,
+    ) {
+        if (initFailed || !ready.isCompleted) return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    requireDao().setPinned(conversationId, pinned)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                mutableState.update { it.copy(error = FailureToken.HISTORY_UNREADABLE) }
+            }
+        }
+    }
+
+    fun clearTransientError(expected: String? = null) {
+        mutableState.update { current ->
+            if (expected == null || current.error == expected) current.copy(error = null) else current
+        }
+    }
+
+    fun setVoiceLanguagePref(pref: VoiceLanguagePref) {
+        viewModelScope.launch {
+            runCatching {
+                app.settings.setVoiceLanguagePref(pref)
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                mutableState.update { it.copy(error = FailureToken.SETTINGS_UNAVAILABLE) }
+            }
+        }
+    }
+
+    fun editTruncateCount(messageId: Long?): Int =
+        countMessagesAfter(messages.value, mutableState.value.conversationId, messageId)
+
+    fun setEditingMessage(messageId: Long?) {
+        val count = editTruncateCount(messageId)
+        mutableState.update { it.copy(editTruncateCount = count) }
     }
 
     // Task state can be captured while Send is still writing. Keep its text, but use it only
@@ -603,10 +668,12 @@ class ChatViewModel(
         mutableState.update {
             it.copy(
                 generating = true,
+                working = false,
                 interrupted = false,
                 error = null,
                 rawMarkdown = null,
                 turnSeq = it.turnSeq + 1L,
+                editTruncateCount = 0,
             )
         }
         // The conversation is created as the FIRST thing the job does, before the settings and
@@ -718,7 +785,7 @@ class ChatViewModel(
                     streamingBaseRows.value = admitted
                     val rows =
                         trimHistoryForContext(
-                            admitted.filter { it.id != newAssistantId && it.rawContent.isNotEmpty() },
+                            filterContextMessages(admitted, newAssistantId),
                         )
                     var lastUiPublishNs = 0L
                     var publishedUiLength = 0
@@ -821,6 +888,9 @@ class ChatViewModel(
                             ).collect { event ->
                                 when (event) {
                                     is StreamEvent.TextDelta -> {
+                                        if (mutableState.value.working) {
+                                            mutableState.update { it.copy(working = false) }
+                                        }
                                         val immediate =
                                             synchronized(text) {
                                                 text.append(event.text)
@@ -844,6 +914,9 @@ class ChatViewModel(
                                     }
 
                                     is StreamEvent.Failure -> {
+                                        if (mutableState.value.working) {
+                                            mutableState.update { it.copy(working = false) }
+                                        }
                                         val hasAnyText = synchronized(text) { text.isNotEmpty() }
                                         failure = event.error.code(hasText = hasAnyText)
                                         terminal = "ERROR"
@@ -869,14 +942,22 @@ class ChatViewModel(
                                     }
 
                                     StreamEvent.Completed -> {
+                                        if (mutableState.value.working) {
+                                            mutableState.update { it.copy(working = false) }
+                                        }
                                         if (failure == null) terminal = "SUCCESS"
                                     }
 
                                     StreamEvent.Working -> {
-                                        Unit
+                                        if (!mutableState.value.working) {
+                                            mutableState.update { it.copy(working = true) }
+                                        }
                                     }
 
                                     StreamEvent.Truncated -> {
+                                        if (mutableState.value.working) {
+                                            mutableState.update { it.copy(working = false) }
+                                        }
                                         if (failure == null) {
                                             terminal = "SUCCESS"
                                             failure = FailureToken.TRUNCATED
@@ -999,6 +1080,7 @@ class ChatViewModel(
                         mutableState.update {
                             it.copy(
                                 generating = false,
+                                working = false,
                                 interrupted = terminal == "STOPPED",
                                 error = failure,
                             )
@@ -1081,8 +1163,26 @@ class ChatViewModel(
 
     fun stop() {
         generation?.cancel()
-        mutableState.update { it.copy(interrupted = true) }
+        mutableState.update { it.copy(interrupted = true, working = false) }
     }
+}
+
+internal fun filterContextMessages(
+    rows: List<StoredMessage>,
+    excludeId: Long,
+): List<StoredMessage> =
+    rows.filter { row ->
+        row.id != excludeId &&
+            if (row.role == ChatRole.ASSISTANT.name) row.rawContent.isNotBlank() else row.rawContent.isNotEmpty()
+    }
+
+internal fun countMessagesAfter(
+    rows: List<StoredMessage>,
+    conversationId: String?,
+    messageId: Long?,
+): Int {
+    if (conversationId == null || messageId == null) return 0
+    return rows.count { it.conversationId == conversationId && it.id > messageId }
 }
 
 internal enum class DeleteDecision {

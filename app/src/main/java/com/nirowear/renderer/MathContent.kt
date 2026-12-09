@@ -1,29 +1,49 @@
 package com.nirowear.renderer
 
 import android.graphics.drawable.Drawable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.wear.compose.material3.Text
 import com.nirowear.R
 
@@ -40,28 +60,36 @@ private val mathRenderer: MathRenderer = NativeMathRenderer
 fun rememberMath(
     source: String,
     complete: Boolean = true,
+    fontSize: TextUnit = 18.sp,
+    maxWidthPx: Int = 0,
 ): Drawable? {
-    val px = with(LocalDensity.current) { 18.sp.toPx() }
+    val px = with(LocalDensity.current) { fontSize.toPx() }
     // Seed synchronously on cache hit (avoiding a raw LaTeX flash and skipping coroutine launch),
     // and retain the rendered Drawable in state so LRU cache eviction never flashes raw LaTeX.
-    var drawable by remember(source, complete, px) {
-        mutableStateOf(if (complete) mathRenderer.cached(source, px) else null)
+    var drawable by remember(source, complete, px, maxWidthPx) {
+        mutableStateOf(if (complete) mathRenderer.cached(source, px, maxWidthPx) else null)
     }
     if (complete && drawable == null) {
-        LaunchedEffect(source, px) {
-            drawable = mathRenderer.render(source, px)
+        LaunchedEffect(source, px, maxWidthPx) {
+            drawable = mathRenderer.render(source, px, maxWidthPx)
         }
     }
     return drawable
 }
 
 @Composable
-fun rememberMathList(content: List<InlineContent>): List<Drawable?> {
-    val px = with(LocalDensity.current) { 18.sp.toPx() }
-    var resolved by remember(content, px) {
-        mutableStateOf(content.map { if (it.math) mathRenderer.cached(it.text, px) else null })
+fun rememberMathList(
+    content: List<InlineContent>,
+    fontSize: TextUnit = 18.sp,
+    maxWidthPx: Int = 0,
+): List<Drawable?> {
+    val px = with(LocalDensity.current) { fontSize.toPx() }
+    var resolved by remember(content, px, maxWidthPx) {
+        mutableStateOf(
+            content.map { if (it.math) mathRenderer.cached(it.text, px, maxWidthPx) else null },
+        )
     }
-    LaunchedEffect(content, px) {
+    LaunchedEffect(content, px, maxWidthPx) {
         if (content.indices.none { content[it].math && resolved[it] == null }) {
             return@LaunchedEffect
         }
@@ -69,7 +97,7 @@ fun rememberMathList(content: List<InlineContent>): List<Drawable?> {
         var changed = false
         for (i in content.indices) {
             if (content[i].math && next[i] == null) {
-                val rendered = mathRenderer.render(content[i].text, px)
+                val rendered = mathRenderer.render(content[i].text, px, maxWidthPx)
                 if (rendered != null) {
                     next[i] = rendered
                     changed = true
@@ -89,25 +117,166 @@ fun MathContent(
     complete: Boolean,
     depth: Int = 0,
     preResolvedDrawable: Drawable? = null,
+    fontSize: TextUnit = 18.sp,
 ) {
-    val computed = rememberMath(source, complete = complete && preResolvedDrawable == null)
-    val drawable = preResolvedDrawable ?: computed
     // A display inside a list item keeps the item's indentation. The bullet itself is gone — the
     // formula is extracted before the list is parsed — but a flush-left formula under an indented
     // paragraph reads as a different document.
-    val scroll = rememberScrollState()
-    Column(Modifier.padding(start = (depth.coerceIn(0, 4) * 16).dp)) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .horizontalPanCues(scroll)
-                .horizontalScroll(scroll),
-        ) {
-            if (drawable == null) {
-                Text(source, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
-            } else {
-                Box(Modifier.padding(end = 6.dp)) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = (depth.coerceIn(0, 4) * 16).dp),
+    ) {
+        val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.coerceAtLeast(0) else 0
+        val computed =
+            rememberMath(
+                source = source,
+                complete = complete && preResolvedDrawable == null,
+                fontSize = fontSize,
+                maxWidthPx = maxWidthPx,
+            )
+        val drawable = preResolvedDrawable ?: computed
+        if (drawable == null) {
+            Text(
+                text = source,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                color = Color(0xFFD0D7E2),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            val scroll = rememberScrollState()
+            var inspectOpen by remember { mutableStateOf(false) }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalPanCues(scroll)
+                    .horizontalScroll(scroll),
+            ) {
+                Box(
+                    Modifier
+                        .padding(end = 6.dp)
+                        .then(
+                            if (source.isNotBlank()) {
+                                Modifier.clickable { inspectOpen = true }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
                     MathCanvas(drawable, source)
+                }
+            }
+            if (inspectOpen && source.isNotBlank()) {
+                MathInspectDialog(
+                    source = source,
+                    baseFontSize = fontSize,
+                    onDismiss = { inspectOpen = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MathInspectDialog(
+    source: String,
+    baseFontSize: TextUnit,
+    onDismiss: () -> Unit,
+) {
+    val zoomLevels = remember { listOf(0.8f, 1.0f, 1.25f) }
+    val zoomLabels = remember { listOf("80%", "100%", "125%") }
+    var zoomIndex by remember { mutableIntStateOf(1) }
+    val zoomedFontSize = (baseFontSize.value * zoomLevels[zoomIndex]).sp
+    val zoomedDrawable =
+        rememberMath(
+            source = source,
+            complete = true,
+            fontSize = zoomedFontSize,
+            maxWidthPx = 0,
+        )
+    val hScroll = rememberScrollState()
+    val vScroll = rememberScrollState()
+    val chipShape = RoundedCornerShape(18.dp)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        BackHandler(onBack = onDismiss)
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(top = 18.dp, bottom = 16.dp),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 36.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(chipShape)
+                            .background(Color(0xFF1A222D))
+                            .border(1.dp, Color(0xFF334155), chipShape)
+                            .clickable { zoomIndex = (zoomIndex + 1) % zoomLevels.size }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = zoomLabels[zoomIndex],
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFA8C7FA),
+                    )
+                }
+                Box(
+                    modifier =
+                        Modifier
+                            .widthIn(min = 36.dp)
+                            .heightIn(min = 36.dp)
+                            .clip(chipShape)
+                            .background(Color(0xFF1A222D))
+                            .border(1.dp, Color(0xFF334155), chipShape)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✕",
+                        fontSize = 14.sp,
+                        color = Color.White,
+                    )
+                }
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .horizontalScroll(hScroll)
+                        .verticalScroll(vScroll)
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (zoomedDrawable != null) {
+                    MathCanvas(zoomedDrawable, source)
+                } else {
+                    Text(
+                        text = source,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp,
+                        color = Color(0xFFD0D7E2),
+                    )
                 }
             }
         }

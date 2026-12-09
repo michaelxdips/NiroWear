@@ -189,6 +189,8 @@ private fun geminiStatusError(
         status == "PERMISSION_DENIED" -> ProviderError.PERMISSION_DENIED
         status == "RESOURCE_EXHAUSTED" -> ProviderError.RATE_LIMITED
         status == "NOT_FOUND" -> ProviderError.MODEL_UNAVAILABLE
+        status == "UNAVAILABLE" || status == "INTERNAL" -> ProviderError.SERVER
+        status == "DEADLINE_EXCEEDED" -> ProviderError.TIMEOUT
         else -> null
     }
 

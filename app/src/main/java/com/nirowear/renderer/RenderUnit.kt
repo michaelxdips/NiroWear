@@ -38,6 +38,8 @@ internal sealed interface RenderUnit {
         val text: String = lines.joinToString("\n"),
         val isFirstChunk: Boolean = true,
         val isLastChunk: Boolean = true,
+        val blockKey: String = key,
+        val highlightLanguage: String? = language,
     ) : RenderUnit
 
     data class TableRowUnit(
@@ -58,6 +60,7 @@ internal sealed interface RenderUnit {
          * exists to prevent. The count now rides on the unit that draws last.
          */
         val droppedCells: Int = 0,
+        val totalRows: Int = 0,
     ) : RenderUnit
 }
 
@@ -83,15 +86,18 @@ internal fun renderUnitsFor(
                     units += RenderUnit.Whole(key, index, block)
                 } else {
                     val chunks = block.source.lines().chunked(CODE_LINES_PER_ITEM)
+                    val lang = block.language.takeIf { it.isNotEmpty() }
                     chunks.forEachIndexed { chunk, part ->
                         units +=
                             RenderUnit.CodeChunk(
                                 key = if (chunk == 0) key else "$key/c$chunk",
                                 blockIndex = index,
-                                language = block.language.takeIf { it.isNotEmpty() && chunk == 0 },
+                                language = if (chunk == 0) lang else null,
                                 lines = part,
                                 isFirstChunk = chunk == 0,
                                 isLastChunk = chunk == chunks.lastIndex,
+                                blockKey = key,
+                                highlightLanguage = lang,
                             )
                     }
                 }
@@ -113,6 +119,7 @@ internal fun renderUnitsFor(
                                 last = row == block.rows.lastIndex,
                                 // Carried on the last row so the notice is drawn once, after it.
                                 droppedCells = if (row == block.rows.lastIndex) block.droppedCells else 0,
+                                totalRows = block.rows.size,
                             )
                     }
                 }

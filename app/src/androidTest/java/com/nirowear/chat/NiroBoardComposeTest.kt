@@ -688,14 +688,14 @@ class NiroBoardComposeTest {
         composeRule.onNodeWithTag("niroboard_alpha_f").performClick()
         composeRule.onNodeWithTag("niroboard_alpha_r").performClick()
 
-        awaitTag("niroboard_macro_frac")
-        composeRule.onNodeWithTag("niroboard_macro_frac").assertIsDisplayed()
+        awaitTag("macro_chip_\\frac")
+        composeRule.onNodeWithTag("macro_chip_\\frac").assertIsDisplayed()
         assertEquals(
             initialHeight,
             composeRule.onNodeWithTag("niroboard_root").getUnclippedBoundsInRoot().height,
         )
 
-        composeRule.onNodeWithTag("niroboard_macro_frac").performClick()
+        composeRule.onNodeWithTag("macro_chip_\\frac").performClick()
         assertEquals("\$\\frac{}{}\$", harness.field.text)
         assertEquals(TextRange(7), harness.field.selection)
         assertEquals(
@@ -703,14 +703,13 @@ class NiroBoardComposeTest {
             composeRule.onNodeWithTag("niroboard_root").getUnclippedBoundsInRoot().height,
         )
 
-        // Inside numerator slot, type `\al` and accept `\alpha`.
-        composeRule.onNodeWithTag("niroboard_abc").performClick()
+        // Inside numerator slot, already still on Alphabet (MacroCompleted); type `\al` and accept `\alpha`.
         composeRule.onNodeWithTag("niroboard_mode").performTouchInput { longClick() }
         composeRule.onNodeWithTag("niroboard_alpha_a").performClick()
         composeRule.onNodeWithTag("niroboard_alpha_l").performClick()
 
-        awaitTag("niroboard_macro_alpha")
-        composeRule.onNodeWithTag("niroboard_macro_alpha").performClick()
+        awaitTag("macro_chip_\\alpha")
+        composeRule.onNodeWithTag("macro_chip_\\alpha").performClick()
         assertEquals("\$\\frac{\\alpha}{}\$", harness.field.text)
         assertEquals(TextRange(13), harness.field.selection)
     }
@@ -1013,6 +1012,292 @@ class NiroBoardComposeTest {
             MathCategory.entries.map { "niroboard_cat_${it.name.lowercase()}" } +
                 MathMruCatalog.defaultFallbackIds.map { "niroboard_mru_$it" },
         )
+    }
+
+    @Test
+    fun backspaceSmartPairDeletesEmptyTemplatesAtomically() {
+        var field by mutableStateOf(TextFieldValue("\$\\frac{}{}\$", TextRange(7)))
+        var pageState by mutableStateOf(NiroBoardPageState(page = NiroBoardPage.Alphabet))
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = true,
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { recordUndo, transform ->
+                    val before = field
+                    val after = transform(before)
+                    if (after != before) {
+                        if (recordUndo) undoStack.push(before)
+                        field = after
+                    }
+                    before to after
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+            )
+        }
+
+        awaitTag("niroboard_backspace")
+        composeRule.onNodeWithTag("niroboard_backspace").performClick()
+        composeRule.waitForIdle()
+        assertEquals("\$\$", field.text)
+    }
+
+    @Test
+    fun twoFingerRolloverOnAlphabetCommitsBothKeys() {
+        var field by mutableStateOf(TextFieldValue(""))
+        var pageState by mutableStateOf(NiroBoardPageState(page = NiroBoardPage.Alphabet))
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = true,
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { recordUndo, transform ->
+                    val before = field
+                    val after = transform(before)
+                    if (after != before) {
+                        if (recordUndo) undoStack.push(before)
+                        field = after
+                    }
+                    before to after
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+            )
+        }
+
+        awaitTag("niroboard_alpha_a")
+        val aBounds = composeRule.onNodeWithTag("niroboard_alpha_a").getUnclippedBoundsInRoot()
+        val sBounds = composeRule.onNodeWithTag("niroboard_alpha_s").getUnclippedBoundsInRoot()
+        val rootBounds = composeRule.onNodeWithTag("niroboard_root").getUnclippedBoundsInRoot()
+
+        val density = composeRule.density
+        val aOffset =
+            with(density) {
+                Offset(
+                    ((aBounds.left + aBounds.right) / 2 - rootBounds.left).toPx(),
+                    ((aBounds.top + aBounds.bottom) / 2 - rootBounds.top).toPx(),
+                )
+            }
+        val sOffset =
+            with(density) {
+                Offset(
+                    ((sBounds.left + sBounds.right) / 2 - rootBounds.left).toPx(),
+                    ((sBounds.top + sBounds.bottom) / 2 - rootBounds.top).toPx(),
+                )
+            }
+
+        composeRule.onNodeWithTag("niroboard_root").performTouchInput {
+            down(pointerId = 0, position = aOffset)
+            advanceEventTime(30)
+            down(pointerId = 1, position = sOffset)
+            advanceEventTime(30)
+            up(pointerId = 0)
+            advanceEventTime(30)
+            up(pointerId = 1)
+        }
+        composeRule.waitForIdle()
+        assertEquals("As", field.text)
+    }
+
+    @Test
+    fun narrow180DpBand2ShowsAllQuickPillsWithoutOverlap() {
+        var field by mutableStateOf(TextFieldValue("\$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}\$", TextRange(20)))
+        var pageState by mutableStateOf(NiroBoardPageState(page = NiroBoardPage.Alphabet))
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            val baseConfig = LocalConfiguration.current
+            val narrowConfig =
+                remember(baseConfig) {
+                    Configuration(baseConfig).apply {
+                        screenWidthDp = 180
+                        screenHeightDp = 220
+                    }
+                }
+            CompositionLocalProvider(LocalConfiguration provides narrowConfig) {
+                Box(Modifier.size(180.dp, 220.dp)) {
+                    MathPaletteScreen(
+                        value = field,
+                        canSend = true,
+                        isEditing = false,
+                        isBusy = false,
+                        notice = "",
+                        undoStack = undoStack,
+                        pageState = pageState,
+                        onPageStateChange = { pageState = it },
+                        onTransformField = { _, transform ->
+                            val before = field
+                            val after = transform(before)
+                            field = after
+                            before to after
+                        },
+                        onSwitchToSystemKeyboard = {},
+                        onSend = {},
+                    )
+                }
+            }
+        }
+
+        val band2Tags =
+            listOf(
+                "niroboard_mode",
+                "niroboard_env_cell",
+                "niroboard_env_row",
+                "niroboard_next_slot",
+                "niroboard_left",
+                "niroboard_right",
+                "niroboard_undo",
+            )
+        for (tag in band2Tags) {
+            awaitTag(tag)
+            val b = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+            assertTrue("$tag width must be positive", b.width > 0.dp)
+            assertTrue("$tag right edge must not clip 180dp", b.right <= 181.dp)
+        }
+    }
+
+    @Test
+    fun macroChipsHaveUniqueTagsAndCompletionStaysOnAlphabet() {
+        var field by mutableStateOf(TextFieldValue("\$\\al\$", TextRange(4)))
+        var pageState by mutableStateOf(NiroBoardPageState(page = NiroBoardPage.Alphabet))
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = true,
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { _, transform ->
+                    val before = field
+                    val after = transform(before)
+                    field = after
+                    before to after
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+            )
+        }
+
+        val matches = LatexMacroIndex.search("\\al")
+        assertTrue(matches.isNotEmpty())
+        val firstTag = "macro_chip_${matches.first().id}"
+        awaitTag(firstTag)
+        for (entry in matches.take(3)) {
+            assertEquals(
+                "Expected unique testTag for ${entry.id}",
+                1,
+                composeRule.onAllNodesWithTag("macro_chip_${entry.id}").fetchSemanticsNodes().size,
+            )
+        }
+        composeRule.onNodeWithTag(firstTag).performClick()
+        composeRule.waitForIdle()
+        assertEquals(
+            "Completing a macro from Alphabet must stay on Alphabet",
+            NiroBoardPage.Alphabet,
+            pageState.page,
+        )
+        composeRule.onNodeWithTag("niroboard_alpha_space").assertIsDisplayed()
+    }
+
+    @Test
+    fun swipeLeftOnBackspaceDeletesPreviousWord() {
+        var field by mutableStateOf(TextFieldValue("hello world", TextRange(11)))
+        var pageState by mutableStateOf(NiroBoardPageState(page = NiroBoardPage.Alphabet))
+        val undoStack = MathUndoStack()
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = true,
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { _, transform ->
+                    val before = field
+                    val after = transform(before)
+                    field = after
+                    before to after
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+            )
+        }
+
+        awaitTag("niroboard_backspace")
+        composeRule.onNodeWithTag("niroboard_backspace").performTouchInput {
+            down(center)
+            moveTo(Offset(center.x - 90f, center.y))
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals("hello ", field.text)
+    }
+
+    @Test
+    fun voiceButtonInvokesCallbackAndDraftReviewShowsMathPreview() {
+        var field by mutableStateOf(TextFieldValue("\$x^2\$", TextRange(3)))
+        var pageState by mutableStateOf(NiroBoardPageState(page = NiroBoardPage.Alphabet))
+        val undoStack = MathUndoStack()
+        var voiceClicks by mutableIntStateOf(0)
+
+        composeRule.setContent {
+            MathPaletteScreen(
+                value = field,
+                canSend = true,
+                isEditing = false,
+                isBusy = false,
+                notice = "",
+                undoStack = undoStack,
+                pageState = pageState,
+                onPageStateChange = { pageState = it },
+                onTransformField = { _, transform ->
+                    val before = field
+                    val after = transform(before)
+                    field = after
+                    before to after
+                },
+                onSwitchToSystemKeyboard = {},
+                onSend = {},
+                onVoiceInput = { voiceClicks++ },
+            )
+        }
+
+        awaitTag("niroboard_voice")
+        composeRule.onNodeWithTag("niroboard_voice").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, voiceClicks)
+        assertEquals("\$x^2\$", field.text)
+
+        // Open DraftReviewOverlay -> switch to SOURCE -> verify live math preview chip is displayed.
+        awaitTag("niroboard_draft")
+        composeRule.onNodeWithTag("niroboard_draft").performClick()
+        awaitTag("niroboard_review_mode_source")
+        composeRule.onNodeWithTag("niroboard_review_mode_source").performClick()
+        awaitTag("niroboard_review_math_preview")
+        composeRule.onNodeWithTag("niroboard_review_math_preview").assertIsDisplayed()
     }
 }
 

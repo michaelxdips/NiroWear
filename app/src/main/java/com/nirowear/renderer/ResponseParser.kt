@@ -298,7 +298,11 @@ object ResponseParser {
         return -1
     }
 
-    /** Splits a GFM table row on unescaped pipes, ignoring the outer pipes. */
+    /**
+     * Splits a GFM table row on unescaped pipes, ignoring the outer pipes, while skipping unescaped
+     * `|` inside inline math (`$...$`, `\(...\)`, `$$...$$`, `\[...\]`) and inline code spans
+     * (`` `...` ``) and preserving `\|` inside math cells.
+     */
     private fun splitTableRow(line: String): List<String> {
         var row = line.trim()
         if (row.startsWith("|")) row = row.substring(1)
@@ -316,6 +320,70 @@ object ResponseParser {
         var index = 0
         while (index < row.length) {
             val char = row[index]
+            if (char == '`' && MathSpanScanner.isUnescapedAt(row, index)) {
+                var tickLen = 0
+                while (index + tickLen < row.length && row[index + tickLen] == '`') tickLen++
+                val closeEnd = MathSpanScanner.findClosingBackticks(row, index + tickLen, tickLen)
+                if (closeEnd >= 0) {
+                    cell.append(row, index, closeEnd)
+                    index = closeEnd
+                    continue
+                }
+                cell.append(row, index, index + tickLen)
+                index += tickLen
+                continue
+            }
+            if (char == '$' && MathSpanScanner.isUnescapedAt(row, index)) {
+                val isDouble = index + 1 < row.length && row[index + 1] == '$'
+                if (isDouble) {
+                    val hasThird = index + 2 < row.length && row[index + 2] == '$'
+                    if (!hasThird) {
+                        val contentStart = index + 2
+                        val searchEnd = minOf(row.length, contentStart + MAX_INLINE_MATH_SCAN + 2)
+                        val closeIdx =
+                            MathSpanScanner.findInlineClosingSameLine(row, "$$", contentStart, searchEnd)
+                        if (closeIdx >= 0 &&
+                            closeIdx - contentStart < MAX_INLINE_MATH_SCAN &&
+                            row.substring(contentStart, closeIdx).isNotBlank()
+                        ) {
+                            cell.append(row, index, closeIdx + 2)
+                            index = closeIdx + 2
+                            continue
+                        }
+                    }
+                } else {
+                    val mathEnd = skipInlineDollarEnd(row, index)
+                    if (mathEnd >= 0) {
+                        cell.append(row, index, mathEnd)
+                        index = mathEnd
+                        continue
+                    }
+                }
+            }
+            if (char == '\\' && index + 1 < row.length && MathSpanScanner.isUnescapedAt(row, index)) {
+                val next = row[index + 1]
+                if (next == '(') {
+                    val mathEnd = skipInlineParenEnd(row, index)
+                    if (mathEnd >= 0) {
+                        cell.append(row, index, mathEnd)
+                        index = mathEnd
+                        continue
+                    }
+                } else if (next == '[') {
+                    val contentStart = index + 2
+                    val searchEnd = minOf(row.length, contentStart + MAX_INLINE_MATH_SCAN + 2)
+                    val closeIdx =
+                        MathSpanScanner.findInlineClosingSameLine(row, "\\]", contentStart, searchEnd)
+                    if (closeIdx >= 0 &&
+                        closeIdx - contentStart < MAX_INLINE_MATH_SCAN &&
+                        row.substring(contentStart, closeIdx).isNotBlank()
+                    ) {
+                        cell.append(row, index, closeIdx + 2)
+                        index = closeIdx + 2
+                        continue
+                    }
+                }
+            }
             if (char == '\\' && index + 1 < row.length && row[index + 1] == '|') {
                 cell.append('|')
                 index += 2
@@ -2012,7 +2080,12 @@ object ResponseParser {
     }
 
     private fun rewriteTableCellMath(container: String): String {
-        if (!container.contains("$$") && !container.contains("\\[")) return container
+        if (!container.contains("$$") &&
+            !container.contains("\\[") &&
+            !container.contains("\\begin{")
+        ) {
+            return container
+        }
         val out = StringBuilder(container.length)
         var i = 0
         while (i < container.length) {
@@ -2024,6 +2097,28 @@ object ResponseParser {
                 out.append(container, i, end)
                 i = end
                 continue
+            }
+            if (container[i] == '\\' && i + 1 < container.length &&
+                container[i + 1] == '(' &&
+                MathSpanScanner.isUnescapedAt(container, i)
+            ) {
+                val end = skipInlineParenEnd(container, i)
+                if (end >= 0) {
+                    out.append(container, i, end)
+                    i = end
+                    continue
+                }
+            }
+            if (container[i] == '$' &&
+                (i + 1 >= container.length || container[i + 1] != '$') &&
+                MathSpanScanner.isUnescapedAt(container, i)
+            ) {
+                val end = skipInlineDollarEnd(container, i)
+                if (end >= 0) {
+                    out.append(container, i, end)
+                    i = end
+                    continue
+                }
             }
             val delim =
                 when {
@@ -2043,14 +2138,35 @@ object ResponseParser {
                 }
             if (delim != null) {
                 val contentStart = i + delim.first.length
+                val searchEnd = minOf(container.length, contentStart + MAX_INLINE_MATH_SCAN + delim.second.length)
                 val closeIdx =
-                    MathSpanScanner.findInlineClosingSameLine(container, delim.second, contentStart, container.length)
-                if (closeIdx >= 0 && container.substring(contentStart, closeIdx).isNotBlank()) {
+                    MathSpanScanner.findInlineClosingSameLine(container, delim.second, contentStart, searchEnd)
+                if (closeIdx >= 0 &&
+                    closeIdx - contentStart < MAX_INLINE_MATH_SCAN &&
+                    container.substring(contentStart, closeIdx).isNotBlank()
+                ) {
                     out.append("\\(")
                     out.append(container, contentStart, closeIdx)
                     out.append("\\)")
                     i = closeIdx + delim.second.length
                     continue
+                }
+            }
+            if (container[i] == '\\' &&
+                container.startsWith("\\begin{", i) &&
+                MathSpanScanner.isUnescapedAt(container, i)
+            ) {
+                val bareOpener = MathSpanScanner.matchBareEnvOpener(container, i)
+                if (bareOpener != null) {
+                    val (closeEnd, depthAfter) =
+                        MathSpanScanner.scanBareEnvLine(container, bareOpener.first, 1, bareOpener.second)
+                    if (closeEnd >= 0 && depthAfter == 0 && (closeEnd - i) <= MAX_INLINE_MATH_SCAN) {
+                        out.append("\\(")
+                        out.append(container, i, closeEnd)
+                        out.append("\\)")
+                        i = closeEnd
+                        continue
+                    }
                 }
             }
             if (container[i] == '$' &&
@@ -2171,7 +2287,7 @@ object ResponseParser {
                     var child = item.firstChild
                     while (child != null) {
                         if (child is Paragraph) {
-                            val marker =
+                            var marker =
                                 if (!first) {
                                     ""
                                 } else if (node is OrderedList) {
@@ -2179,7 +2295,37 @@ object ResponseParser {
                                 } else {
                                     "•"
                                 }
-                            val textRuns = inlines(child)
+                            var textRuns = inlines(child)
+                            if (first && textRuns.isNotEmpty()) {
+                                val head = textRuns[0]
+                                if (!head.bold && !head.italic && !head.code && !head.math && head.link == null) {
+                                    val taskChecked: Boolean? =
+                                        when {
+                                            head.text.startsWith("[ ] ") ||
+                                                (head.text == "[ ]" && textRuns.size == 1) -> false
+
+                                            head.text.startsWith("[x] ") ||
+                                                head.text.startsWith("[X] ") ||
+                                                (head.text == "[x]" && textRuns.size == 1) ||
+                                                (head.text == "[X]" && textRuns.size == 1) -> true
+
+                                            else -> null
+                                        }
+                                    if (taskChecked != null) {
+                                        val boxGlyph = if (taskChecked) "☑" else "☐"
+                                        marker = if (node is OrderedList) "$marker $boxGlyph" else boxGlyph
+                                        val stripped = if (head.text.length > 3) head.text.substring(4) else ""
+                                        val rest = ArrayList<InlineContent>(textRuns.size)
+                                        if (stripped.isNotEmpty()) {
+                                            val newHead = head.copy(text = stripped)
+                                            if (isStrikethrough(head)) StrikethroughRegistry.mark(newHead)
+                                            rest += newHead
+                                        }
+                                        for (k in 1 until textRuns.size) rest += textRuns[k]
+                                        textRuns = rest
+                                    }
+                                }
+                            }
                             out +=
                                 ContentBlock.ListEntry(
                                     marker = marker,
@@ -2260,6 +2406,189 @@ object ResponseParser {
         }
     }
 
+    private object StrikethroughRegistry {
+        private class WeakEntry(
+            ref: InlineContent,
+            val hash: Int,
+            queue: java.lang.ref.ReferenceQueue<InlineContent>,
+        ) : java.lang.ref.WeakReference<InlineContent>(ref, queue)
+
+        private val lock = Any()
+        private val queue = java.lang.ref.ReferenceQueue<InlineContent>()
+        private val buckets = HashMap<Int, MutableList<WeakEntry>>()
+
+        private fun pruneLocked() {
+            while (true) {
+                val dead = queue.poll() as? WeakEntry ?: break
+                val list = buckets[dead.hash] ?: continue
+                list.remove(dead)
+                if (list.isEmpty()) buckets.remove(dead.hash)
+            }
+        }
+
+        fun mark(span: InlineContent): InlineContent {
+            val hash = System.identityHashCode(span)
+            synchronized(lock) {
+                pruneLocked()
+                val list = buckets.getOrPut(hash) { ArrayList(1) }
+                if (list.none { it.get() === span }) {
+                    list.add(WeakEntry(span, hash, queue))
+                }
+            }
+            return span
+        }
+
+        fun isMarked(span: InlineContent): Boolean {
+            val hash = System.identityHashCode(span)
+            synchronized(lock) {
+                pruneLocked()
+                val list = buckets[hash] ?: return false
+                return list.any { it.get() === span }
+            }
+        }
+    }
+
+    internal fun isStrikethrough(span: InlineContent): Boolean = StrikethroughRegistry.isMarked(span)
+
+    private data class StrikePos(
+        val spanIdx: Int,
+        val charIdx: Int,
+        val canOpen: Boolean,
+        val canClose: Boolean,
+    )
+
+    private data class StrikePair(
+        val open: StrikePos,
+        val close: StrikePos,
+    )
+
+    private fun prevCharNonWhitespace(
+        runs: List<InlineContent>,
+        spanIdx: Int,
+        charIdx: Int,
+    ): Boolean {
+        if (charIdx > 0) return !runs[spanIdx].text[charIdx - 1].isWhitespace()
+        var s = spanIdx - 1
+        while (s >= 0) {
+            val r = runs[s]
+            if (r.code || r.math) return true
+            if (r.text.isNotEmpty()) return !r.text.last().isWhitespace()
+            s--
+        }
+        return false
+    }
+
+    private fun nextCharNonWhitespace(
+        runs: List<InlineContent>,
+        spanIdx: Int,
+        afterIdx: Int,
+    ): Boolean {
+        val text = runs[spanIdx].text
+        if (afterIdx < text.length) return !text[afterIdx].isWhitespace()
+        var s = spanIdx + 1
+        while (s < runs.size) {
+            val r = runs[s]
+            if (r.code || r.math) return true
+            if (r.text.isNotEmpty()) return !r.text.first().isWhitespace()
+            s++
+        }
+        return false
+    }
+
+    private fun hasContentBetween(
+        runs: List<InlineContent>,
+        open: StrikePos,
+        close: StrikePos,
+    ): Boolean {
+        if (open.spanIdx == close.spanIdx) {
+            return close.charIdx > open.charIdx + 2
+        }
+        if (open.charIdx + 2 < runs[open.spanIdx].text.length) return true
+        for (s in (open.spanIdx + 1) until close.spanIdx) {
+            if (runs[s].code || runs[s].math || runs[s].text.isNotEmpty()) return true
+        }
+        return close.charIdx > 0
+    }
+
+    private fun applyStrikethrough(runs: List<InlineContent>): List<InlineContent> {
+        if (runs.none { !it.code && !it.math && it.text.contains("~~") }) return runs
+        val markers = mutableListOf<StrikePos>()
+        for (sIdx in runs.indices) {
+            val run = runs[sIdx]
+            if (run.code || run.math) continue
+            val text = run.text
+            var i = 0
+            while (i < text.length) {
+                if (text[i] == '~') {
+                    var runLen = 0
+                    while (i + runLen < text.length && text[i + runLen] == '~') runLen++
+                    if (runLen == 2) {
+                        markers +=
+                            StrikePos(
+                                spanIdx = sIdx,
+                                charIdx = i,
+                                canOpen = nextCharNonWhitespace(runs, sIdx, i + 2),
+                                canClose = prevCharNonWhitespace(runs, sIdx, i),
+                            )
+                    }
+                    i += runLen
+                } else {
+                    i++
+                }
+            }
+        }
+        if (markers.size < 2) return runs
+
+        val pairs = mutableListOf<StrikePair>()
+        var open: StrikePos? = null
+        for (pos in markers) {
+            val active = open
+            if (active == null) {
+                if (pos.canOpen) open = pos
+            } else if (pos.canClose && hasContentBetween(runs, active, pos)) {
+                pairs += StrikePair(active, pos)
+                open = null
+            }
+        }
+        if (pairs.isEmpty()) return runs
+
+        val out = ArrayList<InlineContent>(runs.size + pairs.size * 2)
+        var pairIdx = 0
+        var insideStrike = false
+
+        for (sIdx in runs.indices) {
+            val run = runs[sIdx]
+            if (run.code || run.math) {
+                val emitted = run.copy()
+                out += if (insideStrike) StrikethroughRegistry.mark(emitted) else emitted
+                continue
+            }
+            val text = run.text
+            var cursor = 0
+            while (pairIdx < pairs.size) {
+                val pair = pairs[pairIdx]
+                val target = if (!insideStrike) pair.open else pair.close
+                if (target.spanIdx != sIdx) break
+                if (target.charIdx > cursor) {
+                    val slice = run.copy(text = text.substring(cursor, target.charIdx))
+                    out += if (insideStrike) StrikethroughRegistry.mark(slice) else slice
+                }
+                cursor = target.charIdx + 2
+                if (!insideStrike) {
+                    insideStrike = true
+                } else {
+                    insideStrike = false
+                    pairIdx++
+                }
+            }
+            if (cursor < text.length) {
+                val tail = run.copy(text = text.substring(cursor))
+                out += if (insideStrike) StrikethroughRegistry.mark(tail) else tail
+            }
+        }
+        return out
+    }
+
     /**
      * Inline runs, flattened to styled text.
      *
@@ -2275,7 +2604,7 @@ object ResponseParser {
     private fun inlines(node: Node): List<InlineContent> {
         val out = ArrayList<InlineContent>(4)
         collectInlines(node, InlineContent(""), 0, out)
-        return out
+        return applyStrikethrough(out)
     }
 
     private fun collectInlines(
