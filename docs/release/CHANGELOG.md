@@ -3,6 +3,13 @@
 Notable changes to NiroWear. Versions follow the published APK releases at
 [NiroWear releases](https://github.com/michaelxdips/NiroWear/releases).
 
+## 0.5.1 — 2026-12-09
+
+- **NiroBoard & drafting:** Atomic `backspaceSmartPair`, expanded LaTeX shorthands + trailing-space exit, 2-finger rollover fix, `<=219dp` Band 2 compaction, rotary crown autocomplete & Alphabet caret scrub, Band 1 `niroboard_voice`, Alphabet math preview pill, `editTruncateCount` warning, unique `macro_chip_${entry.id}` tags, `opticalYOffsetDp`, swipe-left `⌫` word delete, matching-delimiter highlight, `insertCodeFence`, and `DraftReviewOverlay` SOURCE scroll-to-caret / syntax tinting / live preview.
+- **Reader & math:** `MathLineBreaker` + quantized `maxWidthPx` cache, Tap-to-Inspect zoom (`80%`/`100%`/`125%`) + 2D pan, zero-dependency `CodeSyntaxHighlighter`, shared `codeScrollStates` + `0.dp` inter-chunk spacing + horizontal scroll indicator, table `\|`/pipe/`MAX_INLINE_MATH_SCAN`/`Row i/N`, `~~strikethrough~~` & task lists, safe rotary channel teardown (`receiveCatching`), Menu `"Jump to…"` (Top / Turns / H1–H3), and `NativeMathRenderer` macro normalizer & Unicode/guard fixes.
+- **Chat, Voice & History:** `VoiceLanguagePref` (`AUTO`/`ENGLISH`/`INDONESIAN`/`SYSTEM`), working/stopping/retry footer refinements, guarded `BackHandler` (`!chatState.unsaved`), Room v4 `pinned` + `MIGRATION_3_4`, Rename/Pin conversation actions, title+content search highlighting + snippets + block jump, and `DELETE_FAILED` surfacing.
+- **Providers & pairing:** OpenAI Responses `response.*.done`/`incomplete` large-frame support, `OpenAiCompatibleProvider` role alternation / reasoning / `tool_calls` / `402`/`408`, `AnthropicProvider` `max_tokens` cache + `8192` fallback, `GeminiProvider` transient error mapping, model discovery cache + MRU (`6`) + form filter, `PairingPreset.hasSavedKey`, `POST /validate`, `keepScreenOn`, and release `versionCode 27`.
+
 ## 0.5.0 — 2026-12-09
 
 - **Smart typing, touch physics & dial adaptability (`MathPaletteScreen`, `NiroBoardController`, `MathPalette`):**

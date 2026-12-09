@@ -136,7 +136,25 @@ class NativeMathTest {
             }
 
             val shorthandTriggers =
-                listOf("...", "->", "=>", "<=", ">=", "!=", "+-", "-+", "~=", "<<", ">>")
+                listOf(
+                    "...",
+                    "->",
+                    "<-",
+                    "=>",
+                    "<=",
+                    ">=",
+                    "!=",
+                    "+-",
+                    "-+",
+                    "~=",
+                    "~~",
+                    "===",
+                    "=/=",
+                    "|-",
+                    "|=",
+                    "<<",
+                    ">>",
+                )
             for (trigger in shorthandTriggers) {
                 val base = "\$a ${trigger.dropLast(1)}"
                 val state = TextFieldValue("$base\$", TextRange(base.length))
@@ -144,6 +162,14 @@ class NativeMathTest {
                 assertTrue("Expected shorthand expansion for $trigger", outcome is ShorthandOutcome.Expanded)
                 val expanded = outcome as ShorthandOutcome.Expanded
                 targets["shorthand:$trigger"] = sampleForCatalogInsert(expanded.replacement.trim())
+            }
+            for (seq in listOf("<->", "<=>", "|->")) {
+                var cur = TextFieldValue("\$a \$", TextRange(3))
+                for (ch in seq) {
+                    cur = MathPaletteEditor.insertRawWithShorthand(cur, ch.toString()).result
+                }
+                val inner = cur.text.removePrefix("\$").removeSuffix("\$").trim()
+                targets["shorthandSeq:$seq"] = sampleForCatalogInsert(inner)
             }
 
             assertTrue("Expected non-trivial catalog sweep", targets.size >= 140)
@@ -163,5 +189,39 @@ class NativeMathTest {
                 }
             }
             assertTrue("Catalog render failures:\n${failures.joinToString("\n")}", failures.isEmpty())
+        }
+
+    @Test fun v051NormalizedMacrosAndMathLineBreakerDrawCleanly() =
+        runBlocking {
+            val corpus =
+                listOf(
+                    "a \\coloneq b \\eqcolon c",
+                    "A \\xleftrightarrow{f} B \\xlongequal{!} C",
+                    "\\dv{y}{x} + \\pdv{u}{t}",
+                    "x² + y³ + z⁴ + a₀ + b₁ + cₙ",
+                    "\\text{a_1 & #2}",
+                )
+            for (source in corpus) {
+                val drawable = NativeMathRenderer.render(source, 36f)
+                assertNotNull("Failed to render v0.5.1 normalized math: $source", drawable)
+                drawable!!
+                assertTrue(drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0)
+            }
+
+            // Long flat sum wrapped via MathLineBreaker under a constrained watch width.
+            val longSum =
+                "a_1 + a_2 + a_3 + a_4 + a_5 + a_6 + a_7 + a_8 = b_1 + b_2 + b_3 + b_4 + b_5 + b_6"
+            val unwrapped = NativeMathRenderer.render(longSum, 36f, maxWidthPx = 0)
+            val wrapped = NativeMathRenderer.render(longSum, 36f, maxWidthPx = 300)
+            assertNotNull("Unwrapped long sum must render", unwrapped)
+            assertNotNull("Wrapped long sum must render", wrapped)
+            assertTrue(
+                "Wrapped multi-line formula should be taller than single-line (${wrapped!!.intrinsicHeight} vs ${unwrapped!!.intrinsicHeight})",
+                wrapped.intrinsicHeight > unwrapped.intrinsicHeight,
+            )
+            assertTrue(
+                "Wrapped multi-line formula should be narrower than single-line (${wrapped.intrinsicWidth} vs ${unwrapped.intrinsicWidth})",
+                wrapped.intrinsicWidth < unwrapped.intrinsicWidth,
+            )
         }
 }

@@ -2,6 +2,7 @@ package com.nirowear.settings
 
 import com.nirowear.provider.Endpoints
 import com.nirowear.provider.ModelDiscoveryResult
+import com.nirowear.provider.ProviderError
 import com.nirowear.provider.ProviderType
 import com.nirowear.provider.SecretValue
 import com.nirowear.provider.stringOrNull
@@ -71,6 +72,7 @@ internal data class PairingPreset(
     val baseUrl: String,
     val modelId: String,
     val allowLanHttp: Boolean = false,
+    val hasSavedKey: Boolean = false,
 )
 
 internal data class PairingModelRequest(
@@ -90,6 +92,8 @@ internal class PairingServer(
     private val onClientConnected: (() -> Unit)? = null,
     private val onClientRejected: ((String) -> Unit)? = null,
     private val onAcceptPayload: ((PairingPayload) -> Boolean)? = null,
+    private val onAcceptPayloadWithError: ((PairingPayload) -> String?)? = null,
+    private val onValidatePayload: ((PairingPayload) -> ProviderError?)? = null,
     private val onPayload: (PairingPayload) -> Unit = {},
 ) : Closeable {
     private val token = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -328,6 +332,10 @@ internal class PairingServer(
                 fetchModels(client, body)
             }
 
+            method == "POST" && path == "$prefix/validate" -> {
+                validateConnection(client, body)
+            }
+
             method == "POST" && path == "$prefix/pair" -> {
                 pair(client, body)
             }
@@ -366,6 +374,7 @@ internal class PairingServer(
                         put("base", preset.baseUrl)
                         put("model", preset.modelId)
                         put("allowLan", preset.allowLanHttp)
+                        put("hasSavedKey", preset.hasSavedKey)
                     },
                 )
             }
@@ -449,6 +458,41 @@ internal class PairingServer(
         respond(client, 200, JSON, response)
     }
 
+    /** Encrypted non-consuming connection probe before committing the single-use pairing save. */
+    private fun validateConnection(
+        client: Socket,
+        body: ByteArray,
+    ) {
+        val root = verifyEnvelope(client, body) ?: return
+        val decrypted = decryptJson(root) ?: return respond(client, 400, JSON, """{"ok":false}""")
+        val payload =
+            when (val parsed = toPayloadResult(decrypted)) {
+                is ValidationOutcome.Valid -> {
+                    parsed.value
+                }
+
+                is ValidationOutcome.Invalid -> {
+                    runCatching { onClientRejected?.invoke(parsed.code) }
+                    return respond(client, 400, JSON, """{"ok":false,"code":"${parsed.code}"}""")
+                }
+            }
+        val validator =
+            onValidatePayload ?: return respond(client, 501, JSON, """{"ok":false,"code":"UNAVAILABLE"}""")
+        val error =
+            runCatching { validator(payload) }
+                .getOrElse { ProviderError.PROTOCOL }
+        val response =
+            if (error == null) {
+                """{"ok":true}"""
+            } else {
+                buildJsonObject {
+                    put("ok", false)
+                    put("code", error.name)
+                }.toString()
+            }
+        respond(client, 200, JSON, response)
+    }
+
     private fun pair(
         client: Socket,
         body: ByteArray,
@@ -471,18 +515,34 @@ internal class PairingServer(
         // Two clients can be served at once, so "check then assign" would let both of them save. Only
         // the winner of this CAS consumes the capability; the loser is refused exactly like a replay.
         if (!consumed.compareAndSet(false, true)) return respond(client, 401, JSON, """{"ok":false}""")
-        val acceptor = onAcceptPayload
-        if (acceptor != null) {
-            val accepted = runCatching { acceptor(payload) }.getOrDefault(false)
-            if (!accepted) {
+        val errorAcceptor = onAcceptPayloadWithError
+        if (errorAcceptor != null) {
+            val errorCode = runCatching { errorAcceptor(payload) }.getOrElse { "WATCH_SAVE_FAILED" }
+            if (errorCode != null) {
                 consumed.set(false)
-                return respond(client, 503, JSON, """{"ok":false,"code":"WATCH_SAVE_FAILED"}""")
+                val response =
+                    buildJsonObject {
+                        put("ok", false)
+                        put("code", errorCode)
+                    }.toString()
+                return respond(client, 422, JSON, response)
             }
             respond(client, 200, JSON, """{"ok":true}""")
             if (!closed) runCatching { onPayload(payload) }
         } else {
-            respond(client, 200, JSON, """{"ok":true}""")
-            if (!closed) runCatching { onPayload(payload) }
+            val acceptor = onAcceptPayload
+            if (acceptor != null) {
+                val accepted = runCatching { acceptor(payload) }.getOrDefault(false)
+                if (!accepted) {
+                    consumed.set(false)
+                    return respond(client, 503, JSON, """{"ok":false,"code":"WATCH_SAVE_FAILED"}""")
+                }
+                respond(client, 200, JSON, """{"ok":true}""")
+                if (!closed) runCatching { onPayload(payload) }
+            } else {
+                respond(client, 200, JSON, """{"ok":true}""")
+                if (!closed) runCatching { onPayload(payload) }
+            }
         }
     }
 
@@ -554,6 +614,23 @@ internal class PairingServer(
             else -> "BAD_PAYLOAD"
         }
 
+    private fun sanitizePairingKey(raw: String): String =
+        raw
+            .replace("\u200B", "")
+            .replace("\uFEFF", "")
+            .trim { it.isWhitespace() || it == '\u00A0' }
+
+    private fun validatePairingKey(raw: String): String {
+        val cleaned = sanitizePairingKey(raw)
+        require(cleaned.length <= 8192) { "Invalid credential format" }
+        if (cleaned.isEmpty()) {
+            require(initialPreset?.hasSavedKey == true) { "Invalid credential format" }
+        } else {
+            SecretValue(cleaned)
+        }
+        return cleaned
+    }
+
     private fun toModelRequestResult(json: String): ValidationOutcome<PairingModelRequest> =
         try {
             val root = Json.parseToJsonElement(json).jsonObject
@@ -569,9 +646,7 @@ internal class PairingServer(
                     allowLocalHttp,
                     allowLan && type == ProviderType.OPENAI_COMPATIBLE,
                 )
-            val apiKey = requireNotNull(root["key"].stringOrNull())
-            require(apiKey.length <= 8192) { "Invalid credential format" }
-            SecretValue(apiKey)
+            val apiKey = validatePairingKey(requireNotNull(root["key"].stringOrNull()))
             ValidationOutcome.Valid(
                 PairingModelRequest(
                     type = type,
@@ -608,8 +683,7 @@ internal class PairingServer(
                     allowLocalHttp,
                     allowLan && type == ProviderType.OPENAI_COMPATIBLE,
                 )
-            val apiKey = field("key", 8192)
-            SecretValue(apiKey) // Storage contract stays the gate: throws on non-printable or blank.
+            val apiKey = validatePairingKey(field("key", 8192))
             ValidationOutcome.Valid(
                 PairingPayload(
                     type = type,
@@ -864,6 +938,11 @@ body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;pad
 .chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
 .chip{appearance:none;background:var(--inset);color:var(--muted);border:1px solid var(--border);border-radius:9px;padding:8px 4px;font-size:12px;font-weight:600;cursor:pointer;text-align:center;margin:0;width:100%;transition:border-color .15s,background .15s,color .15s}
 .chip.active{background:var(--teal-soft);color:var(--teal);border-color:#2D7F6F}
+.subChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.subChip,.modelPill{appearance:none;background:var(--inset);color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:6px 11px;font-size:12px;font-weight:600;cursor:pointer;margin:0;transition:border-color .15s,background .15s,color .15s}
+.subChip.active,.modelPill.active{background:var(--teal-soft);color:var(--teal);border-color:#2D7F6F}
+.modelPills{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.modelPill{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 label{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:13px 0 5px;letter-spacing:.01em}
 input,select{width:100%;padding:11px 12px;font-size:15px;border-radius:10px;border:1px solid var(--border);background:var(--inset);color:var(--text);outline:none;transition:border-color .15s}
 input:focus,select:focus{border-color:var(--teal)}
@@ -909,21 +988,23 @@ details.sec p{font-size:12.5px;line-height:1.5;color:var(--muted);margin:9px 0 2
 </div>
 <div class="pill" id="connPill"><span class="dot"></span><span id="connText">Connecting over local Wi-Fi · ECDH P-256</span></div>
 <div class="card">
- <label for="type">Provider</label>
+ <label for="providerChips">Provider</label>
  <div class="chips" id="providerChips" role="group" aria-label="Quick provider">
   <button type="button" class="chip active" data-type="OPENAI">OpenAI</button>
   <button type="button" class="chip" data-type="ANTHROPIC">Anthropic</button>
   <button type="button" class="chip" data-type="GEMINI">Gemini</button>
   <button type="button" class="chip" data-type="OPENAI_COMPATIBLE">Custom</button>
  </div>
- <select id="type" style="margin-top:8px">
-  <option value="OPENAI">OpenAI</option>
-  <option value="ANTHROPIC">Anthropic</option>
-  <option value="GEMINI">Gemini</option>
-  <option value="OPENAI_COMPATIBLE">OpenAI-compatible</option>
- </select>
+ <input type="hidden" id="type" value="OPENAI">
  <label for="name">Name</label><input id="name" value="OpenAI">
  <label for="base">Base URL</label><input id="base" value="https://api.openai.com/v1" inputmode="url" autocapitalize="off" spellcheck="false">
+ <div id="customPresets" class="subChips hidden" role="group" aria-label="Compatible hosts">
+  <button type="button" class="subChip" data-name="OpenRouter" data-base="https://openrouter.ai/api/v1" data-lan="0">OpenRouter</button>
+  <button type="button" class="subChip" data-name="Groq" data-base="https://api.groq.com/openai/v1" data-lan="0">Groq</button>
+  <button type="button" class="subChip" data-name="DeepSeek" data-base="https://api.deepseek.com/v1" data-lan="0">DeepSeek</button>
+  <button type="button" class="subChip" data-name="Ollama LAN" data-base="http://192.168.1.100:11434/v1" data-lan="1">Ollama LAN</button>
+  <button type="button" class="subChip" data-name="LM Studio LAN" data-base="http://192.168.1.100:1234/v1" data-lan="1">LM Studio LAN</button>
+ </div>
  <div id="allowLanRow" class="chkRow hidden"><input id="allowLan" type="checkbox"><label for="allowLan" style="margin:0;color:var(--muted);font-weight:500">Allow HTTP for local LAN IP (e.g. Ollama / LM Studio)</label></div>
  <label for="key">API key</label>
  <div class="keyRow">
@@ -934,9 +1015,11 @@ details.sec p{font-size:12.5px;line-height:1.5;color:var(--muted);margin:9px 0 2
  <button id="fetchModels" type="button" class="secondary" disabled><span id="fetchSpin" class="spin hidden"></span><span id="fetchLabel">Fetch models</span></button>
  <div id="modelPickBox" class="hidden">
   <input id="modelFilter" class="hidden" placeholder="Filter fetched models...">
+  <div id="modelPills" class="modelPills hidden"></div>
   <select id="models"></select>
  </div>
  <label for="model">Model ID</label><input id="model" placeholder="required — e.g. gpt-4o-mini" autocapitalize="off" spellcheck="false">
+ <button id="testConn" type="button" class="secondary" disabled><span id="testSpin" class="spin hidden"></span><span id="testLabel">Test connection</span></button>
  <button id="go" type="button" class="primary" disabled>Send to watch</button>
  <div id="out" role="status" aria-live="polite"></div>
 </div>
@@ -957,11 +1040,14 @@ var PRESETS={
  GEMINI:{name:'Gemini',base:'https://generativelanguage.googleapis.com/v1beta'},
  OPENAI_COMPATIBLE:{name:'Custom provider',base:''}
 };
-var ready=null,allModels=[],lastType='OPENAI',sent=false;
+var ready=null,allModels=[],lastType='OPENAI',sent=false,hasSavedKey=false;
 // The capability token is the first path segment the user was given. Reading it from our own URL
 // keeps it out of the handshake response, so an unauthenticated caller can never learn it.
 var CAP=decodeURIComponent(location.pathname.split('/')[1]||'');
 function el(id){return document.getElementById(id);}
+function cleanKey(s){
+ return (s||'').replace(/[\u200B\uFEFF]/g,'').replace(/^[\s\u00A0]+|[\s\u00A0]+$/g,'');
+}
 function setStatus(msg,kind){
  var o=el('out');
  o.textContent=msg||'';
@@ -973,11 +1059,20 @@ function syncChips(t){
   chips[i].classList.toggle('active',chips[i].getAttribute('data-type')===t);
  }
 }
+function syncCustomSubChips(){
+ var b=el('base').value.trim();
+ var chips=document.querySelectorAll('#customPresets .subChip');
+ for(var i=0;i<chips.length;i++){
+  chips[i].classList.toggle('active',b===chips[i].getAttribute('data-base'));
+ }
+}
 function clearModels(){
  allModels=[];
  el('modelPickBox').className='hidden';
  el('modelFilter').className='hidden';
  el('modelFilter').value='';
+ el('modelPills').className='modelPills hidden';
+ el('modelPills').innerHTML='';
  el('models').innerHTML='';
 }
 function renderModels(){
@@ -996,6 +1091,21 @@ function renderModels(){
   if(filtered[i]===el('model').value){opt.selected=true;}
   sel.appendChild(opt);
  }
+ var pills=el('modelPills');
+ pills.innerHTML='';
+ if(filtered.length>0&&filtered.length<=8){
+  pills.className='modelPills';
+  for(var j=0;j<filtered.length;j++){
+   var btn=document.createElement('button');
+   btn.type='button';
+   btn.className='modelPill'+(filtered[j]===el('model').value?' active':'');
+   btn.setAttribute('data-model',filtered[j]);
+   btn.textContent=filtered[j];
+   pills.appendChild(btn);
+  }
+ }else{
+  pills.className='modelPills hidden';
+ }
 }
 async function encryptBody(obj){
  // A FRESH nonce per request. Reusing a nonce under the same ECDH key violates AES-GCM.
@@ -1007,7 +1117,9 @@ async function encryptBody(obj){
 function syncLanOption(){
  var show=el('type').value==='OPENAI_COMPATIBLE';
  el('allowLanRow').className=show?'chkRow':'chkRow hidden';
+ el('customPresets').className=show?'subChips':'subChips hidden';
  if(!show){el('allowLan').checked=false;}
+ syncCustomSubChips();
 }
 function onTypeChange(){
  var next=el('type').value;
@@ -1030,6 +1142,22 @@ el('providerChips').onclick=function(ev){
  el('type').value=t;
  onTypeChange();
 };
+el('customPresets').onclick=function(ev){
+ var btn=ev.target&&ev.target.closest?ev.target.closest('.subChip'):null;
+ if(!btn)return;
+ var subName=btn.getAttribute('data-name')||'';
+ var subBase=btn.getAttribute('data-base')||'';
+ var useLan=btn.getAttribute('data-lan')==='1';
+ var curName=el('name').value.trim();
+ var subNames=['Custom provider','OpenRouter','Groq','DeepSeek','Ollama LAN','LM Studio LAN'];
+ if(!curName||subNames.indexOf(curName)>=0){el('name').value=subName;}
+ el('base').value=subBase;
+ el('allowLan').checked=useLan;
+ syncCustomSubChips();
+ clearModels();
+ if(useLan){setStatus('Update the LAN IP and port to match your local server if needed.','info');}
+};
+el('base').oninput=syncCustomSubChips;
 el('toggleKey').onclick=function(){
  var k=el('key'),btn=el('toggleKey');
  var show=k.type==='password';
@@ -1044,7 +1172,7 @@ el('pasteKey').onclick=async function(){
   return;
  }
  try{
-  var txt=(await navigator.clipboard.readText()).trim();
+  var txt=cleanKey(await navigator.clipboard.readText());
   if(txt){el('key').value=txt;setStatus('API key pasted from clipboard.','info');}
   else{setStatus('Clipboard is empty.','warn');}
  }catch(e){
@@ -1054,8 +1182,18 @@ el('pasteKey').onclick=async function(){
 };
 el('modelFilter').oninput=renderModels;
 el('models').onchange=function(){
- if(el('models').value){el('model').value=el('models').value;}
+ if(el('models').value){el('model').value=el('models').value;renderModels();}
 };
+el('modelPills').onclick=function(ev){
+ var btn=ev.target&&ev.target.closest?ev.target.closest('.modelPill'):null;
+ if(!btn)return;
+ var m=btn.getAttribute('data-model');
+ if(!m)return;
+ el('model').value=m;
+ el('models').value=m;
+ renderModels();
+};
+el('model').oninput=function(){if(allModels.length>0){renderModels();}};
 async function init(){
  if(!CAP){throw new Error('missing capability');}
  syncLanOption();
@@ -1064,11 +1202,15 @@ async function init(){
   el('type').value=hs.preset.type;
   lastType=hs.preset.type;
   syncChips(hs.preset.type);
-  syncLanOption();
   if(hs.preset.name){el('name').value=hs.preset.name;}
   if(typeof hs.preset.base==='string'){el('base').value=hs.preset.base;}
   if(hs.preset.model){el('model').value=hs.preset.model;}
   if(hs.preset.allowLan){el('allowLan').checked=true;}
+  if(hs.preset.hasSavedKey){
+   hasSavedKey=true;
+   el('key').placeholder='Leave blank to keep saved key';
+  }
+  syncLanOption();
  }
  var wp=await crypto.subtle.importKey('raw',unb64u(hs.pub),{name:'ECDH',namedCurve:'P-256'},false,[]);
  var mine=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
@@ -1084,15 +1226,28 @@ async function init(){
  ready={aes:aes,pub:b64u(mRaw),aad:unb64u(CAP)};
  el('connPill').className='pill ready';
  el('connText').textContent='Local Wi-Fi · ECDH P-256 + AES-256-GCM';
- if(!sent){el('fetchModels').disabled=false;el('go').disabled=false;}
+ if(!sent){el('fetchModels').disabled=false;el('testConn').disabled=false;el('go').disabled=false;}
 }
 function codeText(code){
- if(code==='HTTPS_REQUIRED')return 'HTTPS is required unless Allow HTTP for local LAN IP is checked for a private 192.168/10/172.16-31 host.';
- if(code==='BASE_IS_ENDPOINT')return 'Enter the API base URL (e.g. /v1), not a full endpoint path.';
- if(code==='INVALID_URL')return 'Enter a valid Base URL without query parameters or credentials.';
- if(code==='INVALID_KEY')return 'API key contains spaces or invalid characters.';
- if(code==='MODEL_REQUIRED')return 'Model ID is required.';
- if(code==='WATCH_SAVE_FAILED')return 'Watch could not save settings. Keep Pairing open and retry.';
+ var norm=String(code||'').toUpperCase();
+ if(norm==='HTTPS_REQUIRED')return 'HTTPS is required unless Allow HTTP for local LAN IP is checked for a private 192.168/10/172.16-31 host.';
+ if(norm==='BASE_IS_ENDPOINT')return 'Enter the API base URL (e.g. /v1), not a full endpoint path.';
+ if(norm==='INVALID_URL')return 'Enter a valid Base URL without query parameters or credentials.';
+ if(norm==='INVALID_KEY')return 'API key contains spaces or invalid characters.';
+ if(norm==='MODEL_REQUIRED')return 'Model ID is required.';
+ if(norm==='WATCH_SAVE_FAILED')return 'Watch could not save settings. Keep Pairing open and retry.';
+ if(norm==='INVALID_CREDENTIAL')return 'Provider rejected the API key. Check key and try again.';
+ if(norm==='PERMISSION_DENIED')return 'Provider permission was denied for this key or project.';
+ if(norm==='RATE_LIMITED')return 'Provider rate limit or quota exceeded.';
+ if(norm==='MODEL_UNAVAILABLE')return 'Selected model was not found or is unavailable.';
+ if(norm==='NETWORK_UNAVAILABLE')return 'Watch cannot reach the provider over Wi-Fi.';
+ if(norm==='TIMEOUT')return 'Provider timed out while validating.';
+ if(norm==='PROMPT_BLOCKED')return 'Provider blocked the validation probe.';
+ if(norm==='SERVER')return 'Provider server error. Try again shortly.';
+ if(norm==='HTTP')return 'Provider rejected the request. Check Base URL and model.';
+ if(norm==='PROVIDER_UNSUPPORTED')return 'This provider type is not supported.';
+ if(norm==='PROTOCOL')return 'Unexpected response from provider. Check Base URL.';
+ if(code&&String(code).indexOf(' ')>=0)return String(code);
  return 'Rejected. Check Base URL/key or restart pairing.';
 }
 function isLanIp(h){
@@ -1102,9 +1257,12 @@ function isLanIp(h){
  return a===10||(a===172&&b>=16&&b<=31)||(a===192&&b===168);
 }
 function validateFields(requireModel){
- var base=el('base').value.trim(),model=el('model').value.trim(),key=el('key').value.trim();
+ var base=el('base').value.trim(),model=el('model').value.trim(),key=cleanKey(el('key').value);
  var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
- if(!base||!key||(requireModel&&!model)){
+ if(!base||(!key&&!hasSavedKey)||(requireModel&&!model)){
+  if(hasSavedKey){
+   return requireModel?'Base URL and Model ID are required.':'Enter Base URL first.';
+  }
   return requireModel?'Base URL, Model ID, and API key are required.':'Enter Base URL and API key first.';
  }
  try{
@@ -1141,7 +1299,7 @@ el('fetchModels').onclick=async function(){
  if(!ready){setStatus('Waiting for handshake...','warn');return;}
  var localErr=validateFields(false);
  if(localErr){setStatus(localErr,'err');return;}
- var base=el('base').value.trim(),key=el('key').value.trim();
+ var base=el('base').value.trim(),key=cleanKey(el('key').value);
  var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
  btn.disabled=true;
  spin.className='spin';
@@ -1175,12 +1333,45 @@ el('fetchModels').onclick=async function(){
   if(!sent)btn.disabled=false;
  }
 };
-el('go').onclick=async function(){
- var btn=el('go'),fetchBtn=el('fetchModels');
+el('testConn').onclick=async function(){
+ if(sent)return;
+ var btn=el('testConn'),spin=el('testSpin'),lbl=el('testLabel');
  if(!ready){setStatus('Waiting for handshake...','warn');return;}
  var localErr=validateFields(true);
  if(localErr){setStatus(localErr,'err');return;}
- var base=el('base').value.trim(),model=el('model').value.trim(),key=el('key').value.trim();
+ var base=el('base').value.trim(),model=el('model').value.trim(),key=cleanKey(el('key').value);
+ var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
+ btn.disabled=true;
+ spin.className='spin';
+ lbl.textContent='Testing connection...';
+ setStatus('Testing connection from watch...','info');
+ try{
+  var body=await encryptBody({type:el('type').value,name:el('name').value,base:base,model:model,key:key,allowLan:allowLan});
+  var r=await fetch('/'+CAP+'/validate',{method:'POST',headers:{'Content-Type':'application/json'},body:body});
+  if(sent)return;
+  if(r.status===401||r.status===410){setStatus('Pairing expired. Restart pairing on the watch.','err');return;}
+  var res=null;try{res=await r.json();}catch(ignore){}
+  if(!r.ok){setStatus(res&&res.code?codeText(res.code):'Connection test failed.','err');return;}
+  if(res&&res.ok){
+   setStatus('Connection verified. Ready to send to watch.','ok');
+  }else{
+   setStatus(res&&res.code?codeText(res.code):'Connection test failed.','err');
+  }
+ }catch(e){
+  if(sent)return;
+  setStatus('Watch is still paired, but connection test failed.','warn');
+ }finally{
+  spin.className='spin hidden';
+  lbl.textContent='Test connection';
+  if(!sent)btn.disabled=false;
+ }
+};
+el('go').onclick=async function(){
+ var btn=el('go'),fetchBtn=el('fetchModels'),testBtn=el('testConn');
+ if(!ready){setStatus('Waiting for handshake...','warn');return;}
+ var localErr=validateFields(true);
+ if(localErr){setStatus(localErr,'err');return;}
+ var base=el('base').value.trim(),model=el('model').value.trim(),key=cleanKey(el('key').value);
  var allowLan=el('type').value==='OPENAI_COMPATIBLE'&&el('allowLan').checked;
  btn.disabled=true;
  setStatus('Encrypting & sending to watch...','info');
@@ -1191,7 +1382,7 @@ el('go').onclick=async function(){
   var res=null;try{res=await r.json();}catch(ignore){}
   if(r.ok){
    setStatus('Sent. Finish on the watch.','ok');
-   sent=true;el('key').value='';fetchBtn.disabled=true;
+   sent=true;el('key').value='';fetchBtn.disabled=true;testBtn.disabled=true;
   }else if(r.status===401||r.status===410){
    setStatus('Pairing expired. Restart pairing on the watch.','err');
    btn.disabled=false;

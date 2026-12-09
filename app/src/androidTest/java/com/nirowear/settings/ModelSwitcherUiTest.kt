@@ -47,19 +47,31 @@ class ModelSwitcherUiTest {
         value: String,
         node: AccessibilityNodeInfo? = instrumentation.uiAutomation.rootInActiveWindow,
         editableOnly: Boolean = false,
+        clickableOnly: Boolean = false,
     ): AccessibilityNodeInfo? {
         node ?: return null
         node.refresh()
-        if (node.text?.toString()?.contains(value) == true || node.contentDescription?.toString() == value) {
-            if (!editableOnly || node.isEditable) return node
-            var parent = node.parent
-            while (parent != null) {
-                if (parent.isEditable) return parent
-                parent = parent.parent
+        val matched = node.text?.toString()?.contains(value) == true || node.contentDescription?.toString() == value
+        if (matched) {
+            if (editableOnly) {
+                if (node.isEditable) return node
+                var parent = node.parent
+                while (parent != null) {
+                    if (parent.isEditable) return parent
+                    parent = parent.parent
+                }
+            } else if (clickableOnly) {
+                var cur: AccessibilityNodeInfo? = node
+                while (cur != null) {
+                    if (cur.isClickable) return cur
+                    cur = cur.parent
+                }
+            } else {
+                return node
             }
         }
         for (i in 0 until node.childCount) {
-            find(value, node.getChild(i), editableOnly)?.let { return it }
+            find(value, node.getChild(i), editableOnly, clickableOnly)?.let { return it }
         }
         return null
     }
@@ -67,12 +79,13 @@ class ModelSwitcherUiTest {
     private fun await(
         value: String,
         editableOnly: Boolean = false,
+        clickableOnly: Boolean = false,
         timeoutMs: Long = 10_000,
     ): AccessibilityNodeInfo {
         val end = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < end) {
             clearCacheIfNeeded()
-            find(value, editableOnly = editableOnly)?.let { return it }
+            find(value, editableOnly = editableOnly, clickableOnly = clickableOnly)?.let { return it }
             SystemClock.sleep(100)
         }
         error("UI element missing: $value (editableOnly=$editableOnly)")
@@ -86,34 +99,29 @@ class ModelSwitcherUiTest {
         }
     }
 
-    private fun scrollTo(value: String) {
+    private fun scrollTo(
+        value: String,
+        clickableOnly: Boolean = false,
+    ) {
         val dm = app.resources.displayMetrics
         val x = dm.widthPixels / 2
         val yStart = (dm.heightPixels * 0.72f).toInt()
         val yEnd = (dm.heightPixels * 0.34f).toInt()
         repeat(12) {
             clearCacheIfNeeded()
-            if (find(value) != null) return
+            if (find(value, clickableOnly = clickableOnly) != null) return
             shell("input swipe $x $yStart $x $yEnd 400")
             SystemClock.sleep(400)
         }
-        await(value)
+        await(value, clickableOnly = clickableOnly)
     }
 
     private fun click(value: String) {
-        scrollTo(value)
+        scrollTo(value, clickableOnly = true)
         SystemClock.sleep(300)
-        val target = await(value)
-        var node: AccessibilityNodeInfo? = target
-        while (node != null) {
-            if (node.isClickable) {
-                check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot activate $value" }
-                SystemClock.sleep(300)
-                return
-            }
-            node = node.parent
-        }
-        error("Cannot click: $value")
+        val node = await(value, clickableOnly = true)
+        check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Cannot activate $value" }
+        SystemClock.sleep(300)
     }
 
     @Test
@@ -210,6 +218,65 @@ class ModelSwitcherUiTest {
                 click("Providers / model")
                 assertNotNull(await("Switch model"))
                 assertNotNull(await("Edit / replace key"))
+            } finally {
+                activity.finish()
+            }
+        }
+    }
+
+    @Test
+    fun selectModelPinsActiveShowsRecentMruAndRetryOnDiscoveryFailure() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(MockResponse().setBody("""{"data":[{"id":"discovered-alpha"}]}"""))
+            server.start()
+            val base = server.url("/v1").toString()
+            val profileA =
+                ProviderProfile(
+                    id = idA,
+                    type = ProviderType.OPENAI_COMPATIBLE,
+                    displayName = "Provider A",
+                    baseUrl = base,
+                    selectedModelId = "pinned-active-model",
+                    credentialRef = idA,
+                    allowLanHttp = true,
+                )
+            runBlocking {
+                app.settings.save(profileA, SecretValue("test-key-a")) { _, _ -> null }
+                app.settings.select(idA)
+                app.settings.recordRecentModel(idA, "recent-mru-model")
+            }
+
+            val activity =
+                instrumentation.startActivitySync(
+                    Intent(app, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+                )
+            try {
+                click("Menu")
+                click("Switch model")
+                await("Select model")
+                // Wait for the initial HTTP 500 error + Retry block above pinned-active-model to settle.
+                scrollTo("Retry", clickableOnly = true)
+                scrollTo("pinned-active-model")
+                assertNotNull("Active model must be pinned", await("pinned-active-model"))
+                scrollTo("Recent")
+                assertNotNull("Recent MRU model must be shown", await("recent-mru-model"))
+
+                // Retry sits above the pinned active model; scroll back up to click it.
+                val dm = app.resources.displayMetrics
+                val x = dm.widthPixels / 2
+                val yTop = (dm.heightPixels * 0.34f).toInt()
+                val yBottom = (dm.heightPixels * 0.72f).toInt()
+                repeat(8) {
+                    clearCacheIfNeeded()
+                    if (find("Retry", clickableOnly = true) != null) return@repeat
+                    shell("input swipe $x $yTop $x $yBottom 400")
+                    SystemClock.sleep(400)
+                }
+                click("Retry")
+                scrollTo("discovered-alpha")
+                assertNotNull("Retry must discover models on second attempt", await("discovered-alpha"))
             } finally {
                 activity.finish()
             }

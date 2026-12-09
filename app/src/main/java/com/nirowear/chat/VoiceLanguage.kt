@@ -1,5 +1,6 @@
 package com.nirowear.chat
 
+import com.nirowear.data.VoiceLanguagePref
 import java.util.Locale
 
 /**
@@ -18,4 +19,15 @@ internal fun voiceLanguageTag(locale: Locale): String =
     when (locale.language.lowercase(Locale.ROOT)) {
         "in", "id" -> "id-ID"
         else -> "en-US"
+    }
+
+internal fun voiceLanguageTag(
+    locale: Locale,
+    pref: VoiceLanguagePref,
+): String? =
+    when (pref) {
+        VoiceLanguagePref.AUTO -> voiceLanguageTag(locale)
+        VoiceLanguagePref.ENGLISH -> "en-US"
+        VoiceLanguagePref.INDONESIAN -> "id-ID"
+        VoiceLanguagePref.SYSTEM -> null
     }

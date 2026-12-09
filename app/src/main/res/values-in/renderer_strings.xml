@@ -20,4 +20,7 @@
     <plurals name="renderer_hidden_links">
         <item quantity="other">… %1$d tautan lagi. Ketuk di teks di atas.</item>
     </plurals>
+    <plurals name="chat_edit_truncation_warning">
+        <item quantity="other">%1$d pesan berikutnya akan diganti</item>
+    </plurals>
 </resources>

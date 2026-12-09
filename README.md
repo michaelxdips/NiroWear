@@ -13,7 +13,7 @@
 
 [Install](#install) · [Capabilities](#capabilities) · [Providers](#provider-setup) · [Architecture](#architecture) · [Build](#build-from-source) · [Evidence](#testing-and-evidence) · [Limitations](#known-limitations)
 
-[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.5.0 notes](docs/release/RELEASE_NOTES_0.5.0.md)
+[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.5.1 notes](docs/release/RELEASE_NOTES_0.5.1.md)
 
 </div>
 
@@ -74,7 +74,7 @@ Room stores raw assistant Markdown so future parser updates apply to saved threa
 
 ### Input, pairing, security, and localization
 
-- Voice recognition opens the platform speech recognizer and returns editable draft text; keyboard input consumes Android 15+ IME window insets under `adjustResize` (`targetSdk 37`) and saves Back-exit drafts atomically in Room (`composer_draft`, schema v3). An optional **Math keyboard** toggle in Menu enables a watch-adapted LaTeX symbol palette (`Σ`) alongside Send.
+- Voice recognition opens the platform speech recognizer and returns editable draft text; keyboard input consumes Android 15+ IME window insets under `adjustResize` (`targetSdk 37`) and saves Back-exit drafts atomically in Room (`composer_draft`, schema v4). An optional **Math keyboard** toggle in Menu enables a watch-adapted LaTeX symbol palette (`Σ`) alongside Send.
 - `Set up from phone` requests `TRANSPORT_WIFI` (`PairingWifiSession`) and opens a 5-minute single-use `https://` listener (366-day self-signed cert) reachable via 1-tap `Open on phone`, bezel-safe QR, or URL. Payloads use ECDH P-256 + HKDF-SHA256 + AES-256-GCM; `OpenAI-compatible` profiles support explicit opt-in RFC1918 LAN `http://` (Ollama / LM Studio) while non-LAN cleartext fails closed in `ProviderHttp` (`ADR-003`).
 - `SecretStore` encrypts API keys using Android Keystore AES-256-GCM (`ADR-002`) with fail-closed decryption and `FLAG_SECURE`; `allowBackup` is disabled.
 - English and Indonesian (`values/` + `values-in/`) maintain automated 1:1 `<string>` and `<plurals>` parity (`StringResourceParityTest`).
@@ -101,7 +101,7 @@ com.nirowear
 ├── chat/       ChatViewModel (turn lifecycle, streaming, linear edit/retry/stop)
 │   ├── StreamParse.kt     16 ms coalescer and bounded 3-conversation parse cache
 │   └── ReaderAnchor.kt    saved-state scroll restoration
-├── data/       Room schema v3 (conversations, messages, openai_phases, composer_draft) + DataStore settings
+├── data/       Room schema v4 (conversations, messages, openai_phases, composer_draft) + DataStore settings
 ├── provider/   OpenAI Responses, OpenAI-compatible, Gemini, and Anthropic SSE adapters
 ├── renderer/   ResponseParser -> ContentBlock -> RenderUnit -> Compose
 │   ├── RenderUnit.kt      lazy units: 1 item per table row, 24 lines per code chunk

@@ -338,4 +338,19 @@ class GeminiProviderTest {
             ),
         )
     }
+
+    @Test fun unavailableInternalAndDeadlineExceededMapToServerAndTimeout() {
+        assertEquals(
+            listOf(StreamEvent.Failure(ProviderError.SERVER)),
+            GeminiStreamDecoder().accept("""{"error":{"status":"UNAVAILABLE"}}"""),
+        )
+        assertEquals(
+            listOf(StreamEvent.Failure(ProviderError.SERVER)),
+            GeminiStreamDecoder().accept("""{"error":{"status":"INTERNAL"}}"""),
+        )
+        assertEquals(
+            listOf(StreamEvent.Failure(ProviderError.TIMEOUT)),
+            GeminiStreamDecoder().accept("""{"error":{"status":"DEADLINE_EXCEEDED"}}"""),
+        )
+    }
 }

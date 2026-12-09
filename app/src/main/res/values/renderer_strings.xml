@@ -28,4 +28,8 @@
         <item quantity="one">… one more link. Tap it in the text above.</item>
         <item quantity="other">… %1$d more links. Tap them in the text above.</item>
     </plurals>
+    <plurals name="chat_edit_truncation_warning">
+        <item quantity="one">%1$d later message will be replaced</item>
+        <item quantity="other">%1$d later messages will be replaced</item>
+    </plurals>
 </resources>

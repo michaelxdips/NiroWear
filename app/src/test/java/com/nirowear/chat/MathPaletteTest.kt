@@ -2,6 +2,8 @@ package com.nirowear.chat
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import com.nirowear.renderer.MathDelimKind
+import com.nirowear.renderer.MathSpan
 import com.nirowear.data.MAX_MATH_MRU_STORED
 import com.nirowear.data.decodeMathMruIds
 import com.nirowear.renderer.MathSpanScanner
@@ -1017,5 +1019,105 @@ class MathPaletteTest {
         assertEquals(listOf("alpha", "frac", "sum"), decodeMathMruIds(" alpha , frac, , alpha , sum "))
         val many = (1..20).joinToString(",") { "k$it" }
         assertEquals(MAX_MATH_MRU_STORED, decodeMathMruIds(many).size)
+    }
+
+    @Test
+    fun backspaceSmartPairDeletesEmptyTemplatesAndBackticksAtomically() {
+        for (template in listOf("\\frac{}{}", "\\sqrt[]{}", "\\sqrt{}", "\\binom{}{}", "\\sum_{}^{}", "\\int_{}^{}")) {
+            val wrapped = "\$$template\$"
+            val caretAfterOpening = wrapped.indexOf('{') + 1
+            assertEquals(
+                "Empty template $template should delete atomically",
+                TextFieldValue("\$\$", TextRange(1)),
+                MathPaletteEditor.backspaceSmartPair(TextFieldValue(wrapped, TextRange(caretAfterOpening))),
+            )
+        }
+        assertEquals(
+            TextFieldValue("", TextRange(0)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("``", TextRange(1))),
+        )
+        assertEquals(
+            TextFieldValue("`a`", TextRange(2)),
+            MathPaletteEditor.backspaceSmartPair(TextFieldValue("`ab`", TextRange(3))),
+        )
+    }
+
+    @Test
+    fun v051ShorthandsTrailingSpaceSmartKeysCodeFenceAndDelimiterMatchWork() {
+        val directCases =
+            listOf(
+                "<-" to "\\leftarrow ",
+                "~~" to "\\approx ",
+                "===" to "\\equiv ",
+                "=/=" to "\\neq ",
+                "|-" to "\\vdash ",
+                "|=" to "\\models ",
+            )
+        for ((trigger, expectedPrefix) in directCases) {
+            val base = "\$a ${trigger.dropLast(1)}"
+            val outcome =
+                MathPaletteEditor.insertRawWithShorthand(
+                    TextFieldValue("$base\$", TextRange(base.length)),
+                    trigger.last().toString(),
+                )
+            assertTrue("Expected expansion for $trigger", outcome is ShorthandOutcome.Expanded)
+            val expanded = outcome as ShorthandOutcome.Expanded
+            assertTrue(
+                "Expected $trigger -> '$expectedPrefix', got '${expanded.replacement}'",
+                expanded.replacement == expectedPrefix,
+            )
+        }
+
+        // Sequential keystroke typing exercises 2-stage shorthandUpgrades (<->, <=>, |->).
+        val upgradeSequences =
+            listOf(
+                "<->" to "\\leftrightarrow ",
+                "<=>" to "\\Leftrightarrow ",
+                "|->" to "\\mapsto ",
+            )
+        for ((seq, expectedFragment) in upgradeSequences) {
+            var cur = TextFieldValue("\$a \$", TextRange(3))
+            for (ch in seq) {
+                cur = MathPaletteEditor.insertRawWithShorthand(cur, ch.toString()).result
+            }
+            assertTrue(
+                "Expected sequential $seq -> '$expectedFragment', got '${cur.text}'",
+                cur.text.contains(expectedFragment),
+            )
+        }
+
+        // exitInlineTrailingSpace strips unescaped trailing space when exiting an inline $...$ span.
+        val syntheticInlineSpan = MathSpan(0, 1, 3, 4, MathDelimKind.INLINE_DOLLAR, closed = true)
+        val exited = MathPaletteEditor.exitInlineTrailingSpace("\$x \$", syntheticInlineSpan, 4)
+        assertEquals("\$x\$", exited.text)
+        assertEquals(TextRange(3), exited.selection)
+        val preservedNonInline =
+            MathPaletteEditor.exitInlineTrailingSpace(
+                "\$\$x \$\$",
+                MathSpan(0, 2, 4, 6, MathDelimKind.DISPLAY_DOLLAR, closed = true),
+                6,
+            )
+        assertEquals("\$\$x \$\$", preservedNonInline.text)
+
+        // insertCodeFence wraps/starts cleanly.
+        val fenced = MathPaletteEditor.insertCodeFence(TextFieldValue("Note", TextRange(4)))
+        assertTrue(fenced.text.contains("```\n") && fenced.text.contains("\n```"))
+
+        // matchingDelimiterPair matches braces & parens accurately.
+        val match = MathPaletteEditor.matchingDelimiterPair("(a + {b})", caret = 1)
+        assertEquals(0 to 8, match)
+        val innerMatch = MathPaletteEditor.matchingDelimiterPair("(a + {b})", caret = 6)
+        assertEquals(5 to 7, innerMatch)
+
+        // insertMathKeyWithSmart inserts outside math wrapped in $...$ and inside math directly.
+        val fracKey = MathPalette.allKeysWithSecondaries.first { it.id == "frac" }
+        val outsideOutcome = MathPaletteEditor.insertMathKeyWithSmart(TextFieldValue("", TextRange(0)), fracKey)
+        assertTrue(outsideOutcome is ShorthandOutcome.Plain)
+        val outsideText = (outsideOutcome as ShorthandOutcome.Plain).result.text
+        assertTrue(outsideText.startsWith("\$") && outsideText.contains("\\frac{}{}"))
+
+        // LatexMacroIndex includes disambiguated aliases/new macros.
+        assertTrue(LatexMacroIndex.search("\\lrarr").any { it.command == "\\leftrightarrow" })
+        assertTrue(LatexMacroIndex.search("\\iff").isNotEmpty())
     }
 }

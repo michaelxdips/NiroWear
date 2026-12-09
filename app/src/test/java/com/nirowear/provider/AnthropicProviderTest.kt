@@ -308,7 +308,7 @@ class AnthropicProviderTest {
                     )
                     server.takeRequest()
                     assertEquals(
-                        4096,
+                        8192,
                         Json
                             .parseToJsonElement(
                                 server.takeRequest().body.readUtf8(),
@@ -426,7 +426,7 @@ class AnthropicProviderTest {
                 )
                 server.takeRequest()
                 assertEquals(
-                    4096,
+                    8192,
                     Json
                         .parseToJsonElement(server.takeRequest().body.readUtf8())
                         .jsonObject
@@ -450,7 +450,7 @@ class AnthropicProviderTest {
                 )
                 server.takeRequest()
                 assertEquals(
-                    4096,
+                    8192,
                     Json
                         .parseToJsonElement(server.takeRequest().body.readUtf8())
                         .jsonObject
@@ -496,4 +496,41 @@ class AnthropicProviderTest {
         assertEquals(emptyList<StreamEvent>(), decoder.accept(endBlock))
         assertEquals(listOf(StreamEvent.Completed), decoder.accept(end("end_turn")) + decoder.accept(stop))
     }
+
+    @Test fun listModelsPreCachesMaxTokensAndMapsUnknownStopReasonAndCreditErrors() =
+        runBlocking {
+            MockWebServer().use { server ->
+                val p = profile.copy(baseUrl = server.url("/v1").toString(), selectedModelId = "claude-sonnet-4")
+                val provider = AnthropicProvider(allowLocalHttp = true)
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"data":[{"id":"claude-sonnet-4","max_tokens":16384}]}""",
+                    ),
+                )
+                assertEquals(
+                    ModelDiscoveryResult.Models(listOf("claude-sonnet-4")),
+                    provider.listModels(p, secret),
+                )
+                // Because listModels pre-cached max_tokens=16384, streamChat skips the per-model GET.
+                server.enqueue(sse(start, block, delta, endBlock, end("end_turn"), stop))
+                assertEquals(StreamEvent.Completed, provider.streamChat(chat, p, secret).last())
+                assertEquals(2, server.requestCount)
+                server.takeRequest()
+                val chatReq = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+                assertEquals(16384, chatReq.getValue("max_tokens").jsonPrimitive.int)
+            }
+
+            val decoder = AnthropicStreamDecoder()
+            assertEquals(emptyList<StreamEvent>(), decoder.accept(start))
+            assertEquals(emptyList<StreamEvent>(), decoder.accept(block))
+            assertEquals(listOf(StreamEvent.TextDelta("α answer")), decoder.accept(delta))
+            assertEquals(emptyList<StreamEvent>(), decoder.accept(endBlock))
+            decoder.accept(end("future_custom_reason"))
+            assertEquals(listOf(StreamEvent.Truncated), decoder.accept(stop))
+
+            assertEquals(
+                ProviderError.RATE_LIMITED,
+                anthropicHttpError("""{"error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}"""),
+            )
+        }
 }

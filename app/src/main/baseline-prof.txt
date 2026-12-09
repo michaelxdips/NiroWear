@@ -5,6 +5,8 @@ HSPLcom/nirowear/ui/WatchMetricsKt;->**(**)**
 HSPLcom/nirowear/chat/ChatViewModel;->**(**)**
 HSPLcom/nirowear/chat/ChatViewModelKt;->**(**)**
 HSPLcom/nirowear/chat/StreamParseKt;->**(**)**
+HSPLcom/nirowear/chat/ReaderListKt;->**(**)**
+HSPLcom/nirowear/chat/VoiceLanguageKt;->**(**)**
 HSPLcom/nirowear/chat/MathPaletteScreenKt;->**(**)**
 HSPLcom/nirowear/chat/MathPaletteEditor;->**(**)**
 HSPLcom/nirowear/chat/MathPalette;->**(**)**
@@ -27,6 +29,8 @@ HSPLcom/nirowear/renderer/RenderUnitKt;->**(**)**
 HSPLcom/nirowear/renderer/NativeMathGuard;->**(**)**
 HSPLcom/nirowear/renderer/NativeMathRenderer;->**(**)**
 HSPLcom/nirowear/renderer/NativeMathRendererKt;->**(**)**
+HSPLcom/nirowear/renderer/MathLineBreaker;->**(**)**
+HSPLcom/nirowear/renderer/CodeSyntaxHighlighter;->**(**)**
 HSPLcom/nirowear/provider/ProviderHttp;->**(**)**
 HSPLcom/nirowear/provider/OpenAiProvider;->**(**)**
 HSPLcom/nirowear/provider/OpenAiCompatibleProvider;->**(**)**
@@ -49,6 +53,8 @@ Lcom/nirowear/chat/MathUndoStack;
 Lcom/nirowear/chat/LatexMacroIndex;
 Lcom/nirowear/chat/MathMruCatalog;
 Lcom/nirowear/chat/NiroBoardController;
+Lcom/nirowear/chat/ReaderListKt;
+Lcom/nirowear/chat/VoiceLanguageKt;
 Lcom/nirowear/data/ChatDatabase;
 Lcom/nirowear/data/ProviderSettings;
 Lcom/nirowear/data/ReaderTextSize;
@@ -61,6 +67,8 @@ Lcom/nirowear/renderer/RenderUnitKt;
 Lcom/nirowear/renderer/NativeMathGuard;
 Lcom/nirowear/renderer/NativeMathRenderer;
 Lcom/nirowear/renderer/NativeMathRendererKt;
+Lcom/nirowear/renderer/MathLineBreaker;
+Lcom/nirowear/renderer/CodeSyntaxHighlighter;
 Lcom/nirowear/settings/PairingServer;
 Lcom/nirowear/settings/PhoneLauncherKt;
 Lcom/nirowear/settings/ProviderScreenKt;

@@ -235,13 +235,24 @@ class OpenAiProviderTest {
 
     @Test fun phaseReplayIsScopedAndMalformedPhaseFailsClosed() =
         runBlocking {
-            for (phase in listOf("42", "{}", "\"unknown\"")) {
+            for (phase in listOf("42", "{}")) {
                 val decoder = OpenAiStreamDecoder()
                 decoder.accept(delta("answer"))
                 assertEquals(
                     listOf(StreamEvent.Failure(ProviderError.PROTOCOL)),
                     decoder.accept(
                         complete("answer").replace("\"role\":\"assistant\"", "\"phase\":$phase,\"role\":\"assistant\""),
+                    ),
+                )
+            }
+            // Unknown string phases (future API additions) are ignored cleanly rather than failing the stream.
+            run {
+                val decoder = OpenAiStreamDecoder()
+                decoder.accept(delta("answer"))
+                assertEquals(
+                    listOf(StreamEvent.Completed),
+                    decoder.accept(
+                        complete("answer").replace("\"role\":\"assistant\"", "\"phase\":\"unknown\",\"role\":\"assistant\""),
                     ),
                 )
             }

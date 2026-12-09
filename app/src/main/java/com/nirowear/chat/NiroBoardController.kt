@@ -101,6 +101,13 @@ internal sealed interface NiroBoardEvent {
         val fromContinuousGesture: Boolean = false,
     ) : NiroBoardEvent
 
+    data class MacroCompleted(
+        val beforeText: String,
+        val beforeCaret: Int,
+        val afterText: String,
+        val afterCaret: Int,
+    ) : NiroBoardEvent
+
     data object BeginDeferredPageSwitch : NiroBoardEvent
 
     data class SettleDeferredPageSwitch(
@@ -243,6 +250,7 @@ internal object NiroBoardController {
                         state.copy(
                             page = NiroBoardPage.Alphabet,
                             punctuationLayer = true,
+                            manualOverrideInsideMath = state.manualOverrideInsideMath ?: true,
                             deferPageSwitch = false,
                         )
                     }
@@ -376,6 +384,31 @@ internal object NiroBoardController {
                             else -> {
                                 effective
                             }
+                        }
+                    }
+                }
+
+                is NiroBoardEvent.MacroCompleted -> {
+                    val afterInside =
+                        MathSpanScanner.isInsideMath(
+                            event.afterText,
+                            event.afterCaret,
+                            editingMode = true,
+                        )
+                    if (state.page is NiroBoardPage.Alphabet) {
+                        state.copy(
+                            page = NiroBoardPage.Alphabet,
+                            manualOverrideInsideMath = afterInside,
+                            deferPageSwitch = false,
+                        )
+                    } else {
+                        val effective = clearStaleOverride(state, afterInside).copy(deferPageSwitch = false)
+                        if (effective.manualOverrideInsideMath != null) {
+                            effective
+                        } else if (afterInside) {
+                            effective.copy(page = NiroBoardPage.Math(effective.lastMathCategory))
+                        } else {
+                            effective.copy(page = NiroBoardPage.Alphabet)
                         }
                     }
                 }

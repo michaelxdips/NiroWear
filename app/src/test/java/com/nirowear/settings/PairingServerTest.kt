@@ -659,4 +659,64 @@ class PairingServerTest {
             derived.joinToString("") { "%02x".format(it) },
         )
     }
+
+    @Test
+    fun hasSavedKeyBlankEditValidateRouteAndCustomErrorPropagationWork() {
+        val received = AtomicReference<PairingPayload?>(null)
+        val preset =
+            PairingPreset(
+                type = ProviderType.OPENAI_COMPATIBLE,
+                name = "Groq",
+                baseUrl = "https://api.groq.com/openai/v1",
+                modelId = "llama-3.3-70b-versatile",
+                allowLanHttp = false,
+                hasSavedKey = true,
+            )
+        var rejectWith: String? = "Model verification failed"
+        val pairing =
+            PairingServer(
+                host = "127.0.0.1",
+                initialPreset = preset,
+                onValidatePayload = { payload ->
+                    if (payload.apiKey == "bad") ProviderError.INVALID_CREDENTIAL else null
+                },
+                onAcceptPayloadWithError = { rejectWith },
+            ) { received.set(it) }.apply { start() }
+
+        pairing.use {
+            val page = get(pairing.url).second
+            assertTrue("Pairing page must expose compatible quick presets", page.contains("customPresets"))
+
+            val hs = get(pairing.url + "handshake").second
+            assertTrue("Handshake must serialize hasSavedKey", hs.contains("\"hasSavedKey\":true"))
+            val browser = Browser(hs, capability(pairing.url))
+
+            // POST /validate returns specific mapped failure before save.
+            val badValidate =
+                """{"v":1,"type":"OPENAI","name":"OAI","base":"https://api.openai.com/v1","model":"gpt-4o","key":"bad"}"""
+            val (vFailCode, vFailBody) = post(pairing.url + "validate", browser.encrypt(badValidate))
+            assertEquals(200, vFailCode)
+            assertTrue(vFailBody.contains("\"ok\":false") && vFailBody.contains("INVALID_CREDENTIAL"))
+
+            val goodValidate =
+                """{"v":1,"type":"OPENAI_COMPATIBLE","name":"Groq","base":"https://api.groq.com/openai/v1","model":"llama-3.3-70b-versatile","key":""}"""
+            val (vOkCode, vOkBody) = post(pairing.url + "validate", browser.encrypt(goodValidate))
+            assertEquals(200, vOkCode)
+            assertTrue(vOkBody.contains("\"ok\":true"))
+
+            // Zero-width BOM/ZWSP in key is sanitized (to blank when saved); onAcceptPayloadWithError propagates 422 message.
+            val editWithZwsp =
+                """{"v":1,"type":"OPENAI_COMPATIBLE","name":"Groq","base":"https://api.groq.com/openai/v1","model":"llama-3.3-70b-versatile","key":"\u200B\uFEFF"}"""
+            val (errCode, errBody) = post(pairing.url + "pair", browser.encrypt(editWithZwsp))
+            assertEquals(422, errCode)
+            assertTrue(errBody.contains("Model verification failed"))
+
+            // Clearing rejectWith allows blank-key edit to succeed cleanly.
+            rejectWith = null
+            val (okCode, _) = post(pairing.url + "pair", browser.encrypt(editWithZwsp))
+            assertEquals(200, okCode)
+            assertEquals("https://api.groq.com/openai/v1", received.get()?.baseUrl)
+            assertEquals("", received.get()?.apiKey)
+        }
+    }
 }

@@ -84,7 +84,7 @@
           <span class="section-kicker">Release Ledger</span>
           <h1 id="changelog-heading">Every NiroWear release, checksum, and measured change.</h1>
           <p>
-            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.0</code>.
+            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.1</code>.
           </p>
         </div>
 
@@ -104,7 +104,7 @@
             <button class="chip-btn" type="button" data-series="0.1" aria-pressed="false">0.1.x</button>
           </div>
 
-          <p id="release-count" class="tnum" aria-live="polite">Showing 17 of 17 recorded releases.</p>
+          <p id="release-count" class="tnum" aria-live="polite">Showing 18 of 18 recorded releases.</p>
         </div>
 
         <div id="release-empty" class="empty-state" hidden>
@@ -114,6 +114,23 @@
         </div>
 
         <div class="release-list">
+          <article class="release-card" data-release-item data-series-group="0.5">
+            <div class="release-meta">
+              <h2 class="release-version">0.5.1</h2>
+              <span class="release-date tnum">2026-12-09</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>27</dd></div>
+              <div><dt>Pre-tag APK</dt><dd>4,796,405 B (unsigned)</dd></div>
+              <div><dt>JVM Tests</dt><dd>443 tests / 62 suites (442 passed, 1 skipped)</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li><strong>NiroBoard &amp; drafting:</strong> Atomic <code>backspaceSmartPair</code>, expanded shorthands + trailing-space exit, 2-finger rollover fix, rotary autocomplete &amp; caret scrub, Band 1 <code>niroboard_voice</code>, Alphabet math preview pill, <code>editTruncateCount</code> warning, swipe-left word delete, delimiter highlight, <code>insertCodeFence</code>, and <code>DraftReviewOverlay</code> SOURCE scroll-to-caret / tinting / live preview.</li>
+              <li><strong>Reader &amp; math:</strong> <code>MathLineBreaker</code> + Tap-to-Inspect zoom (<code>80%</code>/<code>100%</code>/<code>125%</code>) + 2D pan, zero-dependency <code>CodeSyntaxHighlighter</code>, shared code scroll bar, table/task/strikethrough polish, Menu &ldquo;Jump to&hellip;&rdquo;, and safe rotary channel teardown.</li>
+              <li><strong>Chat, History &amp; providers:</strong> <code>VoiceLanguagePref</code>, Room v4 <code>pinned</code> + <code>MIGRATION_3_4</code>, Rename/Pin + search highlighting, OpenAI Responses / Compatible / Anthropic / Gemini fixes, MRU (<code>6</code>) model switcher, and <code>PairingPreset.hasSavedKey</code> + <code>POST /validate</code>.</li>
+            </ul>
+          </article>
+
           <article class="release-card" data-release-item data-series-group="0.5">
             <div class="release-meta">
               <h2 class="release-version">0.5.0</h2>

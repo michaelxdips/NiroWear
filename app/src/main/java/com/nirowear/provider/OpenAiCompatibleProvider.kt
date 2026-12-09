@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -114,7 +115,8 @@ class OpenAiCompatibleProvider(
                                 },
                             )
                         }
-                        request.messages.forEach { message ->
+                        // Some strict templates reject consecutive user turns after an empty failed/stopped turn.
+                        request.messages.withAlternatingRoles().forEach { message ->
                             add(
                                 buildJsonObject {
                                     put("role", message.role.name.lowercase())
@@ -156,9 +158,13 @@ fun httpError(code: Int): ProviderError =
     when (code) {
         401 -> ProviderError.INVALID_CREDENTIAL
 
+        402 -> ProviderError.RATE_LIMITED
+
         403 -> ProviderError.PERMISSION_DENIED
 
         404 -> ProviderError.MODEL_UNAVAILABLE
+
+        408 -> ProviderError.TIMEOUT
 
         429 -> ProviderError.RATE_LIMITED
 
@@ -219,27 +225,19 @@ class CompatibleStreamDecoder {
                     val rawDelta = choice["delta"]
                     require(rawDelta == null || rawDelta == JsonNull || rawDelta is JsonObject)
                     val delta = (rawDelta as? JsonObject) ?: JsonObject(emptyMap())
-                    val toolCalls = delta["tool_calls"]
-                    val functionCall = delta["function_call"]
-                    val noToolCalls =
-                        toolCalls == null ||
-                            toolCalls == JsonNull ||
-                            (toolCalls as? JsonArray)?.isEmpty() == true
-                    val noFunctionCall =
-                        functionCall == null ||
-                            functionCall == JsonNull ||
-                            (functionCall as? JsonArray)?.isEmpty() == true ||
-                            (functionCall as? JsonObject)?.isEmpty() == true
-                    require(noToolCalls && noFunctionCall)
                     val contentEl = delta["content"]
                     val refusalEl = delta["refusal"]
                     val reasoningEl = delta["reasoning_content"] ?: delta["reasoning"]
+                    val reasoningDetailsEl = delta["reasoning_details"]
+                    val thinkingEl = delta["thinking"]
                     val finishEl = choice["finish_reason"]
                     val extractedContent = extractCompatibleContent(contentEl, includeReasoning = false)
                     val hasContentReasoning =
                         !extractCompatibleContent(contentEl, includeReasoning = true).isNullOrBlank()
                     val hasReasoningField =
-                        !extractCompatibleContent(reasoningEl, includeReasoning = true).isNullOrBlank()
+                        !extractCompatibleContent(reasoningEl, includeReasoning = true).isNullOrBlank() ||
+                            hasReasoningActivity(reasoningDetailsEl) ||
+                            hasReasoningActivity(thinkingEl)
                     require(
                         (contentEl == null || contentEl == JsonNull || extractedContent != null) &&
                             (refusalEl == null || refusalEl == JsonNull || refusalEl.stringOrNull() != null) &&
@@ -265,7 +263,7 @@ class CompatibleStreamDecoder {
                                 )
                             }
 
-                            "length" -> {
+                            "length", "tool_calls", "function_call" -> {
                                 add(
                                     if (hasText) StreamEvent.Truncated else StreamEvent.Failure(ProviderError.PROTOCOL),
                                 )
@@ -306,7 +304,7 @@ class CompatibleStreamDecoder {
         }
 
     private fun extractCompatibleContent(
-        element: kotlinx.serialization.json.JsonElement?,
+        element: JsonElement?,
         includeReasoning: Boolean,
     ): String? {
         if (element == null || element == JsonNull) return null
@@ -326,7 +324,15 @@ class CompatibleStreamDecoder {
                 ) {
                     return null
                 }
-                val partText = obj["text"]?.stringOrNull() ?: return null
+                val partText =
+                    if (isReasoningPart) {
+                        obj["thinking"].stringOrNull()
+                            ?: obj["reasoning"].stringOrNull()
+                            ?: obj["text"].stringOrNull()
+                            ?: ""
+                    } else {
+                        obj["text"].stringOrNull() ?: return null
+                    }
                 if (includeReasoning == isReasoningPart) {
                     sb.append(partText)
                 }
@@ -335,4 +341,29 @@ class CompatibleStreamDecoder {
         }
         return null
     }
+
+    private fun hasReasoningActivity(element: JsonElement?): Boolean =
+        when (element) {
+            null, JsonNull -> {
+                false
+            }
+
+            is JsonPrimitive -> {
+                !element.stringOrNull().isNullOrBlank()
+            }
+
+            is JsonArray -> {
+                element.any { hasReasoningActivity(it) }
+            }
+
+            is JsonObject -> {
+                element.entries.any { (key, value) ->
+                    key != "type" &&
+                        key != "index" &&
+                        key != "id" &&
+                        key != "format" &&
+                        hasReasoningActivity(value)
+                }
+            }
+        }
 }
