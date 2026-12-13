@@ -9,8 +9,10 @@ Historical device, emulator, and benchmark records preserved from earlier releas
   - `app-release.apk`: **`4,960,781 B`**, SHA-256 `C7465C5538CBEE69E80A3878F370DE0C760590F6A67FD76437BA41A06ABDFFB0`, signed with `CN=NiroWear Release, OU=Android, O=NiroWear, L=Jakarta, C=ID`, non-debuggable (`versionCode=29`, `versionName=0.5.3`).
   - PR [`#174`](https://github.com/michaelxdips/NiroWear/pull/174) CI [`49119580032`](https://github.com/michaelxdips/NiroWear/actions/runs/49119580032): `jvm` (`6m4s`) + `instrumented` Wear OS 5 API 34 `466×466` (`8m9s`, including `ChatDatabaseMigrationTest`, `NativeMathTest`, and `UnicodeSearchTest`).
   - Release [`49120493728`](https://github.com/michaelxdips/NiroWear/actions/runs/49120493728): `build-and-sign` (`5m21s`) + `publish` (`10s`) at [`releases/tag/v0.5.3`](https://github.com/michaelxdips/NiroWear/releases/tag/v0.5.3).
-- **Physical Xiaomi Watch 2 (`axolotlaxie`) status after `v0.5.3` publish**:
-  - `adb mdns services` returned empty and `adb connect` to the watch timed out (`10060`), so the watch remains on signed `v0.5.2` (`versionCode 28`) awaiting Wireless Debugging wakeup for `adb install -r`.
+- **Physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `466×466 @ 320 dpi`) in-place `v0.5.2 -> v0.5.3` upgrade**:
+  - Preserved real conversations & Keystore-bound API keys; verified `package:com.nirowear` (`versionCode=29`, `versionName=0.5.3`, non-`DEBUGGABLE`, cert `107c07d8`) and clean `466×466` visual render + UI node hierarchy.
+  - Cold start: `974`, `793`, `706 ms` (median **`793 ms`**, `WaitTime` `977 / 805 / 712 ms`, median **`805 ms`**); Warm `HOT`: `123`, `89`, `95 ms` (median **`95 ms`**, `WaitTime` `127 / 94 / 101 ms`, median **`101 ms`**).
+  - Memory: idle **PSS `29,082 KB`**, **RSS `110,612 KB`**, **SwapPss `324 KB`**; Launch-window `gfxinfo`: `21` frames (`Janky frames: 9 (42.86%)`, `P50 32 ms`, `P90 125 ms`, `P95 400 ms`, `P99 450 ms`); `Thermal Status: 0`; **`0` `AndroidRuntime:E` / `FATAL EXCEPTION` / `SQLiteException` / `ANR` / `ChatReader` ART JIT `exceeds`** across `1,788` `logcat` lines.
 
 ## Release `v0.5.3` pre-tag host & API 34 emulator baseline (2026-12-13)
 
