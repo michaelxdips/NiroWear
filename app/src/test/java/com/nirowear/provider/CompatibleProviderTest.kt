@@ -359,6 +359,10 @@ class CompatibleProviderTest {
             listOf(StreamEvent.TextDelta("hi")),
             decoder.accept("""{"choices":[{"delta":{"content":[{"type":"text","text":"hi"}]}}]}"""),
         )
+        assertEquals(
+            listOf(StreamEvent.Failure(ProviderError.PROTOCOL)),
+            CompatibleStreamDecoder().accept("""{"choices":[{"delta":{"content":[]}}]}"""),
+        )
         assertEquals(listOf(StreamEvent.Completed), decoder.accept(" [DONE] "))
     }
 }

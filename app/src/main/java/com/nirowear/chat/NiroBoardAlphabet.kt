@@ -83,6 +83,8 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -115,6 +117,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
@@ -446,6 +449,7 @@ internal fun AlphabetBoardView(
                                         enabled = !isBusy,
                                         interactionSource = slotInteraction,
                                         indication = null,
+                                        hapticFeedbackEnabled = false,
                                         role = Role.Button,
                                         onClick = onJumpNextSlot,
                                         onLongClick = onJumpNextSlotLongPress,
@@ -459,6 +463,17 @@ internal fun AlphabetBoardView(
                                 maxLines = 1,
                                 modifier = Modifier.offset(y = opticalYOffsetDp("⇥")),
                             )
+                            if (activeEnv == null) {
+                                Text(
+                                    text = "↵",
+                                    style = centeredTextStyle(7.sp, FontWeight.Bold, Color(0xCC7EE6CC)),
+                                    maxLines = 1,
+                                    modifier =
+                                        Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 1.dp, end = 3.dp),
+                                )
+                            }
                         }
                     } else {
                         val fenceInteraction = remember { MutableInteractionSource() }
@@ -571,6 +586,7 @@ internal fun AlphabetBoardView(
                                     enabled = !isBusy,
                                     interactionSource = alphaModeInteraction,
                                     indication = null,
+                                    hapticFeedbackEnabled = false,
                                     role = Role.Button,
                                     onClick = onToggleMath,
                                     onLongClick = onToggleMathLongPress,
@@ -680,6 +696,7 @@ internal fun AlphabetBoardView(
                             ).combinedClickable(
                                 interactionSource = sigmaInteraction,
                                 indication = null,
+                                hapticFeedbackEnabled = false,
                                 role = Role.Button,
                                 onClick = onOpenMathPage,
                                 onLongClick = onOpenMathPicker,
@@ -1031,259 +1048,269 @@ private fun AlphabetKeyGridSection(
                 }
             }
 
-    Column(
-        modifier = arbiterModifier,
-        verticalArrangement = Arrangement.spacedBy(metrics.rowGapDp),
-    ) {
-        if (punctuationLayer) {
-            // Punctuation Row 1: 1..0
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { rowBounds[0] = it.boundsInRoot() }
-                        .padding(horizontal = metrics.row1HorizontalDp),
-            ) {
-                for (key in NiroBoardController.punctRow1) {
-                    val sec = key.secondary
-                    PunctKeyButton(
-                        key = key,
-                        heightDp = metrics.keyHeightDp,
-                        compact = metrics.compact,
-                        rawFontScale = rawFontScale,
-                        enabled = !isBusy,
-                        pressed = activeKeyId == key.id,
-                        rowIndex = 0,
-                        keyEntries = keyEntries,
-                        modifier = Modifier.weight(1f),
-                        onTap = { currentOnRaw(key.insert, true) },
-                        onLongTap = { emitHaptic -> sec?.let { currentOnRaw(it, emitHaptic) } },
-                    )
-                }
+    val baseViewConfig = LocalViewConfiguration.current
+    val gridViewConfig =
+        remember(baseViewConfig) {
+            object : ViewConfiguration by baseViewConfig {
+                override val minimumTouchTargetSize: DpSize
+                    get() = DpSize.Zero
             }
-            // Punctuation Row 2: . , ? ! ' - + * /
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { rowBounds[1] = it.boundsInRoot() }
-                        .padding(horizontal = metrics.row2HorizontalDp),
-            ) {
-                for (key in NiroBoardController.punctRow2) {
-                    val sec = key.secondary
-                    PunctKeyButton(
-                        key = key,
-                        heightDp = metrics.keyHeightDp,
-                        compact = metrics.compact,
-                        rawFontScale = rawFontScale,
-                        enabled = !isBusy,
-                        pressed = activeKeyId == key.id,
-                        rowIndex = 1,
-                        keyEntries = keyEntries,
-                        modifier = Modifier.weight(1f),
-                        onTap = { currentOnRaw(key.insert, true) },
-                        onLongTap = { emitHaptic -> sec?.let { currentOnRaw(it, emitHaptic) } },
-                    )
-                }
-            }
-            // Punctuation Row 3: ABC | ( ) : | = ` ↵ | ⌫
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { rowBounds[2] = it.boundsInRoot() }
-                        .padding(horizontal = metrics.row3HorizontalDp),
-            ) {
-                val abcDesc = stringResource(R.string.chat_math_abc_desc)
-                val abcInteraction = remember { MutableInteractionSource() }
-                val abcPressed by abcInteraction.collectIsPressedAsState()
-                Box(
+        }
+    CompositionLocalProvider(LocalViewConfiguration provides gridViewConfig) {
+        Column(
+            modifier = arbiterModifier,
+            verticalArrangement = Arrangement.spacedBy(metrics.rowGapDp),
+        ) {
+            if (punctuationLayer) {
+                // Punctuation Row 1: 1..0
+                Row(
                     modifier =
                         Modifier
-                            .testTag("niroboard_punct_abc")
-                            .weight(1.25f)
-                            .height(metrics.keyHeightDp)
-                            .padding(1.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (abcPressed) KeyBgPressed else KeyBgUtility)
-                            .border(
-                                1.dp,
-                                if (abcPressed) KeyBorderPressed else KeyBorderUtility,
-                                RoundedCornerShape(7.dp),
-                            ).clickable(
-                                interactionSource = abcInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = { currentOnTogglePunct() },
-                            ).semantics { contentDescription = abcDesc },
-                    contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[0] = it.boundsInRoot() }
+                            .padding(horizontal = metrics.row1HorizontalDp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.chat_math_abc),
-                        style =
-                            centeredTextStyle(
-                                fontSize = if (metrics.compact) 8.5.sp else 9.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF7EE6CC),
-                            ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    for (key in NiroBoardController.punctRow1) {
+                        val sec = key.secondary
+                        PunctKeyButton(
+                            key = key,
+                            heightDp = metrics.keyHeightDp,
+                            compact = metrics.compact,
+                            rawFontScale = rawFontScale,
+                            enabled = !isBusy,
+                            pressed = activeKeyId == key.id,
+                            rowIndex = 0,
+                            keyEntries = keyEntries,
+                            modifier = Modifier.weight(1f),
+                            onTap = { currentOnRaw(key.insert, true) },
+                            onLongTap = { emitHaptic -> sec?.let { currentOnRaw(it, emitHaptic) } },
+                        )
+                    }
                 }
-                for (key in NiroBoardController.punctRow3) {
-                    val sec = key.secondary
-                    PunctKeyButton(
-                        key = key,
+                // Punctuation Row 2: . , ? ! ' - + * /
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[1] = it.boundsInRoot() }
+                            .padding(horizontal = metrics.row2HorizontalDp),
+                ) {
+                    for (key in NiroBoardController.punctRow2) {
+                        val sec = key.secondary
+                        PunctKeyButton(
+                            key = key,
+                            heightDp = metrics.keyHeightDp,
+                            compact = metrics.compact,
+                            rawFontScale = rawFontScale,
+                            enabled = !isBusy,
+                            pressed = activeKeyId == key.id,
+                            rowIndex = 1,
+                            keyEntries = keyEntries,
+                            modifier = Modifier.weight(1f),
+                            onTap = { currentOnRaw(key.insert, true) },
+                            onLongTap = { emitHaptic -> sec?.let { currentOnRaw(it, emitHaptic) } },
+                        )
+                    }
+                }
+                // Punctuation Row 3: ABC | ( ) : | = ` ↵ | ⌫
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[2] = it.boundsInRoot() }
+                            .padding(horizontal = metrics.row3HorizontalDp),
+                ) {
+                    val abcDesc = stringResource(R.string.chat_math_abc_desc)
+                    val abcInteraction = remember { MutableInteractionSource() }
+                    val abcPressed by abcInteraction.collectIsPressedAsState()
+                    Box(
+                        modifier =
+                            Modifier
+                                .testTag("niroboard_punct_abc")
+                                .weight(1.25f)
+                                .height(metrics.keyHeightDp)
+                                .padding(1.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (abcPressed) KeyBgPressed else KeyBgUtility)
+                                .border(
+                                    1.dp,
+                                    if (abcPressed) KeyBorderPressed else KeyBorderUtility,
+                                    RoundedCornerShape(7.dp),
+                                ).clickable(
+                                    interactionSource = abcInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClick = { currentOnTogglePunct() },
+                                ).semantics { contentDescription = abcDesc },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chat_math_abc),
+                            style =
+                                centeredTextStyle(
+                                    fontSize = if (metrics.compact) 8.5.sp else 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF7EE6CC),
+                                ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    for (key in NiroBoardController.punctRow3) {
+                        val sec = key.secondary
+                        PunctKeyButton(
+                            key = key,
+                            heightDp = metrics.keyHeightDp,
+                            compact = metrics.compact,
+                            rawFontScale = rawFontScale,
+                            enabled = !isBusy,
+                            pressed = activeKeyId == key.id,
+                            rowIndex = 2,
+                            keyEntries = keyEntries,
+                            modifier = Modifier.weight(1f),
+                            onTap = { currentOnRaw(key.insert, true) },
+                            onLongTap = { emitHaptic -> sec?.let { currentOnRaw(it, emitHaptic) } },
+                        )
+                    }
+                    RepeatableUtilityKey(
+                        symbol = "⌫",
+                        desc = delLabel,
+                        tag = "niroboard_backspace",
                         heightDp = metrics.keyHeightDp,
-                        compact = metrics.compact,
-                        rawFontScale = rawFontScale,
+                        cornerRadiusDp = 7.dp,
                         enabled = !isBusy,
-                        pressed = activeKeyId == key.id,
-                        rowIndex = 2,
-                        keyEntries = keyEntries,
-                        modifier = Modifier.weight(1f),
-                        onTap = { currentOnRaw(key.insert, true) },
-                        onLongTap = { emitHaptic -> sec?.let { currentOnRaw(it, emitHaptic) } },
+                        modifier = Modifier.weight(1.25f),
+                        stateDesc = stringResource(R.string.chat_math_swipe_backspace),
+                        onAction = { currentOnBackspace() },
+                        onRepeatStep = { currentOnRepeatBackspace(it) },
+                        onSwipeLeft = { currentOnSwipeLeftBackspace() },
+                        onRepeatGestureStart = { currentOnRepeatStart() },
+                        onRepeatGestureEnd = { currentOnRepeatEnd() },
                     )
                 }
-                RepeatableUtilityKey(
-                    symbol = "⌫",
-                    desc = delLabel,
-                    tag = "niroboard_backspace",
-                    heightDp = metrics.keyHeightDp,
-                    cornerRadiusDp = 7.dp,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1.25f),
-                    stateDesc = stringResource(R.string.chat_math_swipe_backspace),
-                    onAction = { currentOnBackspace() },
-                    onRepeatStep = { currentOnRepeatBackspace(it) },
-                    onSwipeLeft = { currentOnSwipeLeftBackspace() },
-                    onRepeatGestureStart = { currentOnRepeatStart() },
-                    onRepeatGestureEnd = { currentOnRepeatEnd() },
-                )
-            }
-        } else {
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { rowBounds[0] = it.boundsInRoot() }
-                        .padding(horizontal = metrics.row1HorizontalDp),
-            ) {
-                for (key in NiroBoardController.qwertyRow1) {
-                    AlphabetLetterKey(
-                        key = key,
-                        effectiveShift = effectiveShift,
-                        inMathMode = inMathMode,
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[0] = it.boundsInRoot() }
+                            .padding(horizontal = metrics.row1HorizontalDp),
+                ) {
+                    for (key in NiroBoardController.qwertyRow1) {
+                        AlphabetLetterKey(
+                            key = key,
+                            effectiveShift = effectiveShift,
+                            inMathMode = inMathMode,
+                            heightDp = metrics.keyHeightDp,
+                            compact = metrics.compact,
+                            rawFontScale = rawFontScale,
+                            enabled = !isBusy,
+                            pressed = activeKeyId == key.id,
+                            rowIndex = 0,
+                            keyEntries = keyEntries,
+                            modifier = Modifier.weight(1f),
+                            onTap = { currentOnLetter(key.char) },
+                            onLongTap = { emitHaptic ->
+                                val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
+                                if (mathSec != null) {
+                                    currentOnMathSec(mathSec, emitHaptic)
+                                } else {
+                                    key.secondary?.let { currentOnRaw(it, emitHaptic) }
+                                }
+                            },
+                        )
+                    }
+                }
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[1] = it.boundsInRoot() }
+                            .padding(horizontal = metrics.row2HorizontalDp),
+                ) {
+                    for (key in NiroBoardController.qwertyRow2) {
+                        AlphabetLetterKey(
+                            key = key,
+                            effectiveShift = effectiveShift,
+                            inMathMode = inMathMode,
+                            heightDp = metrics.keyHeightDp,
+                            compact = metrics.compact,
+                            rawFontScale = rawFontScale,
+                            enabled = !isBusy,
+                            pressed = activeKeyId == key.id,
+                            rowIndex = 1,
+                            keyEntries = keyEntries,
+                            modifier = Modifier.weight(1f),
+                            onTap = { currentOnLetter(key.char) },
+                            onLongTap = { emitHaptic ->
+                                val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
+                                if (mathSec != null) {
+                                    currentOnMathSec(mathSec, emitHaptic)
+                                } else {
+                                    key.secondary?.let { currentOnRaw(it, emitHaptic) }
+                                }
+                            },
+                        )
+                    }
+                }
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .onGloballyPositioned { rowBounds[2] = it.boundsInRoot() }
+                            .padding(horizontal = metrics.row3HorizontalDp),
+                ) {
+                    ShiftKeyButton(
+                        active = effectiveShift != ShiftMode.OFF,
+                        locked = lockedShift,
+                        desc = shiftLabel,
+                        stateDesc = shiftState,
+                        longClickLabel = shiftLockAction,
                         heightDp = metrics.keyHeightDp,
-                        compact = metrics.compact,
-                        rawFontScale = rawFontScale,
-                        enabled = !isBusy,
-                        pressed = activeKeyId == key.id,
-                        rowIndex = 0,
-                        keyEntries = keyEntries,
-                        modifier = Modifier.weight(1f),
-                        onTap = { currentOnLetter(key.char) },
-                        onLongTap = { emitHaptic ->
-                            val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
-                            if (mathSec != null) {
-                                currentOnMathSec(mathSec, emitHaptic)
-                            } else {
-                                key.secondary?.let { currentOnRaw(it, emitHaptic) }
-                            }
-                        },
+                        modifier = Modifier.weight(1.25f),
+                        onTap = { currentOnToggleShift(false) },
+                        onLongTap = { currentOnToggleShift(true) },
                     )
-                }
-            }
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { rowBounds[1] = it.boundsInRoot() }
-                        .padding(horizontal = metrics.row2HorizontalDp),
-            ) {
-                for (key in NiroBoardController.qwertyRow2) {
-                    AlphabetLetterKey(
-                        key = key,
-                        effectiveShift = effectiveShift,
-                        inMathMode = inMathMode,
+                    for (key in NiroBoardController.qwertyRow3) {
+                        AlphabetLetterKey(
+                            key = key,
+                            effectiveShift = effectiveShift,
+                            inMathMode = inMathMode,
+                            heightDp = metrics.keyHeightDp,
+                            compact = metrics.compact,
+                            rawFontScale = rawFontScale,
+                            enabled = !isBusy,
+                            pressed = activeKeyId == key.id,
+                            rowIndex = 2,
+                            keyEntries = keyEntries,
+                            modifier = Modifier.weight(1f),
+                            onTap = { currentOnLetter(key.char) },
+                            onLongTap = { emitHaptic ->
+                                val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
+                                if (mathSec != null) {
+                                    currentOnMathSec(mathSec, emitHaptic)
+                                } else {
+                                    key.secondary?.let { currentOnRaw(it, emitHaptic) }
+                                }
+                            },
+                        )
+                    }
+                    RepeatableUtilityKey(
+                        symbol = "⌫",
+                        desc = delLabel,
+                        tag = "niroboard_backspace",
                         heightDp = metrics.keyHeightDp,
-                        compact = metrics.compact,
-                        rawFontScale = rawFontScale,
+                        cornerRadiusDp = 7.dp,
                         enabled = !isBusy,
-                        pressed = activeKeyId == key.id,
-                        rowIndex = 1,
-                        keyEntries = keyEntries,
-                        modifier = Modifier.weight(1f),
-                        onTap = { currentOnLetter(key.char) },
-                        onLongTap = { emitHaptic ->
-                            val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
-                            if (mathSec != null) {
-                                currentOnMathSec(mathSec, emitHaptic)
-                            } else {
-                                key.secondary?.let { currentOnRaw(it, emitHaptic) }
-                            }
-                        },
+                        modifier = Modifier.weight(1.25f),
+                        stateDesc = stringResource(R.string.chat_math_swipe_backspace),
+                        onAction = { currentOnBackspace() },
+                        onRepeatStep = { currentOnRepeatBackspace(it) },
+                        onSwipeLeft = { currentOnSwipeLeftBackspace() },
+                        onRepeatGestureStart = { currentOnRepeatStart() },
+                        onRepeatGestureEnd = { currentOnRepeatEnd() },
                     )
                 }
-            }
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .onGloballyPositioned { rowBounds[2] = it.boundsInRoot() }
-                        .padding(horizontal = metrics.row3HorizontalDp),
-            ) {
-                ShiftKeyButton(
-                    active = effectiveShift != ShiftMode.OFF,
-                    locked = lockedShift,
-                    desc = shiftLabel,
-                    stateDesc = shiftState,
-                    longClickLabel = shiftLockAction,
-                    heightDp = metrics.keyHeightDp,
-                    modifier = Modifier.weight(1.25f),
-                    onTap = { currentOnToggleShift(false) },
-                    onLongTap = { currentOnToggleShift(true) },
-                )
-                for (key in NiroBoardController.qwertyRow3) {
-                    AlphabetLetterKey(
-                        key = key,
-                        effectiveShift = effectiveShift,
-                        inMathMode = inMathMode,
-                        heightDp = metrics.keyHeightDp,
-                        compact = metrics.compact,
-                        rawFontScale = rawFontScale,
-                        enabled = !isBusy,
-                        pressed = activeKeyId == key.id,
-                        rowIndex = 2,
-                        keyEntries = keyEntries,
-                        modifier = Modifier.weight(1f),
-                        onTap = { currentOnLetter(key.char) },
-                        onLongTap = { emitHaptic ->
-                            val mathSec = if (inMathMode) NiroBoardController.mathSecondaryFor(key.char) else null
-                            if (mathSec != null) {
-                                currentOnMathSec(mathSec, emitHaptic)
-                            } else {
-                                key.secondary?.let { currentOnRaw(it, emitHaptic) }
-                            }
-                        },
-                    )
-                }
-                RepeatableUtilityKey(
-                    symbol = "⌫",
-                    desc = delLabel,
-                    tag = "niroboard_backspace",
-                    heightDp = metrics.keyHeightDp,
-                    cornerRadiusDp = 7.dp,
-                    enabled = !isBusy,
-                    modifier = Modifier.weight(1.25f),
-                    stateDesc = stringResource(R.string.chat_math_swipe_backspace),
-                    onAction = { currentOnBackspace() },
-                    onRepeatStep = { currentOnRepeatBackspace(it) },
-                    onSwipeLeft = { currentOnSwipeLeftBackspace() },
-                    onRepeatGestureStart = { currentOnRepeatStart() },
-                    onRepeatGestureEnd = { currentOnRepeatEnd() },
-                )
             }
         }
     }

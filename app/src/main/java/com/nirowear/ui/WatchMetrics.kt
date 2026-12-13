@@ -289,25 +289,33 @@ internal fun WatchScrollIndicator(
     }
     LaunchedEffect(state) {
         var first = true
-        snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }.collectLatest {
+        snapshotFlow {
+            (state.firstVisibleItemIndex.toLong() shl 32) or
+                (state.firstVisibleItemScrollOffset.toLong() and 0xFFFF_FFFFL)
+        }.collectLatest {
             if (first) {
                 first = false
-            } else {
+            } else if (!state.isScrollInProgress) {
+                // Smooth/programmatic scrolls or rotary ticks without Touch drag trigger fade-out cleanly.
                 shown = true
                 delay(750L)
                 if (!state.isScrollInProgress) shown = false
             }
         }
     }
-    val indicatorAlpha by animateFloatAsState(
-        targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(durationMillis = 200),
-        label = "scrollIndicatorAlpha",
-    )
-    if (indicatorAlpha <= 0.01f) return
+    val alphaState =
+        animateFloatAsState(
+            targetValue = if (shown) 1f else 0f,
+            animationSpec = tween(durationMillis = 200),
+            label = "scrollIndicatorAlpha",
+        )
+    val visible by remember(state) { derivedStateOf { shown || alphaState.value > 0.01f } }
+    if (!visible) return
     val trackColor = Color(0xFF9BA5AE)
     val thumbColor = Color(0xFF7EE6CC)
     Canvas(modifier.fillMaxSize()) {
+        val indicatorAlpha = alphaState.value
+        if (indicatorAlpha <= 0.01f) return@Canvas
         val info = state.layoutInfo
         val viewport =
             (info.viewportEndOffset - info.viewportStartOffset - info.afterContentPadding).coerceAtLeast(0)

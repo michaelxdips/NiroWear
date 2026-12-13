@@ -132,4 +132,18 @@ class SearchQueryTest {
         val nfdSnippet = extractSearchSnippetPlain("Intro ".repeat(20) + "drink cafe\u0301 daily", listOf("CAFÉ"), maxChars = 40)
         assertTrue("Expected NFD snippet hit, got: $nfdSnippet", nfdSnippet.contains("cafe\u0301"))
     }
+
+    @Test
+    fun hangulNfdSyllableBoundaryAndSpecialCasefoldMatchAccurately() {
+        val nfdHangul = "\u1100\u1161\u1102\u1161"
+        val hangulRanges = findSearchMatchRanges(nfdHangul, listOf("\u1102\u1161"))
+        assertEquals(listOf(2..3), hangulRanges)
+
+        val turkish = "İstanbul yürüyüş"
+        assertTrue(containsUnicodeIgnoreCase(turkish, "istanbul"))
+        assertEquals(listOf(0..7), findSearchMatchRanges(turkish, listOf("istanbul")))
+
+        assertTrue(containsUnicodeIgnoreCase("\u212Aelvin", "kelvin"))
+        assertTrue(containsUnicodeIgnoreCase("\u017Ftreet", "street"))
+    }
 }

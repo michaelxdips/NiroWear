@@ -6,6 +6,10 @@
     <string name="renderer_open_confirm">Open</string>
     <string name="renderer_open_cancel">Cancel</string>
     <string name="renderer_math_description">Math: %1$s</string>
+    <string name="renderer_math_zoom_description">Zoom math size: %1$s</string>
+    <string name="renderer_close_description">Close</string>
+    <string name="renderer_table_row_label">Row %1$d / %2$d</string>
+    <string name="renderer_table_row_description">Row %1$d of %2$d</string>
     <string name="renderer_quote">Quote</string>
     <string name="renderer_links">Links</string>
     <!-- The link group node is actionable (it opens the first link) so TalkBack does not dead-stop

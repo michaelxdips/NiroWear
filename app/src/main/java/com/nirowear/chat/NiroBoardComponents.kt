@@ -655,6 +655,12 @@ internal fun PunctKeyButton(
     onTap: () -> Unit,
     onLongTap: (emitHaptic: Boolean) -> Unit,
 ) {
+    val punctDesc =
+        if (key.id == "p_enter") {
+            stringResource(R.string.chat_math_enter)
+        } else {
+            key.label
+        }
     val secondaryActionDesc =
         key.secondary?.let { stringResource(R.string.chat_math_key_secondary_action, it) }
     val currentTap by rememberUpdatedState(onTap)
@@ -685,7 +691,7 @@ internal fun PunctKeyButton(
                 .onGloballyPositioned { entry.boundsInRoot = it.boundsInRoot() }
                 .semantics(mergeDescendants = true) {
                     role = Role.Button
-                    contentDescription = key.label
+                    contentDescription = punctDesc
                     if (!enabled) {
                         disabled()
                     } else {
@@ -727,6 +733,7 @@ internal fun ShiftKeyButton(
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = null,
+                    hapticFeedbackEnabled = false,
                     role = Role.Button,
                     onClick = onTap,
                     onLongClick = onLongTap,
@@ -924,6 +931,7 @@ internal fun UndoRedoUtilityKey(
                     enabled = enabled,
                     interactionSource = interactionSource,
                     indication = null,
+                    hapticFeedbackEnabled = false,
                     role = Role.Button,
                     onClick = { if (canUndo) onUndo() },
                     onLongClick = if (canRedo) onRedo else null,
@@ -1157,6 +1165,7 @@ internal fun ScrubbableSpacebarKey(
     val currentScrubEnd by rememberUpdatedState(onScrubEnd)
     val currentPreview by rememberUpdatedState(onPreviewChange)
     val boundsHolder = remember { BoundsHolder() }
+    val bracketPath = remember { Path() }
     var pressed by remember(enabled) { mutableStateOf(false) }
 
     Box(
@@ -1191,6 +1200,7 @@ internal fun ScrubbableSpacebarKey(
                     if (!enabled) return@pointerInput
                     val dragSlopPx = with(density) { 8.dp.toPx() }
                     val stepPx = with(density) { 10.dp.toPx() }
+                    val oobSlopPx = with(density) { 18.dp.toPx() }
                     val longPressMs = 420L
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = true)
@@ -1218,8 +1228,8 @@ internal fun ScrubbableSpacebarKey(
                                     currentPreview(
                                         PressedKeyPreview(
                                             boundsInRoot = boundsHolder.rect,
-                                            primary = "↵",
-                                            secondary = null,
+                                            primary = "␣",
+                                            secondary = "↵",
                                             showingSecondary = true,
                                         ),
                                     )
@@ -1234,7 +1244,18 @@ internal fun ScrubbableSpacebarKey(
                                     cancelled = false
                                     break
                                 }
-                                val dxTotal = change.position.x - down.position.x
+                                val pos = change.position
+                                if (mode != SpaceGestureMode.SCRUBBING &&
+                                    (
+                                        pos.x < -oobSlopPx ||
+                                            pos.x > size.width + oobSlopPx ||
+                                            pos.y < -oobSlopPx ||
+                                            pos.y > size.height + oobSlopPx
+                                    )
+                                ) {
+                                    break
+                                }
+                                val dxTotal = pos.x - down.position.x
                                 if (mode == SpaceGestureMode.PENDING) {
                                     if (abs(dxTotal) > dragSlopPx) {
                                         mode = SpaceGestureMode.SCRUBBING
@@ -1251,22 +1272,22 @@ internal fun ScrubbableSpacebarKey(
                                         currentPreview(
                                             PressedKeyPreview(
                                                 boundsInRoot = boundsHolder.rect,
-                                                primary = "↵",
-                                                secondary = null,
+                                                primary = "␣",
+                                                secondary = "↵",
                                                 showingSecondary = true,
                                             ),
                                         )
                                     }
                                 } else if (mode == SpaceGestureMode.SCRUBBING) {
                                     change.consume()
-                                    scrubAccumPx += (change.position.x - lastX)
+                                    scrubAccumPx += (pos.x - lastX)
                                     while (abs(scrubAccumPx) >= stepPx) {
                                         val dir = if (scrubAccumPx > 0f) 1 else -1
                                         currentScrub(dir)
                                         scrubAccumPx -= dir * stepPx
                                     }
                                 }
-                                lastX = change.position.x
+                                lastX = pos.x
                             }
                         } finally {
                             pressed = false
@@ -1286,6 +1307,15 @@ internal fun ScrubbableSpacebarKey(
                 },
         contentAlignment = Alignment.Center,
     ) {
+        Text(
+            text = "↵",
+            style = centeredTextStyle(7.5.sp, FontWeight.Medium, Color(0x999BA5AE)),
+            maxLines = 1,
+            modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 2.dp, end = 6.dp),
+        )
         Canvas(
             modifier =
                 Modifier
@@ -1294,15 +1324,13 @@ internal fun ScrubbableSpacebarKey(
         ) {
             val stroke = 1.6.dp.toPx()
             val halfStroke = stroke * 0.5f
-            val path =
-                Path().apply {
-                    moveTo(halfStroke, 0f)
-                    lineTo(halfStroke, size.height - halfStroke)
-                    lineTo(size.width - halfStroke, size.height - halfStroke)
-                    lineTo(size.width - halfStroke, 0f)
-                }
+            bracketPath.reset()
+            bracketPath.moveTo(halfStroke, 0f)
+            bracketPath.lineTo(halfStroke, size.height - halfStroke)
+            bracketPath.lineTo(size.width - halfStroke, size.height - halfStroke)
+            bracketPath.lineTo(size.width - halfStroke, 0f)
             drawPath(
-                path = path,
+                path = bracketPath,
                 color = Color(0xFFD0D8E2),
                 style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
             )

@@ -6,6 +6,10 @@
     <string name="renderer_open_confirm">Buka</string>
     <string name="renderer_open_cancel">Batal</string>
     <string name="renderer_math_description">Matematika: %1$s</string>
+    <string name="renderer_math_zoom_description">Ukuran matematika: %1$s</string>
+    <string name="renderer_close_description">Tutup</string>
+    <string name="renderer_table_row_label">Baris %1$d / %2$d</string>
+    <string name="renderer_table_row_description">Baris %1$d dari %2$d</string>
     <string name="renderer_quote">Kutipan</string>
     <string name="renderer_links">Tautan</string>
     <plurals name="renderer_links_action">

@@ -69,6 +69,19 @@ internal object CodeSyntaxHighlighter {
         }
     }
 
+    private const val HIGHLIGHT_CACHE_ENTRIES = 64
+
+    private data class HighlightCacheKey(
+        val family: LangFamily,
+        val code: String,
+    )
+
+    private val highlightCache =
+        object : LinkedHashMap<HighlightCacheKey, AnnotatedString>(HIGHLIGHT_CACHE_ENTRIES, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<HighlightCacheKey, AnnotatedString>) =
+                size > HIGHLIGHT_CACHE_ENTRIES
+        }
+
     fun highlight(
         code: String,
         language: String?,
@@ -76,6 +89,10 @@ internal object CodeSyntaxHighlighter {
         if (code.isEmpty()) return AnnotatedString("")
         val family = resolveLanguage(language)
         if (family == LangFamily.PLAIN) return AnnotatedString(code)
+        val cacheKey = HighlightCacheKey(family, code)
+        synchronized(highlightCache) {
+            highlightCache[cacheKey]?.let { return it }
+        }
         val builder = AnnotatedString.Builder(code.length)
         when (family) {
             LangFamily.JSON -> highlightJson(code, builder)
@@ -85,7 +102,11 @@ internal object CodeSyntaxHighlighter {
             LangFamily.SQL -> highlightSql(code, builder)
             else -> highlightCLikeOrScript(code, family, builder)
         }
-        return builder.toAnnotatedString()
+        val result = builder.toAnnotatedString()
+        synchronized(highlightCache) {
+            highlightCache[cacheKey] = result
+        }
+        return result
     }
 
     private fun highlightCLikeOrScript(
@@ -605,7 +626,7 @@ internal object CodeSyntaxHighlighter {
             ) {
                 i++
             }
-            while (i < n && code[i] in charArrayOf('u', 'U', 'l', 'L')) i++
+            while (i < n && (code[i] == 'u' || code[i] == 'U' || code[i] == 'l' || code[i] == 'L')) i++
             return i
         }
         while (i < n && (code[i] in '0'..'9' || code[i] == '_')) i++
@@ -622,7 +643,16 @@ internal object CodeSyntaxHighlighter {
                 i = j
             }
         }
-        while (i < n && (code[i] in charArrayOf('f', 'F', 'd', 'D', 'l', 'L', 'u', 'U'))) i++
+        while (i < n &&
+            (
+                code[i] == 'f' || code[i] == 'F' ||
+                    code[i] == 'd' || code[i] == 'D' ||
+                    code[i] == 'l' || code[i] == 'L' ||
+                    code[i] == 'u' || code[i] == 'U'
+            )
+        ) {
+            i++
+        }
         return i
     }
 

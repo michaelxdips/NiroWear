@@ -29,11 +29,16 @@ import org.commonmark.parser.beta.InlineContentParser
 import org.commonmark.parser.beta.InlineContentParserFactory
 import org.commonmark.parser.beta.ParsedInline
 
+private const val MATH_NORM_SENTINEL = '\uE003'
+private const val ESCAPED_TILDE_SENTINEL = "\uE004"
+
 /** Raw Markdown remains authoritative. Incomplete trailing syntax stays visible. */
 object ResponseParser {
     private class MathInline(
         val source: String,
     ) : CustomNode()
+
+    private class EscapedTilde : CustomNode()
 
     private val parser =
         Parser
@@ -47,6 +52,9 @@ object ResponseParser {
                         InlineContentParser { state ->
                             val scanner = state.scanner()
                             val start = scanner.position()
+                            if (scanner.next("\\~")) {
+                                return@InlineContentParser ParsedInline.of(EscapedTilde(), scanner.position())
+                            }
                             val dollar = scanner.next('$')
                             if (!dollar && !scanner.next("\\(")) return@InlineContentParser ParsedInline.none()
                             if (dollar && scanner.peek() == '$') {
@@ -76,8 +84,14 @@ object ResponseParser {
                                     if (source.isNotBlank() &&
                                         (!dollar || (!raw.last().isWhitespace() && validFollower && !currencyOpenSep))
                                     ) {
+                                        val restoredSource =
+                                            if (source.indexOf(MATH_NORM_SENTINEL) >= 0) {
+                                                source.replace(MATH_NORM_SENTINEL.toString(), "\\|")
+                                            } else {
+                                                source
+                                            }
                                         return@InlineContentParser ParsedInline.of(
-                                            MathInline(source),
+                                            MathInline(restoredSource),
                                             scanner.position(),
                                         )
                                     }
@@ -646,7 +660,8 @@ object ResponseParser {
             source.indexOf("\\[") >= 0 ||
             source.indexOf("\\begin{") >= 0 ||
             source.indexOf("```") >= 0 ||
-            source.indexOf("~~~") >= 0
+            source.indexOf("~~~") >= 0 ||
+            (source.indexOf('|') >= 0 && (source.indexOf('$') >= 0 || source.indexOf("\\(") >= 0))
         ) {
             return true
         }
@@ -702,15 +717,28 @@ object ResponseParser {
     fun parse(
         source: String,
         allowIncompleteDisplayMath: Boolean = true,
-    ): List<ContentBlock> = parseNormalized(normalizeLineEndings(source), allowIncompleteDisplayMath)
+        preserveSingleNewlines: Boolean = false,
+    ): List<ContentBlock> =
+        parseNormalized(
+            normalized = normalizeLineEndings(source),
+            allowIncompleteDisplayMath = allowIncompleteDisplayMath,
+            preserveSingleNewlines = preserveSingleNewlines,
+        )
 
     private fun parseNormalized(
         normalized: String,
         allowIncompleteDisplayMath: Boolean = true,
+        preserveSingleNewlines: Boolean = false,
     ): List<ContentBlock> {
         if (!needsPreScan(normalized)) {
             val fastBlocks = ArrayList<ContentBlock>()
-            appendBlocks(parser.parse(normalized), fastBlocks, scanTableOverflow(normalized))
+            appendBlocks(
+                node = parser.parse(normalized),
+                out = fastBlocks,
+                dropped = scanTableOverflow(normalized),
+                allowIncompleteDisplayMath = allowIncompleteDisplayMath,
+                preserveSingleNewlines = preserveSingleNewlines,
+            )
             return fastBlocks
         }
         val blocks = mutableListOf<ContentBlock>()
@@ -792,6 +820,7 @@ object ResponseParser {
                 dropped = scanTableOverflow(rendered),
                 allowIncompleteDisplayMath = allowIncompleteDisplayMath,
                 unclosedFenceNode = unclosedNode,
+                preserveSingleNewlines = preserveSingleNewlines,
             )
             markdown.clear()
         }
@@ -2027,6 +2056,7 @@ object ResponseParser {
             if (node is Text) builder.append(node.literal)
             if (node is Code) builder.append(node.literal)
             if (node is MathInline) builder.append(node.source)
+            if (node is EscapedTilde) builder.append('~')
             // Block nodes carry their text on the node itself and have no Text children, so a code
             // block or HTML block inside a flattened (depth-capped) subtree used to vanish entirely
             // instead of degrading to plain text.
@@ -2079,11 +2109,48 @@ object ResponseParser {
         return if (strippedQuotes == quotesNeeded) line.substring(idx) else line
     }
 
+    private fun appendTableMathBody(
+        out: StringBuilder,
+        container: String,
+        start: Int,
+        end: Int,
+    ) {
+        var k = start
+        while (k < end) {
+            val c = container[k]
+            if (c == '\\' && k + 1 < end) {
+                val next = container[k + 1]
+                if (next == '|') {
+                    out.append(MATH_NORM_SENTINEL)
+                    k += 2
+                    continue
+                }
+                if (next == '\\') {
+                    out.append("\\\\")
+                    k += 2
+                    continue
+                }
+                out.append('\\').append(next)
+                k += 2
+                continue
+            }
+            if (c == '|') {
+                out.append("\\|")
+                k++
+                continue
+            }
+            out.append(c)
+            k++
+        }
+    }
+
     private fun rewriteTableCellMath(container: String): String {
-        if (!container.contains("$$") &&
-            !container.contains("\\[") &&
-            !container.contains("\\begin{")
-        ) {
+        val hasMathStart =
+            container.contains('$') ||
+                container.contains("\\(") ||
+                container.contains("\\[") ||
+                container.contains("\\begin{")
+        if (container.indexOf('|') < 0 || !hasMathStart) {
             return container
         }
         val out = StringBuilder(container.length)
@@ -2103,8 +2170,10 @@ object ResponseParser {
                 MathSpanScanner.isUnescapedAt(container, i)
             ) {
                 val end = skipInlineParenEnd(container, i)
-                if (end >= 0) {
-                    out.append(container, i, end)
+                if (end >= 2) {
+                    out.append("\\(")
+                    appendTableMathBody(out, container, i + 2, end - 2)
+                    out.append("\\)")
                     i = end
                     continue
                 }
@@ -2114,8 +2183,10 @@ object ResponseParser {
                 MathSpanScanner.isUnescapedAt(container, i)
             ) {
                 val end = skipInlineDollarEnd(container, i)
-                if (end >= 0) {
-                    out.append(container, i, end)
+                if (end >= 2) {
+                    out.append('$')
+                    appendTableMathBody(out, container, i + 1, end - 1)
+                    out.append('$')
                     i = end
                     continue
                 }
@@ -2146,7 +2217,7 @@ object ResponseParser {
                     container.substring(contentStart, closeIdx).isNotBlank()
                 ) {
                     out.append("\\(")
-                    out.append(container, contentStart, closeIdx)
+                    appendTableMathBody(out, container, contentStart, closeIdx)
                     out.append("\\)")
                     i = closeIdx + delim.second.length
                     continue
@@ -2162,7 +2233,7 @@ object ResponseParser {
                         MathSpanScanner.scanBareEnvLine(container, bareOpener.first, 1, bareOpener.second)
                     if (closeEnd >= 0 && depthAfter == 0 && (closeEnd - i) <= MAX_INLINE_MATH_SCAN) {
                         out.append("\\(")
-                        out.append(container, i, closeEnd)
+                        appendTableMathBody(out, container, i, closeEnd)
                         out.append("\\)")
                         i = closeEnd
                         continue
@@ -2215,6 +2286,7 @@ object ResponseParser {
         listDepth: Int = 0,
         allowIncompleteDisplayMath: Boolean = true,
         unclosedFenceNode: FencedCodeBlock? = null,
+        preserveSingleNewlines: Boolean = false,
     ) {
         // Nesting is bounded by the document, so a hostile 2000-level blockquote would recurse until
         // the stack dies. Past this depth the remaining subtree is flattened into one paragraph
@@ -2226,12 +2298,12 @@ object ResponseParser {
         }
         when (node) {
             is Paragraph -> {
-                out +=
-                    if (quoted) ContentBlock.Quote(inlines(node)) else ContentBlock.Paragraph(inlines(node))
+                val runs = inlines(node, preserveSingleNewlines)
+                out += if (quoted) ContentBlock.Quote(runs) else ContentBlock.Paragraph(runs)
             }
 
             is Heading -> {
-                out += ContentBlock.Heading(node.level, inlines(node))
+                out += ContentBlock.Heading(node.level, inlines(node, preserveSingleNewlines))
             }
 
             is FencedCodeBlock -> {
@@ -2273,6 +2345,7 @@ object ResponseParser {
                         listDepth,
                         allowIncompleteDisplayMath,
                         unclosedFenceNode,
+                        preserveSingleNewlines,
                     )
                     child = child.next
                 }
@@ -2295,19 +2368,32 @@ object ResponseParser {
                                 } else {
                                     "•"
                                 }
-                            var textRuns = inlines(child)
+                            var textRuns = inlines(child, preserveSingleNewlines)
                             if (first && textRuns.isNotEmpty()) {
                                 val head = textRuns[0]
-                                if (!head.bold && !head.italic && !head.code && !head.math && head.link == null) {
+                                if (!head.bold &&
+                                    !head.italic &&
+                                    !head.code &&
+                                    !head.math &&
+                                    !head.strikethrough &&
+                                    head.link == null
+                                ) {
+                                    val splitSpace =
+                                        (head.text == "[ ]" || head.text == "[x]" || head.text == "[X]") &&
+                                            textRuns.getOrNull(1)?.let {
+                                                !it.code && !it.math && it.text.startsWith(" ")
+                                            } == true
                                     val taskChecked: Boolean? =
                                         when {
                                             head.text.startsWith("[ ] ") ||
-                                                (head.text == "[ ]" && textRuns.size == 1) -> false
+                                                (head.text == "[ ]" && (textRuns.size == 1 || splitSpace)) -> false
 
                                             head.text.startsWith("[x] ") ||
                                                 head.text.startsWith("[X] ") ||
-                                                (head.text == "[x]" && textRuns.size == 1) ||
-                                                (head.text == "[X]" && textRuns.size == 1) -> true
+                                                (
+                                                    (head.text == "[x]" || head.text == "[X]") &&
+                                                        (textRuns.size == 1 || splitSpace)
+                                                ) -> true
 
                                             else -> null
                                         }
@@ -2317,11 +2403,17 @@ object ResponseParser {
                                         val stripped = if (head.text.length > 3) head.text.substring(4) else ""
                                         val rest = ArrayList<InlineContent>(textRuns.size)
                                         if (stripped.isNotEmpty()) {
-                                            val newHead = head.copy(text = stripped)
-                                            if (isStrikethrough(head)) StrikethroughRegistry.mark(newHead)
-                                            rest += newHead
+                                            rest += head.copy(text = stripped)
                                         }
-                                        for (k in 1 until textRuns.size) rest += textRuns[k]
+                                        for (k in 1 until textRuns.size) {
+                                            val itemRun = textRuns[k]
+                                            if (k == 1 && splitSpace) {
+                                                val trimmed = itemRun.text.substring(1)
+                                                if (trimmed.isNotEmpty()) rest += itemRun.copy(text = trimmed)
+                                            } else {
+                                                rest += itemRun
+                                            }
+                                        }
                                         textRuns = rest
                                     }
                                 }
@@ -2351,6 +2443,7 @@ object ResponseParser {
                                 listDepth + 1,
                                 allowIncompleteDisplayMath,
                                 unclosedFenceNode,
+                                preserveSingleNewlines,
                             )
                         }
                         child = child.next
@@ -2370,7 +2463,7 @@ object ResponseParser {
                             val cells = ArrayList<List<InlineContent>>()
                             var cell = row.firstChild
                             while (cell != null) {
-                                cells += inlines(cell)
+                                cells += inlines(cell, preserveSingleNewlines)
                                 cell = cell.next
                             }
                             rows += cells
@@ -2399,6 +2492,7 @@ object ResponseParser {
                         listDepth,
                         allowIncompleteDisplayMath,
                         unclosedFenceNode,
+                        preserveSingleNewlines,
                     )
                     child = child.next
                 }
@@ -2406,49 +2500,18 @@ object ResponseParser {
         }
     }
 
-    private object StrikethroughRegistry {
-        private class WeakEntry(
-            ref: InlineContent,
-            val hash: Int,
-            queue: java.lang.ref.ReferenceQueue<InlineContent>,
-        ) : java.lang.ref.WeakReference<InlineContent>(ref, queue)
+    internal fun isStrikethrough(span: InlineContent): Boolean = span.strikethrough
 
-        private val lock = Any()
-        private val queue = java.lang.ref.ReferenceQueue<InlineContent>()
-        private val buckets = HashMap<Int, MutableList<WeakEntry>>()
-
-        private fun pruneLocked() {
-            while (true) {
-                val dead = queue.poll() as? WeakEntry ?: break
-                val list = buckets[dead.hash] ?: continue
-                list.remove(dead)
-                if (list.isEmpty()) buckets.remove(dead.hash)
-            }
-        }
-
-        fun mark(span: InlineContent): InlineContent {
-            val hash = System.identityHashCode(span)
-            synchronized(lock) {
-                pruneLocked()
-                val list = buckets.getOrPut(hash) { ArrayList(1) }
-                if (list.none { it.get() === span }) {
-                    list.add(WeakEntry(span, hash, queue))
-                }
-            }
-            return span
-        }
-
-        fun isMarked(span: InlineContent): Boolean {
-            val hash = System.identityHashCode(span)
-            synchronized(lock) {
-                pruneLocked()
-                val list = buckets[hash] ?: return false
-                return list.any { it.get() === span }
+    private fun restoreEscapedTildes(runs: List<InlineContent>): List<InlineContent> {
+        if (runs.none { !it.code && !it.math && it.text.contains(ESCAPED_TILDE_SENTINEL) }) return runs
+        return runs.map { run ->
+            if (!run.code && !run.math && run.text.contains(ESCAPED_TILDE_SENTINEL)) {
+                run.copy(text = run.text.replace(ESCAPED_TILDE_SENTINEL, "~"))
+            } else {
+                run
             }
         }
     }
-
-    internal fun isStrikethrough(span: InlineContent): Boolean = StrikethroughRegistry.isMarked(span)
 
     private data class StrikePos(
         val spanIdx: Int,
@@ -2511,7 +2574,9 @@ object ResponseParser {
     }
 
     private fun applyStrikethrough(runs: List<InlineContent>): List<InlineContent> {
-        if (runs.none { !it.code && !it.math && it.text.contains("~~") }) return runs
+        if (runs.none { !it.code && !it.math && it.text.contains("~~") }) {
+            return restoreEscapedTildes(runs)
+        }
         val markers = mutableListOf<StrikePos>()
         for (sIdx in runs.indices) {
             val run = runs[sIdx]
@@ -2537,7 +2602,7 @@ object ResponseParser {
                 }
             }
         }
-        if (markers.size < 2) return runs
+        if (markers.size < 2) return restoreEscapedTildes(runs)
 
         val pairs = mutableListOf<StrikePair>()
         var open: StrikePos? = null
@@ -2550,7 +2615,7 @@ object ResponseParser {
                 open = null
             }
         }
-        if (pairs.isEmpty()) return runs
+        if (pairs.isEmpty()) return restoreEscapedTildes(runs)
 
         val out = ArrayList<InlineContent>(runs.size + pairs.size * 2)
         var pairIdx = 0
@@ -2559,8 +2624,7 @@ object ResponseParser {
         for (sIdx in runs.indices) {
             val run = runs[sIdx]
             if (run.code || run.math) {
-                val emitted = run.copy()
-                out += if (insideStrike) StrikethroughRegistry.mark(emitted) else emitted
+                out += run.copy(strikethrough = run.strikethrough || insideStrike)
                 continue
             }
             val text = run.text
@@ -2570,8 +2634,12 @@ object ResponseParser {
                 val target = if (!insideStrike) pair.open else pair.close
                 if (target.spanIdx != sIdx) break
                 if (target.charIdx > cursor) {
-                    val slice = run.copy(text = text.substring(cursor, target.charIdx))
-                    out += if (insideStrike) StrikethroughRegistry.mark(slice) else slice
+                    val sliceText = text.substring(cursor, target.charIdx)
+                    out +=
+                        run.copy(
+                            text = sliceText,
+                            strikethrough = run.strikethrough || insideStrike,
+                        )
                 }
                 cursor = target.charIdx + 2
                 if (!insideStrike) {
@@ -2582,11 +2650,15 @@ object ResponseParser {
                 }
             }
             if (cursor < text.length) {
-                val tail = run.copy(text = text.substring(cursor))
-                out += if (insideStrike) StrikethroughRegistry.mark(tail) else tail
+                val tailText = text.substring(cursor)
+                out +=
+                    run.copy(
+                        text = tailText,
+                        strikethrough = run.strikethrough || insideStrike,
+                    )
             }
         }
-        return out
+        return restoreEscapedTildes(out)
     }
 
     /**
@@ -2601,9 +2673,12 @@ object ResponseParser {
      * At the cap the remaining subtree is emitted as plain text rather than dropped, so a
      * pathological answer degrades instead of vanishing or crashing.
      */
-    private fun inlines(node: Node): List<InlineContent> {
+    private fun inlines(
+        node: Node,
+        preserveSingleNewlines: Boolean = false,
+    ): List<InlineContent> {
         val out = ArrayList<InlineContent>(4)
-        collectInlines(node, InlineContent(""), 0, out)
+        collectInlines(node, InlineContent(""), 0, out, preserveSingleNewlines)
         return applyStrikethrough(out)
     }
 
@@ -2612,6 +2687,7 @@ object ResponseParser {
         style: InlineContent,
         depth: Int,
         out: MutableList<InlineContent>,
+        preserveSingleNewlines: Boolean = false,
     ) {
         if (depth >= MAX_INLINE_DEPTH) {
             out += style.copy(text = flattenText(node))
@@ -2620,16 +2696,55 @@ object ResponseParser {
         var child = node.firstChild
         while (child != null) {
             when (child) {
-                is Text -> out += style.copy(text = child.literal)
-                is MathInline -> out += style.copy(text = child.source, math = true)
-                is Code -> out += style.copy(text = child.literal, code = true)
-                is StrongEmphasis -> collectInlines(child, style.copy(bold = true), depth + 1, out)
-                is Emphasis -> collectInlines(child, style.copy(italic = true), depth + 1, out)
-                is Link -> collectInlines(child, style.copy(link = child.destination), depth + 1, out)
-                is SoftLineBreak -> out += style.copy(text = " ")
-                is HardLineBreak -> out += style.copy(text = "\n")
-                is HtmlInline -> out += style.copy(text = child.literal)
-                else -> collectInlines(child, style, depth + 1, out)
+                is Text -> {
+                    out += style.copy(text = child.literal)
+                }
+
+                is EscapedTilde -> {
+                    out += style.copy(text = ESCAPED_TILDE_SENTINEL)
+                }
+
+                is MathInline -> {
+                    out += style.copy(text = child.source, math = true)
+                }
+
+                is Code -> {
+                    out += style.copy(text = child.literal, code = true)
+                }
+
+                is StrongEmphasis -> {
+                    collectInlines(child, style.copy(bold = true), depth + 1, out, preserveSingleNewlines)
+                }
+
+                is Emphasis -> {
+                    collectInlines(child, style.copy(italic = true), depth + 1, out, preserveSingleNewlines)
+                }
+
+                is Link -> {
+                    collectInlines(
+                        child,
+                        style.copy(link = child.destination),
+                        depth + 1,
+                        out,
+                        preserveSingleNewlines,
+                    )
+                }
+
+                is SoftLineBreak -> {
+                    out += style.copy(text = if (preserveSingleNewlines) "\n" else " ")
+                }
+
+                is HardLineBreak -> {
+                    out += style.copy(text = "\n")
+                }
+
+                is HtmlInline -> {
+                    out += style.copy(text = child.literal)
+                }
+
+                else -> {
+                    collectInlines(child, style, depth + 1, out, preserveSingleNewlines)
+                }
             }
             child = child.next
         }

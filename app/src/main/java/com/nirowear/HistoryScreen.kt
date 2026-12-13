@@ -87,9 +87,9 @@ import com.nirowear.data.unescapeLikeTerms
 import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.rememberWatchMetrics
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Small pushpin badge for pinned history items without depending on Material icon fonts. */
@@ -153,6 +153,7 @@ private fun highlightSearchMatches(
 internal fun HistoryScreen(
     conversations: List<Conversation>,
     deletingIds: Set<String> = emptySet(),
+    failedDeleteId: String? = null,
     generating: Boolean,
     // `open`/`newChat` refuse while an answer is unsaved. The list used to stay enabled anyway, so a
     // tap closed History, changed nothing, and took the search text with it — a dead tap over a
@@ -182,7 +183,6 @@ internal fun HistoryScreen(
     var searching by remember { mutableStateOf(false) }
     var searchFailed by remember { mutableStateOf(false) }
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
-    var lastFailedDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameField by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val renamingConversation = conversations.firstOrNull { it.id == renamingId }
@@ -219,7 +219,14 @@ internal fun HistoryScreen(
             searching = true
             delay(SEARCH_DEBOUNCE_MS)
             val signal = CancellationSignal()
-            val handle = currentCoroutineContext()[Job]?.invokeOnCompletion { signal.cancel() }
+            val cancelWatcher =
+                launch(Dispatchers.Unconfined) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        signal.cancel()
+                    }
+                }
             try {
                 val result =
                     withContext(Dispatchers.IO) {
@@ -237,7 +244,7 @@ internal fun HistoryScreen(
                     }
             } finally {
                 searching = false
-                handle?.dispose()
+                cancelWatcher.cancel()
             }
         }
     }
@@ -379,7 +386,7 @@ internal fun HistoryScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            val retryTargetId = lastFailedDeleteId
+                            val retryTargetId = failedDeleteId
                             if (retryTargetId != null) {
                                 Box(
                                     modifier =
@@ -412,7 +419,6 @@ internal fun HistoryScreen(
                                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(999.dp))
                                         .background(Color(0xFF161B22))
                                         .clickable(role = Role.Button) {
-                                            lastFailedDeleteId = null
                                             onDismissError()
                                         }.padding(horizontal = 8.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center,
@@ -542,12 +548,26 @@ internal fun HistoryScreen(
                     val roleLabel =
                         stringResource(if (hit.role == "USER") R.string.chat_you else R.string.chat_answer)
                     val isDeleting = hit.conversationId in deletingIds
-                    val titleText = hit.conversationTitle.ifBlank { roleLabel }
+                    val hasTitle = hit.conversationTitle.isNotBlank()
+                    val titleText = if (hasTitle) hit.conversationTitle else roleLabel
                     val ageText =
                         if (hit.updatedAt > 0L) formatRelativeTime(resources, hit.updatedAt) else ""
-                    val snippetLabel = stringResource(R.string.chat_hit_label, roleLabel, hit.rawContent)
                     val highlightBg = Color(0xFF1F4E46)
                     val highlightFg = MaterialTheme.colorScheme.primary
+                    val snippetTemplate = stringResource(R.string.chat_hit_label, roleLabel, "\uE002")
+                    val bodyMarkerIdx = snippetTemplate.indexOf('\uE002')
+                    val snippetAnnotated =
+                        if (bodyMarkerIdx >= 0) {
+                            buildAnnotatedString {
+                                append(snippetTemplate.substring(0, bodyMarkerIdx))
+                                append(highlightSearchMatches(hit.rawContent, plainTerms, highlightBg, highlightFg))
+                                if (bodyMarkerIdx + 1 < snippetTemplate.length) {
+                                    append(snippetTemplate.substring(bodyMarkerIdx + 1))
+                                }
+                            }
+                        } else {
+                            highlightSearchMatches(hit.rawContent, plainTerms, highlightBg, highlightFg)
+                        }
                     // Same guard as the conversation rows: opening during generation is refused by the
                     // ViewModel, and closing History anyway looked like a dead tap that lost the search.
                     OutlinedButton(
@@ -566,7 +586,11 @@ internal fun HistoryScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Text(
-                                    highlightSearchMatches(titleText, plainTerms, highlightBg, highlightFg),
+                                    if (hasTitle) {
+                                        highlightSearchMatches(titleText, plainTerms, highlightBg, highlightFg)
+                                    } else {
+                                        AnnotatedString(titleText)
+                                    },
                                     modifier = Modifier.weight(1f),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -582,7 +606,7 @@ internal fun HistoryScreen(
                                 }
                             }
                             Text(
-                                highlightSearchMatches(snippetLabel, plainTerms, highlightBg, highlightFg),
+                                snippetAnnotated,
                                 fontSize = 12.sp,
                                 lineHeight = 15.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -705,7 +729,6 @@ internal fun HistoryScreen(
                                                 ).background(Color(0xFF3A1214))
                                                 .clickable(enabled = actionsEnabled, role = Role.Button) {
                                                     confirmDeleteId = null
-                                                    lastFailedDeleteId = conversation.id
                                                     onDelete(conversation.id)
                                                 }.padding(horizontal = 12.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center,

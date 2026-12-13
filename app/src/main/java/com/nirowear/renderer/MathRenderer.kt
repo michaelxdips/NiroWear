@@ -22,4 +22,14 @@ interface MathRenderer {
         textSizePx: Float,
         maxWidthPx: Int = 0,
     ): Drawable? = null
+
+    /**
+     * Returns `true` when [render] has already attempted this key and cached a deterministic Miss
+     * (so scroll-back items do not relaunch background layout coroutines only to get `null` again).
+     */
+    fun isCachedMiss(
+        source: String,
+        textSizePx: Float,
+        maxWidthPx: Int = 0,
+    ): Boolean = false
 }

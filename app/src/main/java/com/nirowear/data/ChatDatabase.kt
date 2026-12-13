@@ -1,6 +1,7 @@
 package com.nirowear.data
 
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -196,9 +197,18 @@ private fun ChatDatabase.searchMessagesAsciiChecked(
         Result.success(hits)
     } catch (e: CancellationException) {
         throw e
+    } catch (e: OperationCanceledException) {
+        throw e
     } catch (e: Throwable) {
         Result.failure(e)
     }
+}
+
+private fun isAsciiCaseFoldSafe(ch: Char): Boolean {
+    if (ch.code >= 128) return false
+    val lower = ch.lowercaseChar()
+    // Exclude i/k/s because Kotlin Unicode ignoreCase folds them with Turkish İ/ı, Kelvin K, and ſ.
+    return lower != 'i' && lower != 'k' && lower != 's'
 }
 
 private fun ChatDatabase.searchMessagesUnicodeChecked(
@@ -212,7 +222,7 @@ private fun ChatDatabase.searchMessagesUnicodeChecked(
     val asciiLikeTerms =
         escapedTerms
             .zip(plainTerms)
-            .filter { (_, plain) -> plain.isNotEmpty() && plain.all { it.code < 128 } }
+            .filter { (_, plain) -> plain.isNotEmpty() && plain.all(::isAsciiCaseFoldSafe) }
             .map { (escaped, _) -> escaped }
     val whereClause =
         if (asciiLikeTerms.isEmpty()) {
@@ -256,25 +266,30 @@ private fun ChatDatabase.searchMessagesUnicodeChecked(
                 val bodyLen = cursor.getLong(4)
                 val title = cursor.getString(5).orEmpty()
                 val updatedAt = cursor.getLong(6)
+                val normalizedTitle = normalizeSearchNfc(title)
 
                 if (smallBody != null) {
+                    val normalizedBody = normalizeSearchNfc(smallBody)
                     val allMatched =
                         nfcTerms.all { term ->
-                            containsUnicodeIgnoreCase(smallBody, term) ||
-                                containsUnicodeIgnoreCase(title, term)
+                            normalizedBody.indexOf(term, ignoreCase = true) >= 0 ||
+                                normalizedTitle.indexOf(term, ignoreCase = true) >= 0
                         }
                     if (allMatched) {
                         val snippet = extractSearchSnippetPlain(smallBody, nfcTerms)
                         hits += SearchHit(messageId, conversationId, role, snippet, title, updatedAt)
                     }
                 } else {
-                    val matched = BooleanArray(nfcTerms.size) { idx -> containsUnicodeIgnoreCase(title, nfcTerms[idx]) }
+                    val matched =
+                        BooleanArray(nfcTerms.size) { idx ->
+                            normalizedTitle.indexOf(nfcTerms[idx], ignoreCase = true) >= 0
+                        }
                     var remaining = matched.count { !it }
                     var firstChunk = ""
                     var snippetChunk: String? = null
                     var snippetOffset = 1L
                     var offset = 1L
-                    while (offset <= bodyLen && (remaining > 0 || snippetChunk == null)) {
+                    while (offset <= bodyLen && (remaining > 0 || (offset == 1L && snippetChunk == null))) {
                         cancellationSignal?.throwIfCanceled()
                         val chunkSql =
                             "SELECT substr(rawContent, ?, ?) FROM messages WHERE id = ?"
@@ -290,9 +305,10 @@ private fun ChatDatabase.searchMessagesUnicodeChecked(
                             }
                         if (chunk.isEmpty()) break
                         if (offset == 1L) firstChunk = chunk
+                        val normalizedChunk = normalizeSearchNfc(chunk)
                         var chunkMatchedAny = false
                         for (i in nfcTerms.indices) {
-                            if (containsUnicodeIgnoreCase(chunk, nfcTerms[i])) {
+                            if (normalizedChunk.indexOf(nfcTerms[i], ignoreCase = true) >= 0) {
                                 chunkMatchedAny = true
                                 if (!matched[i]) {
                                     matched[i] = true
@@ -304,7 +320,7 @@ private fun ChatDatabase.searchMessagesUnicodeChecked(
                             snippetChunk = chunk
                             snippetOffset = offset
                         }
-                        if (remaining == 0 && snippetChunk != null) break
+                        if (remaining == 0 && (snippetChunk != null || offset == 1L)) break
                         offset += chunkStep
                     }
                     if (remaining == 0) {
@@ -329,6 +345,8 @@ private fun ChatDatabase.searchMessagesUnicodeChecked(
         }
         Result.success(hits)
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: OperationCanceledException) {
         throw e
     } catch (e: Throwable) {
         Result.failure(e)

@@ -17,30 +17,18 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.Text
-import com.nirowear.chat.buildReaderOutline
+import com.nirowear.chat.ReaderOutline
 import com.nirowear.data.ReaderTextSize
-import com.nirowear.data.StoredMessage
 import com.nirowear.data.VoiceLanguagePref
-import com.nirowear.renderer.ContentBlock
 
 /**
  * Lazy list items for the Reader "Jump to..." outline overlay (Top, Turns, H1-H3 headings).
  */
 internal fun LazyListScope.jumpMenuItems(
-    historyBlocks: List<Pair<Long, ContentBlock>>,
-    messageById: Map<Long, StoredMessage>,
-    youLabel: String,
-    answerLabel: String,
+    outline: ReaderOutline,
     onBack: () -> Unit,
     onJumpToBlock: (Int) -> Unit,
 ) {
-    val outline =
-        buildReaderOutline(
-            historyBlocks = historyBlocks,
-            messageById = messageById,
-            youLabel = youLabel,
-            answerLabel = answerLabel,
-        )
     item {
         Button(
             onClick = onBack,

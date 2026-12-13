@@ -111,5 +111,8 @@ class ReaderListContractTest {
         val filtered = filterContextMessages(listOf(mUser, mAssistant, mBlankAssistant), excludeId = -1L)
         assertEquals(listOf(1L, 2L), filtered.map { it.id })
         assertEquals(2, countMessagesAfter(listOf(mUser, mAssistant, mBlankAssistant), "c", 1L))
+
+        assertEquals(1, resolveBlockToUnitIndex(0, unitRanges = listOf(0..1), leadingItems = 1))
+        assertEquals(0, resolveBlockToUnitIndex(-1, unitRanges = listOf(0..1), leadingItems = 1))
     }
 }

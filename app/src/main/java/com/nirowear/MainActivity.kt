@@ -76,16 +76,17 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -154,7 +155,6 @@ import com.nirowear.chat.jumpToReaderBlock
 import com.nirowear.chat.mergeParsed
 import com.nirowear.chat.needsParse
 import com.nirowear.chat.putBoundedAnchor
-import com.nirowear.chat.rememberCodeScrollStates
 import com.nirowear.chat.voiceLanguageTag
 import com.nirowear.data.ProviderSettingsState
 import com.nirowear.data.VoiceLanguagePref
@@ -231,7 +231,14 @@ private class ComposerSessionTracker(
 
 private val NewlineGlyphTransformation =
     VisualTransformation { raw ->
-        TransformedText(AnnotatedString(raw.text.replace('\n', '↵')), OffsetMapping.Identity)
+        val src = raw.text
+        val mapped =
+            if (src.indexOf('\n') >= 0 || src.indexOf('\r') >= 0) {
+                src.replace('\r', '↵').replace('\n', '↵')
+            } else {
+                src
+            }
+        TransformedText(AnnotatedString(mapped), OffsetMapping.Identity)
     }
 
 private fun systemKeyboardUndoKind(
@@ -288,22 +295,71 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // ponytail: 4.5 KB debug fixture still read on the main thread; move to Dispatchers.IO
-        // with a loading state if it ever grows or blocks first-frame measurement.
-        val fixture =
-            if (BuildConfig.DEBUG) {
-                assets.open("RENDER_TORTURE_FIXTURE.md").bufferedReader().use {
-                    it.readText()
-                }
-            } else {
-                ""
-            }
         setContent {
             MaterialTheme(colorScheme = NiroWearColorScheme) {
-                ChatReader(fixture, if (BuildConfig.DEBUG) intent.getStringExtra("render_section") else null)
+                ChatReader(if (BuildConfig.DEBUG) intent.getStringExtra("render_section") else null)
             }
         }
     }
+}
+
+@Composable
+private fun HeaderStreamingDot(color: Color) {
+    val transition = rememberInfiniteTransition(label = "headerStreaming")
+    val animated by
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec =
+                infiniteRepeatable(
+                    animation = tween(700),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            label = "headerDotAlpha",
+        )
+    Box(
+        Modifier
+            .size(6.dp)
+            .graphicsLayer { alpha = animated }
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+@Composable
+private fun StreamingStatusRow(
+    pulsing: Boolean,
+    text: String,
+) {
+    val pulseAlpha =
+        if (pulsing) {
+            val transition = rememberInfiniteTransition(label = "thinking")
+            transition.animateFloat(
+                initialValue = 0.45f,
+                targetValue = 1.0f,
+                animationSpec =
+                    infiniteRepeatable(
+                        animation = tween(750),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                label = "thinkingAlpha",
+            )
+        } else {
+            null
+        }
+    Text(
+        text = text,
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // Polite, not assertive: this node carries STATE, not answer text.
+        modifier =
+            Modifier
+                .padding(top = 12.dp)
+                .graphicsLayer { alpha = pulseAlpha?.value ?: 1f }
+                .semantics {
+                    liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
+                },
+    )
 }
 
 /**
@@ -316,11 +372,22 @@ class MainActivity : ComponentActivity() {
 private const val STREAM_PARSE_COALESCE_MS = 16L
 
 @Composable
-private fun ChatReader(
-    fixture: String,
-    initialSection: String?,
-) {
+private fun ChatReader(initialSection: String?) {
     val chat: ChatViewModel = viewModel()
+    val appContext = LocalContext.current.applicationContext
+    var fixture by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        if (BuildConfig.DEBUG) {
+            fixture =
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        appContext.assets.open("RENDER_TORTURE_FIXTURE.md").bufferedReader().use {
+                            it.readText()
+                        }
+                    }.getOrDefault("")
+                }
+        }
+    }
     val chatState by chat.state.collectAsStateWithLifecycle()
     val providerState by chat.settings.collectAsStateWithLifecycle(initialValue = ProviderSettingsState())
     val storedMessages by chat.messages.collectAsStateWithLifecycle()
@@ -416,8 +483,20 @@ private fun ChatReader(
     // the top (measured: the item that had been at the top was no longer in the tree). A watch has
     // room for ~2 history rows, so losing the offset means re-scrolling a long list every time.
     val historyState = rememberLazyListState()
-    // Hoisted out of AnimatedContent so re-entering History never flashes emptyList() and clamps historyState back to 0.
-    val historyConversations by chat.conversations.collectAsStateWithLifecycle(initialValue = emptyList())
+    var historyEverOpened by rememberSaveable { mutableStateOf(historyScreen) }
+    LaunchedEffect(historyScreen) {
+        if (historyScreen) historyEverOpened = true
+    }
+    // Hoisted out of AnimatedContent so re-entering History never flashes emptyList() and clamps historyState back to 0,
+    // while latching collection on first History open so cold startup avoids an eager conversations query.
+    val historyConversations by
+        remember(historyEverOpened) {
+            if (historyEverOpened) {
+                chat.conversations
+            } else {
+                kotlinx.coroutines.flow.flowOf(emptyList())
+            }
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
     // ponytail: saved-instance anchors, not durable force-stop bookmarks; add local persistence only if cold-launch restore is required.
     val anchors =
         rememberSaveable(
@@ -541,16 +620,16 @@ private fun ChatReader(
     val compactChrome = metrics.compactChrome
     val haptics = LocalHapticFeedback.current
     val screenContext = LocalContext.current
+    val activityWindow = LocalActivity.current?.window
     // Keep the watch display awake while streaming or composing so short 15 s watch timeouts never dim mid-turn.
     val keepScreenOn = chatState.generating || editing
-    DisposableEffect(keepScreenOn) {
-        val window = (screenContext as? Activity)?.window
+    DisposableEffect(keepScreenOn, activityWindow) {
         if (keepScreenOn) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activityWindow?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
             if (keepScreenOn) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
     }
@@ -637,6 +716,7 @@ private fun ChatReader(
                                     ResponseParser.parse(
                                         message.rawContent,
                                         allowIncompleteDisplayMath = message.role != "USER",
+                                        preserveSingleNewlines = message.role == "USER",
                                     )
                                 }
                             val hasFooter = message.status == "STOPPED" || message.error != null
@@ -1019,6 +1099,7 @@ private fun ChatReader(
                     HistoryScreen(
                         conversations = historyConversations,
                         deletingIds = deletingIds,
+                        failedDeleteId = chatState.failedDeleteId,
                         generating = chatState.generating,
                         unsaved = chatState.unsaved,
                         currentId = chatState.conversationId,
@@ -1661,7 +1742,7 @@ private fun ChatReader(
                     remember(answerIndices, unitRanges, renderUnits) {
                         buildAnswerUnitKeys(answerIndices, unitRanges, renderUnits)
                     }
-                val codeScrollStates = rememberCodeScrollStates(chatState.conversationId, renderUnits)
+                var pendingJumpBlock by remember { mutableStateOf<Int?>(null) }
                 var measuredAnswer by remember(
                     answerId,
                     chatState.generating,
@@ -1844,6 +1925,49 @@ private fun ChatReader(
                     remember(baseDensity, providerState.textSize) {
                         Density(baseDensity.density, baseDensity.fontScale * providerState.textSize.scale)
                     }
+                val readerContentMaxWidthPx =
+                    remember(baseDensity, metrics) {
+                        with(baseDensity) {
+                            (metrics.widthDp.dp - metrics.readerHorizontalDp * 2)
+                                .roundToPx()
+                                .coerceAtLeast(0)
+                        }
+                    }
+                val readerOutline =
+                    remember(historyBlocks, messageById, youLabel, answerLabel, jumpMenu, sectionMenu) {
+                        if (jumpMenu || sectionMenu) {
+                            com.nirowear.chat.buildReaderOutline(
+                                historyBlocks = historyBlocks,
+                                messageById = messageById,
+                                youLabel = youLabel,
+                                answerLabel = answerLabel,
+                            )
+                        } else {
+                            com.nirowear.chat.ReaderOutline(emptyList(), emptyList())
+                        }
+                    }
+                val dockFooterBottomDp =
+                    if (chatState.generating && !renderLab && !following && !chatState.unsaved) {
+                        metrics.footerBottomThreeIconsDp
+                    } else {
+                        metrics.footerBottomTwoIconsDp
+                    }
+                val dockedFooterReserveDp =
+                    (with(baseDensity) { footerHeight.toDp() } + dockFooterBottomDp).coerceAtLeast(56.dp)
+                LaunchedEffect(pendingJumpBlock, jumpMenu, sectionMenu, renderLab, noticeRowShown) {
+                    val targetBlock = pendingJumpBlock ?: return@LaunchedEffect
+                    if (jumpMenu || sectionMenu || renderLab) return@LaunchedEffect
+                    withFrameNanos {}
+                    jumpToReaderBlock(
+                        listState = listState,
+                        blockIndex = targetBlock,
+                        unitRanges = unitRanges,
+                        leadingItems = if (noticeRowShown) 1 else 0,
+                        animate = true,
+                    )
+                    saveReaderPosition()
+                    pendingJumpBlock = null
+                }
                 val copyToClipboard: (String) -> Unit = { value ->
                     val clipboard =
                         screenContext.getSystemService(
@@ -1867,24 +1991,6 @@ private fun ChatReader(
                         metrics.headerHeightDp
                     }
                 val headerStreamingDot = chatState.generating && !chatState.unsaved && !renderLab
-                val headerDotAlpha =
-                    if (headerStreamingDot) {
-                        val transition = rememberInfiniteTransition(label = "headerStreaming")
-                        val animated by
-                            transition.animateFloat(
-                                initialValue = 0.35f,
-                                targetValue = 1.0f,
-                                animationSpec =
-                                    infiniteRepeatable(
-                                        animation = tween(700),
-                                        repeatMode = RepeatMode.Reverse,
-                                    ),
-                                label = "headerDotAlpha",
-                            )
-                        animated
-                    } else {
-                        0f
-                    }
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
@@ -1920,13 +2026,7 @@ private fun ChatReader(
                         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
                     ) {
                         if (headerStreamingDot) {
-                            Box(
-                                Modifier
-                                    .size(6.dp)
-                                    .alpha(headerDotAlpha)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
+                            HeaderStreamingDot(MaterialTheme.colorScheme.primary)
                         }
                         Text(
                             if (renderLab) {
@@ -2022,17 +2122,14 @@ private fun ChatReader(
                                 if (isMenuOrJump) {
                                     metrics.listVerticalDp + if (metrics.isRound) 44.dp else 0.dp
                                 } else {
-                                    with(baseDensity) { footerHeight.toDp() } + 8.dp
+                                    dockedFooterReserveDp + 8.dp
                                 },
                         ),
                     verticalArrangement = if (isMenuOrJump) Arrangement.spacedBy(4.dp) else Arrangement.Top,
                 ) {
                     if (jumpMenu) {
                         jumpMenuItems(
-                            historyBlocks = historyBlocks,
-                            messageById = messageById,
-                            youLabel = youLabel,
-                            answerLabel = answerLabel,
+                            outline = readerOutline,
                             onBack = { jumpMenu = false },
                             onJumpToBlock = { blockIndex ->
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2040,16 +2137,7 @@ private fun ChatReader(
                                 sectionMenu = false
                                 following = false
                                 followNewConversation = false
-                                menuScope.launch {
-                                    jumpToReaderBlock(
-                                        listState = listState,
-                                        blockIndex = blockIndex,
-                                        unitRanges = unitRanges,
-                                        leadingItems = if (noticeRowShown) 1 else 0,
-                                        animate = true,
-                                    )
-                                    saveReaderPosition()
-                                }
+                                pendingJumpBlock = blockIndex
                             },
                         )
                     } else if (sectionMenu) {
@@ -2100,8 +2188,20 @@ private fun ChatReader(
                             },
                             onCycleVoiceLanguage = {
                                 val next = providerState.voiceLanguagePref.next()
+                                val settingsFailed = errorResources.getString(R.string.failure_settings_unavailable)
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                chat.setVoiceLanguagePref(next)
+                                menuScope.launch {
+                                    runCatching {
+                                        (screenContext.applicationContext as NiroApplication)
+                                            .settings
+                                            .setVoiceLanguagePref(next)
+                                    }.onSuccess {
+                                        if (notice == settingsFailed) notice = ""
+                                    }.onFailure { error ->
+                                        if (error is CancellationException) throw error
+                                        notice = settingsFailed
+                                    }
+                                }
                             },
                             onToggleMathKeyboard = {
                                 val next = !providerState.mathKeyboardEnabled
@@ -2303,7 +2403,7 @@ private fun ChatReader(
                                                 RenderUnitView(
                                                     unit,
                                                     readerTextMeasurer,
-                                                    codeScrollStates = codeScrollStates,
+                                                    contentMaxWidthPx = readerContentMaxWidthPx,
                                                 )
                                             }
                                         }
@@ -2318,7 +2418,11 @@ private fun ChatReader(
                                 Column(Modifier.fillMaxWidth()) {
                                     if (topGap > 0.dp) Spacer(Modifier.height(topGap))
                                     CompositionLocalProvider(LocalDensity provides readerDensity) {
-                                        DocumentBlock(block, readerTextMeasurer)
+                                        DocumentBlock(
+                                            block,
+                                            readerTextMeasurer,
+                                            contentMaxWidthPx = readerContentMaxWidthPx,
+                                        )
                                     }
                                 }
                             }
@@ -2518,41 +2622,15 @@ private fun ChatReader(
                                                         chatState.rawMarkdown.isNullOrEmpty()
                                                 )
                                         )
-                                val pulseAlpha =
-                                    if (waitingFirstDelta || stoppingNow) {
-                                        val transition = rememberInfiniteTransition(label = "thinking")
-                                        val animated by
-                                            transition.animateFloat(
-                                                initialValue = 0.45f,
-                                                targetValue = 1.0f,
-                                                animationSpec =
-                                                    infiniteRepeatable(
-                                                        animation = tween(750),
-                                                        repeatMode = RepeatMode.Reverse,
-                                                    ),
-                                                label = "thinkingAlpha",
-                                            )
-                                        animated
-                                    } else {
-                                        1f
-                                    }
-                                Text(
-                                    when {
-                                        stoppingNow -> stoppingLabel
-                                        waitingFirstDelta -> thinkingLabel
-                                        chatState.generating -> streamingLabel
-                                        else -> stoppedPartial
-                                    },
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    // Polite, not assertive: this node carries STATE, not answer text.
-                                    modifier =
-                                        Modifier
-                                            .padding(top = 12.dp)
-                                            .alpha(pulseAlpha)
-                                            .semantics {
-                                                liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
-                                            },
+                                StreamingStatusRow(
+                                    pulsing = waitingFirstDelta || stoppingNow,
+                                    text =
+                                        when {
+                                            stoppingNow -> stoppingLabel
+                                            waitingFirstDelta -> thinkingLabel
+                                            chatState.generating -> streamingLabel
+                                            else -> stoppedPartial
+                                        },
                                 )
                             }
                         }
@@ -2571,24 +2649,14 @@ private fun ChatReader(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(
-                                with(baseDensity) { footerHeight.toDp() }.coerceAtLeast(56.dp) + 8.dp,
-                            ).background(BottomScrimBrush),
+                            .height(dockedFooterReserveDp + 8.dp)
+                            .background(BottomScrimBrush),
                     )
                     Column(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .semantics { traversalIndex = 2f }
-                            .onSizeChanged {
-                                footerHeight = it.height
-                            }.padding(
-                                bottom =
-                                    if (chatState.generating && !renderLab && !following && !chatState.unsaved) {
-                                        metrics.footerBottomThreeIconsDp
-                                    } else {
-                                        metrics.footerBottomTwoIconsDp
-                                    },
-                            ),
+                            .padding(bottom = dockFooterBottomDp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -2603,6 +2671,7 @@ private fun ChatReader(
                         val keyboardInputLabel = stringResource(R.string.chat_keyboard_input)
                         val voiceInputLabel = stringResource(R.string.chat_voice_input)
                         Row(
+                            modifier = Modifier.onSizeChanged { footerHeight = it.height },
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

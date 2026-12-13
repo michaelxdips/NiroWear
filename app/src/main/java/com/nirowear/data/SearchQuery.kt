@@ -85,16 +85,42 @@ private data class HitMatch(
     val length: Int,
 )
 
-private fun isClusterContinuation(cp: Int): Boolean {
-    if (cp < 0x0300) return false
-    return when (Character.getType(cp).toByte()) {
+private fun isClusterContinuation(
+    prevCp: Int,
+    nextCp: Int,
+): Boolean {
+    if (nextCp < 0x0300) return false
+    return when (Character.getType(nextCp).toByte()) {
         Character.NON_SPACING_MARK,
         Character.COMBINING_SPACING_MARK,
         Character.ENCLOSING_MARK,
         Character.FORMAT,
-        -> true
+        -> {
+            true
+        }
 
-        else -> cp in 0x1100..0x11FF || cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF
+        else -> {
+            when (nextCp) {
+                in 0x1160..0x11A7 -> {
+                    prevCp in 0x1100..0x115F
+                }
+
+                in 0x11A8..0x11FF -> {
+                    prevCp in 0x1160..0x11A7 ||
+                        (prevCp in 0xAC00..0xD7A3 && (prevCp - 0xAC00) % 28 == 0)
+                }
+
+                in 0xFE00..0xFE0F,
+                in 0xE0100..0xE01EF,
+                -> {
+                    true
+                }
+
+                else -> {
+                    false
+                }
+            }
+        }
     }
 }
 
@@ -111,12 +137,13 @@ private fun normalizeWithIndexMap(text: String): NfcTextMap {
     var i = 0
     while (i < text.length) {
         val clusterStart = i
-        val firstCp = Character.codePointAt(text, i)
-        i += Character.charCount(firstCp)
+        var prevCp = Character.codePointAt(text, i)
+        i += Character.charCount(prevCp)
         while (i < text.length) {
             val nextCp = Character.codePointAt(text, i)
-            if (!isClusterContinuation(nextCp)) break
+            if (!isClusterContinuation(prevCp, nextCp)) break
             i += Character.charCount(nextCp)
+            prevCp = nextCp
         }
         val slice = text.substring(clusterStart, i)
         val nfcSlice = normalizeSearchNfc(slice)

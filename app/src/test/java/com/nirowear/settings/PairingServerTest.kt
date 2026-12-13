@@ -686,6 +686,7 @@ class PairingServerTest {
         pairing.use {
             val page = get(pairing.url).second
             assertTrue("Pairing page must expose compatible quick presets", page.contains("customPresets"))
+            assertTrue("Pairing page must map CREDENTIAL_REENTRY error text", page.contains("CREDENTIAL_REENTRY"))
 
             val hs = get(pairing.url + "handshake").second
             assertTrue("Handshake must serialize hasSavedKey", hs.contains("\"hasSavedKey\":true"))

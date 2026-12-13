@@ -199,7 +199,7 @@
     <string name="chat_math_env_cell">Next matrix cell</string>
     <string name="chat_math_env_row">New matrix row</string>
     <string name="chat_math_enter">New line</string>
-    <string name="chat_math_space_scrub_hint">Drag spacebar to move cursor</string>
+    <string name="chat_math_space_scrub_hint">Drag to move cursor, hold for new line</string>
     <string name="chat_math_macro_complete">Insert %1$s</string>
     <string name="chat_math_cat_picker_open">Category picker open</string>
     <string name="chat_math_cat_picker_closed">Category picker closed</string>

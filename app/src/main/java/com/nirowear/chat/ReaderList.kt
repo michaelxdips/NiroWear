@@ -113,36 +113,6 @@ internal fun BindRotaryScrollAccumulator(
     }
 }
 
-/**
- * Maintains shared horizontal [ScrollState] instances keyed by [RenderUnit.CodeChunk.blockKey]
- * across chunked code blocks so scrolling any chunk moves the entire code fence in lockstep.
- */
-@Composable
-internal fun rememberCodeScrollStates(
-    conversationId: String?,
-    renderUnits: List<RenderUnit>,
-): Map<String, ScrollState> {
-    val states = remember(conversationId) { HashMap<String, ScrollState>() }
-    val activeKeys =
-        remember(renderUnits) {
-            buildSet {
-                for (unit in renderUnits) {
-                    if (unit is RenderUnit.CodeChunk) add(unit.blockKey)
-                }
-            }
-        }
-    for (key in activeKeys) {
-        if (key !in states) {
-            states[key] = ScrollState(0)
-        }
-    }
-    if (states.size > activeKeys.size) {
-        states.keys.retainAll(activeKeys)
-    }
-    return states
-}
-
-/** True when [index] is a continuation chunk of the same code fence as [index] - 1. */
 internal fun isContinuedCodeChunk(
     units: List<RenderUnit>,
     index: Int,
@@ -196,6 +166,8 @@ internal data class ReaderOutline(
     val headings: List<HeadingJumpTarget>,
 )
 
+private val WHITESPACE_RUN = Regex("\\s+")
+
 /** Extracts turns and H1–H3 assistant headings from [historyBlocks] for "Jump to…". */
 internal fun buildReaderOutline(
     historyBlocks: List<Pair<Long, ContentBlock>>,
@@ -226,7 +198,7 @@ internal fun buildReaderOutline(
                     ?.rawContent
                     .orEmpty()
                     .trim()
-                    .replace(Regex("\\s+"), " ")
+                    .replace(WHITESPACE_RUN, " ")
                     .take(64)
             turns +=
                 TurnJumpTarget(
@@ -259,7 +231,7 @@ internal fun resolveBlockToUnitIndex(
     unitRanges: List<IntRange>,
     leadingItems: Int = 0,
 ): Int {
-    if (blockIndex <= 0) return 0
+    if (blockIndex < 0) return 0
     val unitIndex =
         unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.first
             ?: blockIndex

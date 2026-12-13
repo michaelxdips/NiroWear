@@ -364,7 +364,12 @@ internal fun computeAlphabetBoardMetrics(
             rowGapDp.value * 5f +
             extraBandHeightDp.value
     val ultraCompact = metrics.heightDp <= 185
-    val minKeyHeight = if (ultraCompact) 22 else 26
+    val minKeyHeight =
+        when {
+            ultraCompact -> 20
+            compact -> 23
+            else -> 26
+        }
     val keyHeightDp =
         floor(((metrics.heightDp.toFloat() - fixedHeight) / 3f).toDouble())
             .toInt()

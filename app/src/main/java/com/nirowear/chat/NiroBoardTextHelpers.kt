@@ -161,6 +161,7 @@ internal fun moveWordRight(value: TextFieldValue): TextFieldValue {
     val text = value.text
     val pos = value.selection.max.coerceIn(0, text.length)
     if (pos >= text.length) return TextFieldValue(text, TextRange(text.length))
+    val enclosing = MathPaletteEditor.findEditorSpan(text, pos)
     val bi = BreakIterator.getWordInstance()
     bi.setText(text)
     var prevEnd = pos
@@ -172,6 +173,9 @@ internal fun moveWordRight(value: TextFieldValue): TextFieldValue {
         target = next
     }
     val resolved = if (target == BreakIterator.DONE) text.length else target.coerceIn(0, text.length)
+    if (enclosing != null && resolved >= enclosing.outerEnd) {
+        return MathPaletteEditor.exitInlineTrailingSpace(text, enclosing, resolved)
+    }
     return TextFieldValue(text, TextRange(resolved))
 }
 
@@ -316,36 +320,48 @@ internal fun computePixelPreviewWindowIndexed(
         )
     }
 
-    var leftCount = 0
-    var rightCount = 0
-    var preferLeft = true
-    while (true) {
-        var grew = false
-        val firstLeft = preferLeft
-        for (attempt in 0..1) {
-            val tryLeft = if (attempt == 0) firstLeft else !firstLeft
-            if (tryLeft && leftCount < beforeTokens.size) {
-                val nextLeft = leftCount + 1
-                val needLeft = hasMoreBefore || nextLeft < beforeTokens.size
-                val needRight = hasMoreAfter || rightCount < afterTokens.size
-                if (fits(nextLeft, rightCount, needLeft, needRight)) {
-                    leftCount = nextLeft
-                    grew = true
-                    break
-                }
-            } else if (!tryLeft && rightCount < afterTokens.size) {
-                val nextRight = rightCount + 1
-                val needLeft = hasMoreBefore || leftCount < beforeTokens.size
-                val needRight = hasMoreAfter || nextRight < afterTokens.size
-                if (fits(leftCount, nextRight, needLeft, needRight)) {
-                    rightCount = nextRight
-                    grew = true
-                    break
-                }
-            }
+    fun splitBudget(total: Int): Pair<Int, Int> {
+        val t = total.coerceIn(0, beforeTokens.size + afterTokens.size)
+        val halfUp = (t + 1) / 2
+        val halfDown = t / 2
+        return when {
+            beforeTokens.size >= halfUp && afterTokens.size >= halfDown -> halfUp to halfDown
+            beforeTokens.size < halfUp -> beforeTokens.size to (t - beforeTokens.size).coerceAtMost(afterTokens.size)
+            else -> (t - afterTokens.size).coerceAtMost(beforeTokens.size) to afterTokens.size
         }
-        if (!grew) break
-        preferLeft = !preferLeft
+    }
+
+    fun budgetFits(total: Int): Boolean {
+        val (l, r) = splitBudget(total)
+        val needLeft = hasMoreBefore || l < beforeTokens.size
+        val needRight = hasMoreAfter || r < afterTokens.size
+        return fits(l, r, needLeft, needRight)
+    }
+
+    var lo = 0
+    var hi = beforeTokens.size + afterTokens.size
+    var bestTotal = 0
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (budgetFits(mid)) {
+            bestTotal = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    var (leftCount, rightCount) = splitBudget(bestTotal)
+    if (leftCount < beforeTokens.size) {
+        val nextLeft = leftCount + 1
+        val needLeft = hasMoreBefore || nextLeft < beforeTokens.size
+        val needRight = hasMoreAfter || rightCount < afterTokens.size
+        if (fits(nextLeft, rightCount, needLeft, needRight)) leftCount = nextLeft
+    }
+    if (rightCount < afterTokens.size) {
+        val nextRight = rightCount + 1
+        val needLeft = hasMoreBefore || leftCount < beforeTokens.size
+        val needRight = hasMoreAfter || nextRight < afterTokens.size
+        if (fits(leftCount, nextRight, needLeft, needRight)) rightCount = nextRight
     }
 
     val finalNeedLeft = hasMoreBefore || leftCount < beforeTokens.size

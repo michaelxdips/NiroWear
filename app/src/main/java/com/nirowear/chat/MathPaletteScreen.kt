@@ -258,7 +258,7 @@ internal fun MathPaletteScreen(
             activeLatex != null &&
             shownPreview != null &&
             macroMatch == null &&
-            metrics.heightDp >= 200
+            metrics.heightDp >= (if (hasEditTruncateWarning) 225 else 205)
     val alphaGapDp = if (metrics.compactChrome || metrics.heightDp < 230) 2.dp else 3.dp
     val alphaEditWarningHeightDp = 14.dp
     val alphaPreviewBadgeHeightDp = if (metrics.compactChrome || metrics.heightDp < 230) 16.dp else 18.dp
@@ -892,7 +892,7 @@ internal fun MathPaletteScreen(
                         moveCaretStep(delta, fromContinuousGesture = true, wordJump = false)
                     },
                     onRotaryScrubCaret = { delta ->
-                        moveCaretStep(delta, fromContinuousGesture = false, wordJump = false)
+                        moveCaretStep(delta, fromContinuousGesture = true, wordJump = false)
                     },
                     onScrubStart = ::beginDeferredPageSwitch,
                     onScrubEnd = ::settleDeferredPageSwitch,
@@ -1010,7 +1010,7 @@ internal fun MathPaletteScreen(
                                 }
                             }
                         }
-                        onRecordMru(key.id)
+                        MathPalette.canonicalMruId(key.id)?.let(onRecordMru)
                         shiftHolder.mode = NiroBoardController.nextShiftAfterEdit(usedShift)
                         shiftMode = shiftHolder.mode
                     },
@@ -1125,14 +1125,15 @@ internal fun MathPaletteScreen(
                         verticalArrangement = Arrangement.spacedBy(paletteMetrics.bandGapDp),
                     ) {
                         // Band 1: Mode/delimiter toggle + windowed cursor draft (or error notice) + Voice + Gboard fallback
+                        val showBand1Voice = onVoiceInput != null && metrics.widthDp > 219
                         val band1Horizontal =
-                            if (onVoiceInput != null) {
+                            if (showBand1Voice) {
                                 (topHorizontal - 5.dp).coerceAtLeast(22.dp)
                             } else {
                                 topHorizontal
                             }
                         val band1IconSize =
-                            if (onVoiceInput != null) {
+                            if (showBand1Voice) {
                                 (paletteMetrics.band1HeightDp - 2.dp).coerceAtLeast(22.dp)
                             } else {
                                 paletteMetrics.band1HeightDp
@@ -1142,7 +1143,7 @@ internal fun MathPaletteScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = band1Horizontal),
-                            horizontalArrangement = Arrangement.spacedBy(if (onVoiceInput != null) 2.5.dp else 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (showBand1Voice) 2.5.dp else 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             val toggleDesc = stringResource(R.string.chat_math_toggle_delim)
@@ -1178,6 +1179,7 @@ internal fun MathPaletteScreen(
                                             enabled = !isBusy,
                                             interactionSource = modeInteraction,
                                             indication = null,
+                                            hapticFeedbackEnabled = false,
                                             role = Role.Button,
                                             onClick = ::toggleMathModeTap,
                                             onLongClick = ::toggleMathModeLongPress,
@@ -1187,7 +1189,7 @@ internal fun MathPaletteScreen(
                                         }.padding(
                                             horizontal =
                                                 when {
-                                                    onVoiceInput != null -> 4.dp
+                                                    showBand1Voice -> 4.dp
                                                     metrics.compactChrome -> 6.dp
                                                     else -> 8.dp
                                                 },
@@ -1230,7 +1232,7 @@ internal fun MathPaletteScreen(
                                 rawDensity = density,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (onVoiceInput != null) {
+                            if (showBand1Voice) {
                                 VoiceInputButton(
                                     sizeDp = band1IconSize,
                                     enabled = !isBusy,
@@ -1771,6 +1773,7 @@ internal fun MathPaletteScreen(
                                             enabled = !isBusy,
                                             interactionSource = slotInteraction,
                                             indication = null,
+                                            hapticFeedbackEnabled = false,
                                             role = Role.Button,
                                             onClick = { jumpNextSlotOrEnvRow(longPress = false) },
                                             onLongClick = { jumpNextSlotOrEnvRow(longPress = true) },
@@ -1792,6 +1795,17 @@ internal fun MathPaletteScreen(
                                     maxLines = 1,
                                     modifier = Modifier.offset(y = opticalYOffsetDp("⇥")),
                                 )
+                                if (activeEnv == null) {
+                                    Text(
+                                        text = "↵",
+                                        style = centeredTextStyle(7.sp, FontWeight.Bold, Color(0xCC7EE6CC)),
+                                        maxLines = 1,
+                                        modifier =
+                                            Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(top = 1.dp, end = 4.dp),
+                                    )
+                                }
                             }
                             RepeatableUtilityKey(
                                 symbol = "⌫",

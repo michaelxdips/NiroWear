@@ -812,6 +812,14 @@ internal object MathSpanScanner {
         return if (depth == 0) endIdx else -1
     }
 
+    private fun skipTableBarBlock(
+        line: String,
+        beginEnd: Int,
+    ): Int? {
+        if (beginEnd !in 0..line.length) return null
+        return beginEnd
+    }
+
     internal fun isTableRow(line: String): Boolean {
         if (line.indexOf('|') < 0) return false
         val start = leadingSpaces(line)
@@ -837,6 +845,20 @@ internal object MathSpanScanner {
                         continue
                     }
                 }
+                if (line.startsWith("\\begin{", i) && isUnescapedAt(line, i)) {
+                    val bare = matchBareEnvOpener(line, i)
+                    if (bare != null) {
+                        val (closeEnd, depthAfter) = scanBareEnvLine(line, bare.first, 1, bare.second)
+                        i =
+                            if (closeEnd >= 0 && depthAfter == 0) {
+                                closeEnd
+                            } else {
+                                // Unclosed `\begin{env}` (e.g., multiline `\begin{array}{|c|c|}`) owns its line.
+                                line.length
+                            }
+                        continue
+                    }
+                }
                 if (isUnescapedAt(line, i) && (n == '|' || n == '$')) {
                     i += 2
                     continue
@@ -850,10 +872,20 @@ internal object MathSpanScanner {
                         continue
                     }
                 } else {
-                    val closeIdx = findInlineClosingSameLine(line, "$", i + 1, line.length)
-                    if (closeIdx >= 0) {
-                        i = closeIdx + 1
-                        continue
+                    val hasDigitOrSpace = i + 1 < line.length && !line[i + 1].isWhitespace()
+                    val closeIdx =
+                        if (hasDigitOrSpace) {
+                            findInlineClosingSameLine(line, "$", i + 1, line.length)
+                        } else {
+                            -1
+                        }
+                    if (closeIdx > i + 1) {
+                        val rawInner = line.substring(i + 1, closeIdx)
+                        val afterClose = closeIdx + 1 < line.length && line[closeIdx + 1].isDigit()
+                        if (!rawInner.last().isWhitespace() && !afterClose && !isCurrencyOpenSpan(rawInner)) {
+                            i = closeIdx + 1
+                            continue
+                        }
                     }
                 }
             }
