@@ -3,6 +3,16 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.5.2` signed artifact & Xiaomi Watch 2 upgrade (2026-12-13)
+
+- **Published signed release (`versionCode 28`, `versionName 0.5.2`, PR [`#172`](https://github.com/michaelxdips/NiroWear/pull/172), CI run [`49107854121`](https://github.com/michaelxdips/NiroWear/actions/runs/49107854121), release run [`49108698850`](https://github.com/michaelxdips/NiroWear/actions/runs/49108698850), `2026-12-13T12:26:41Z`)**:
+  - `app-release.apk`: **`4,911,481 B`**, SHA-256 `28E1A856DE1DB13D8DBDE8D3BD851F1ECD07E94CD60D81386A299397CD4B7A4D`, signed with `CN=NiroWear Release, OU=Android, O=NiroWear, L=Jakarta, C=ID`, non-debuggable.
+  - CI [`49107854121`](https://github.com/michaelxdips/NiroWear/actions/runs/49107854121): `jvm` (`7m5s`) + `instrumented` Wear OS 5 API 34 `466×466` (`7m55s`, including `UnicodeSearchTest`).
+- **Physical Xiaomi Watch 2 (`axolotlaxie`, API 34, `466×466 @ 320 dpi`) in-place `v0.4.2 -> v0.5.2` upgrade**:
+  - Preserved conversations & Keystore-bound API keys; uninstalled `com.nirowear.iconpreview` leaving only `package:com.nirowear` (`versionCode=28`, `versionName=0.5.2`, non-`DEBUGGABLE`, cert `107c07d8`).
+  - Cold start: `1158`, `677`, `738 ms` (median **`738 ms`**, `WaitTime` median **`745 ms`**); Warm `HOT`: `95`, `111`, `89 ms` (median **`95 ms`**, `WaitTime` median **`101 ms`**).
+  - Memory: idle **PSS `35,026 KB`**, **RSS `121,876 KB`**, **SwapPss `352 KB`**; Launch-window `gfxinfo`: `23` frames (`P50 25 ms`, `P90 105 ms`, `P95 450 ms`, `P99 500 ms`); `Thermal Status: 0`; **`0` `AndroidRuntime:E` / `FATAL EXCEPTION` / `SQLiteException`**.
+
 ## Release `v0.5.2` pre-tag host & API 34 emulator baseline (2026-12-13)
 
 - **Host release gate (`versionCode 28`, `versionName 0.5.2`, `app-release-unsigned.apk` = `4,899,197 B`)**:

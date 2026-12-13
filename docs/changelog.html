@@ -51,7 +51,7 @@
         <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
           Dark dial
         </button>
-        <a class="btn btn-primary header-install" href="index.html#install">Install v0.4.2</a>
+        <a class="btn btn-primary header-install" href="index.html#install">Install v0.5.2</a>
         <button
           id="menu-toggle"
           class="menu-toggle"
@@ -84,7 +84,7 @@
           <span class="section-kicker">Release Ledger</span>
           <h1 id="changelog-heading">Every NiroWear release, checksum, and measured change.</h1>
           <p>
-            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.1</code>.
+            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.2</code>.
           </p>
         </div>
 
@@ -104,7 +104,7 @@
             <button class="chip-btn" type="button" data-series="0.1" aria-pressed="false">0.1.x</button>
           </div>
 
-          <p id="release-count" class="tnum" aria-live="polite">Showing 18 of 18 recorded releases.</p>
+          <p id="release-count" class="tnum" aria-live="polite">Showing 19 of 19 recorded releases.</p>
         </div>
 
         <div id="release-empty" class="empty-state" hidden>
@@ -114,6 +114,24 @@
         </div>
 
         <div class="release-list">
+          <article class="release-card" data-release-item data-series-group="0.5">
+            <div class="release-meta">
+              <h2 class="release-version">0.5.2</h2>
+              <span class="release-date tnum">2026-12-13</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>28</dd></div>
+              <div><dt>Signed APK</dt><dd>4,911,481 B (<code>CN=NiroWear Release</code>)</dd></div>
+              <div><dt>SHA-256</dt><dd><code>28E1A856DE1DB13D8DBDE8D3BD851F1ECD07E94CD60D81386A299397CD4B7A4D</code></dd></div>
+              <div><dt>JVM Tests</dt><dd>448 tests / 62 suites (447 passed, 1 skipped)</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li><strong>NiroBoard Enter UX &amp; touch precision:</strong> Verified Spacebar long-press, <code>?123</code> <code>p_enter</code>, and Math <code>&rarrb;</code> newline entry points; fixed Row 3 <code>minimumTouchTargetSize</code> hit-stealing in <code>NiroBoardAlphabet</code>; added <code>preserveSingleNewlines = true</code> WYSIWYG parity to <code>DraftReviewOverlay</code> preview &amp; user messages.</li>
+              <li><strong>Math wrapping, search &amp; runtime polish:</strong> Subtracted <code>16 dp</code> horizontal padding in <code>MathContentInner</code> for math-aware line breaking before pan, decomposed large UI modules, fixed Hangul Jamo &amp; <code>i</code>/<code>k</code>/<code>s</code> Unicode search pre-filtering (added <code>UnicodeSearchTest</code> to CI <code>SMOKE</code>), moved streaming indicators/scrollbars to draw phases, and upgraded Compose BOM <code>2026.12.00</code> / Wear Material 3 <code>1.7.2</code>.</li>
+              <li><strong>Hardware verification:</strong> Signed CI run <a href="https://github.com/michaelxdips/NiroWear/actions/runs/49108698850">49108698850</a> &amp; PR #172 CI <a href="https://github.com/michaelxdips/NiroWear/actions/runs/49107854121">49107854121</a>; API 34 emulator 71/71; in-place upgrade on Xiaomi Watch 2 (<code>v0.4.2 &rarr; v0.5.2</code>: cold median <code>738 ms</code>, warm HOT median <code>95 ms</code>, PSS <code>35,026 KB</code>, Thermal <code>0</code>, <code>0 FATAL</code>).</li>
+            </ul>
+          </article>
+
           <article class="release-card" data-release-item data-series-group="0.5">
             <div class="release-meta">
               <h2 class="release-version">0.5.1</h2>
