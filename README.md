@@ -48,10 +48,10 @@ Assistant answers render as a scrollable document adaptive across circular (`384
 
 Needs Wear OS 3+ (minSdk 30), 32- or 64-bit ARM, and a provider key you own, typed on the watch or sent from a phone on the same Wi-Fi. No account, no relay, no server of ours.
 
-Latest signed release `0.5.2` (`versionCode 28`, `4,911,481 B`, SHA-256 `28E1A856DE1DB13D8DBDE8D3BD851F1ECD07E94CD60D81386A299397CD4B7A4D`, published `2026-12-13T12:26:41Z` via [`.github/workflows/release.yml`](https://github.com/michaelxdips/NiroWear/actions/runs/49108698850)):
+Latest signed release `0.5.3` (`versionCode 29`, `4,960,781 B`, SHA-256 `C7465C5538CBEE69E80A3878F370DE0C760590F6A67FD76437BA41A06ABDFFB0`, published `2026-12-13T14:23:33Z` via [`.github/workflows/release.yml`](https://github.com/michaelxdips/NiroWear/actions/runs/49120493728)):
 
 ```bash
-aapt2 dump badging app-release.apk | head -3    # versionCode=28, versionName=0.5.2 (signed by CN=NiroWear Release)
+aapt2 dump badging app-release.apk | head -3    # versionCode=29, versionName=0.5.3 (signed by CN=NiroWear Release)
 ```
 
 ## Capabilities

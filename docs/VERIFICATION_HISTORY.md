@@ -3,6 +3,15 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.5.3` signed artifact & CI verification (2026-12-13)
+
+- **Published signed release (`versionCode 29`, `versionName 0.5.3`, `main` commit `ec86863`, PR [`#174`](https://github.com/michaelxdips/NiroWear/pull/174), CI run [`49119580032`](https://github.com/michaelxdips/NiroWear/actions/runs/49119580032), release run [`49120493728`](https://github.com/michaelxdips/NiroWear/actions/runs/49120493728), `2026-12-13T14:23:33Z`)**:
+  - `app-release.apk`: **`4,960,781 B`**, SHA-256 `C7465C5538CBEE69E80A3878F370DE0C760590F6A67FD76437BA41A06ABDFFB0`, signed with `CN=NiroWear Release, OU=Android, O=NiroWear, L=Jakarta, C=ID`, non-debuggable (`versionCode=29`, `versionName=0.5.3`).
+  - PR [`#174`](https://github.com/michaelxdips/NiroWear/pull/174) CI [`49119580032`](https://github.com/michaelxdips/NiroWear/actions/runs/49119580032): `jvm` (`6m4s`) + `instrumented` Wear OS 5 API 34 `466×466` (`8m9s`, including `ChatDatabaseMigrationTest`, `NativeMathTest`, and `UnicodeSearchTest`).
+  - Release [`49120493728`](https://github.com/michaelxdips/NiroWear/actions/runs/49120493728): `build-and-sign` (`5m21s`) + `publish` (`10s`) at [`releases/tag/v0.5.3`](https://github.com/michaelxdips/NiroWear/releases/tag/v0.5.3).
+- **Physical Xiaomi Watch 2 (`axolotlaxie`) status after `v0.5.3` publish**:
+  - `adb mdns services` returned empty and `adb connect` to the watch timed out (`10060`), so the watch remains on signed `v0.5.2` (`versionCode 28`) awaiting Wireless Debugging wakeup for `adb install -r`.
+
 ## Release `v0.5.3` pre-tag host & API 34 emulator baseline (2026-12-13)
 
 - **Host release gate (`versionCode 29`, `versionName 0.5.3`, `app-release-unsigned.apk` = `4,948,501 B`)**:
