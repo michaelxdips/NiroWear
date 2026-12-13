@@ -231,6 +231,13 @@ jobs:
           done
           test "$BOOTED" = "1" || { echo "::error::emulator did not boot"; tail -50 /tmp/emulator.log; exit 1; }
           adb shell input keyevent KEYCODE_WAKEUP || true
+          adb shell svc wifi enable || true
+          adb shell cmd wifi connect-network AndroidWifi open || true
+          for i in $(seq 1 15); do
+            if adb shell ip -4 addr show wlan0 2>/dev/null | grep -q 'inet '; then break; fi
+            sleep 1
+          done
+          adb shell ip -4 addr show wlan0 || true
           adb shell wm size
           adb shell wm density
 
