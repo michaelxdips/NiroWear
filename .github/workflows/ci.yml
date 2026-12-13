@@ -257,6 +257,7 @@ jobs:
           SMOKE="$SMOKE,com.nirowear.chat.NiroBoardMainActivityComposeTest"
           SMOKE="$SMOKE,com.nirowear.renderer.RendererTapAndPanTest"
           SMOKE="$SMOKE,com.nirowear.renderer.LinkActionsTest"
+          SMOKE="$SMOKE,com.nirowear.data.UnicodeSearchTest"
           echo "smoke classes: $SMOKE"
           # The runner is driven directly instead of through the AGP connected task: that task
           # re-serialises the class filter and the runner arrived holding only the first class
