@@ -51,7 +51,7 @@
         <button id="theme-toggle" class="theme-toggle" type="button" aria-pressed="false">
           Dark dial
         </button>
-        <a class="btn btn-primary header-install" href="index.html#install">Install v0.5.2</a>
+        <a class="btn btn-primary header-install" href="index.html#install">Install v0.5.3</a>
         <button
           id="menu-toggle"
           class="menu-toggle"
@@ -84,7 +84,7 @@
           <span class="section-kicker">Release Ledger</span>
           <h1 id="changelog-heading">Every NiroWear release, checksum, and measured change.</h1>
           <p>
-            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.2</code>.
+            Synced directly from <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/CHANGELOG.md">CHANGELOG.md</a> and published tags through <code>v0.5.3</code>.
           </p>
         </div>
 
@@ -103,16 +103,34 @@
             <button class="chip-btn" type="button" data-series="0.1" aria-pressed="false">0.1.x</button>
           </div>
 
-          <p id="release-count" class="tnum" aria-live="polite">Showing 19 of 19 recorded releases.</p>
+          <p id="release-count" class="tnum" aria-live="polite">Showing 20 of 20 recorded releases.</p>
         </div>
 
         <div id="release-empty" class="empty-state" hidden>
           <h3>No recorded release matches your filter.</h3>
-          <p>No version entry matched that query in the current series filter. Clear your filter to inspect all releases from 0.5.2 through 0.1.0.</p>
+          <p>No version entry matched that query in the current series filter. Clear your filter to inspect all releases from 0.5.3 through 0.1.0.</p>
           <button id="release-reset" class="btn btn-primary" type="button">Reset filters</button>
         </div>
 
         <div class="release-list">
+          <article class="release-card" data-release-item data-series-group="0.5">
+            <div class="release-meta">
+              <h2 class="release-version">0.5.3</h2>
+              <span class="release-date tnum">2026-12-13</span>
+            </div>
+            <dl class="release-facts tnum">
+              <div><dt>versionCode</dt><dd>29</dd></div>
+              <div><dt>Signed APK</dt><dd>4,960,781 B (<code>CN=NiroWear Release</code>)</dd></div>
+              <div><dt>SHA-256</dt><dd><code>C7465C5538CBEE69E80A3878F370DE0C760590F6A67FD76437BA41A06ABDFFB0</code></dd></div>
+              <div><dt>JVM Tests</dt><dd>452 tests / 63 suites (451 passed, 1 skipped)</dd></div>
+            </dl>
+            <ul class="release-bullets">
+              <li><strong>Runtime, Compose 2026.12 migration &amp; JIT headroom:</strong> Extracted <code>ChatComposerScreen</code> &amp; <code>ChatReaderContent</code> out of <code>ChatReader</code> (<code>0</code> <code>ChatReader</code> ART JIT limit warnings), migrated all 4 <code>BasicTextField</code> sites to <code>BasicTextField(TextFieldState)</code> / <code>OutputTransformation</code> &amp; non-saveable <code>BasicSecureTextField</code> (<strong>0</strong> Kotlin compiler warnings across main/test/androidTest), fixed <code>ChatViewModel</code> delete/generation race, moved <code>pairingAcceptJob</code> assignment to Main, and polished accessibility semantics &amp; bounded reader outline prefix.</li>
+              <li><strong>Math insets, NiroBoard edge cases &amp; CI hygiene:</strong> Subtracted nested container insets in <code>DocumentBlock</code> (<code>ListEntry</code>, <code>Quote</code>, <code>TableRowCard</code>), raised <code>CompactLinkChips</code> height (&ge; <code>36 dp</code>), moved newline insertion at math <code>span.innerStart</code> before <code>span.outerStart</code>, purged ~480 unused imports, guarded all 51 <code>UiAutomation.clearCache()</code> calls (<code>SDK_INT &gt;= 34</code>), fixed <code>ComposerImeCommitTest</code> JSON, added Play Services notices &amp; <code>--current</code> license verification, and added <code>ChatDatabaseMigrationTest</code> &amp; <code>NativeMathTest</code> to CI <code>SMOKE</code>.</li>
+              <li><strong>Verification &amp; Release:</strong> Published signed <a href="https://github.com/michaelxdips/NiroWear/releases/tag/v0.5.3">GitHub Release v0.5.3</a> via run <a href="https://github.com/michaelxdips/NiroWear/actions/runs/49120493728">49120493728</a> (<code>2026-12-13T14:23:33Z</code>); PR #174 CI <a href="https://github.com/michaelxdips/NiroWear/actions/runs/49119580032">49119580032</a> green (<code>jvm</code> <code>6m4s</code>, <code>instrumented</code> <code>8m9s</code>); API 34 emulator <code>77/77</code> passed.</li>
+            </ul>
+          </article>
+
           <article class="release-card" data-release-item data-series-group="0.5">
             <div class="release-meta">
               <h2 class="release-version">0.5.2</h2>
