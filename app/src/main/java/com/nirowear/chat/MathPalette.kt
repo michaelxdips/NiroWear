@@ -744,6 +744,27 @@ internal object MathPalette {
         }
     }
 
+    private val alphaMathMruAliases: Map<String, String> =
+        mapOf(
+            "alpha_math_sup" to "sec_caret_wrap",
+            "alpha_math_sub" to "sec_sub_wrap",
+            "alpha_math_star" to "star",
+            "alpha_math_slash" to "slash",
+            "alpha_math_pipe" to "pipe",
+            "alpha_math_eq" to "equals",
+            "alpha_math_to" to "to",
+            "alpha_math_lbrace" to "lbrace",
+            "alpha_math_rbrace" to "rbrace",
+            "alpha_math_in" to "in",
+            "alpha_math_varepsilon" to "varepsilon",
+        )
+
+    fun canonicalMruId(id: String): String? {
+        val trimmed = id.trim()
+        val mapped = alphaMathMruAliases[trimmed] ?: trimmed
+        return if (keysById.containsKey(mapped)) mapped else null
+    }
+
     fun findKeyById(id: String): MathKey? = keysById[id]
 }
 
@@ -1266,7 +1287,7 @@ internal object MathPaletteEditor {
         return bodyLineStart to closingLineStart
     }
 
-    private fun findEditorSpan(
+    internal fun findEditorSpan(
         text: String,
         caret: Int,
     ): MathSpan? {
@@ -2199,19 +2220,39 @@ internal object MathPaletteEditor {
         val end = selection.max.coerceIn(start, text.length)
         val span = findEditorSpan(text, start)
         if (span != null &&
-            activeMathEnv(text, TextRange(start)) != null &&
-            (span.kind == MathDelimKind.INLINE_DOLLAR || span.kind == MathDelimKind.PAREN)
+            (span.kind == MathDelimKind.INLINE_DOLLAR || span.kind == MathDelimKind.PAREN) &&
+            start >= span.innerStart &&
+            end <= span.innerEnd
         ) {
-            // Inline `$...$` / `\(...\)` cannot span newlines; promote to display delimiters so the env stays valid.
-            val openReplacement = "$$"
-            val closeReplacement = "$$"
-            val prefixBeforeSpan = text.substring(0, span.outerStart)
-            val innerBefore = text.substring(span.innerStart, start)
-            val innerAfter = text.substring(end, span.innerEnd)
-            val suffixAfterSpan = text.substring(span.outerEnd)
-            val updated = "$prefixBeforeSpan$openReplacement$innerBefore\n$innerAfter$closeReplacement$suffixAfterSpan"
-            val caretOffset = prefixBeforeSpan.length + openReplacement.length + innerBefore.length + 1
-            return TextFieldValue(updated, TextRange(caretOffset))
+            if (start == end &&
+                start == span.innerEnd &&
+                span.outerEnd <= text.length &&
+                activeMathEnv(text, TextRange(start)) == null
+            ) {
+                val updated = text.take(span.outerEnd) + "\n" + text.substring(span.outerEnd)
+                return TextFieldValue(updated, TextRange(span.outerEnd + 1))
+            }
+            if (activeMathEnv(text, TextRange(start)) != null || start > span.innerStart) {
+                // Inline `$...$` / `\(...\)` cannot span newlines; promote to display delimiters so the env stays valid.
+                val openReplacement = "$$"
+                val closeReplacement = "$$"
+                val prefixBeforeSpan = text.substring(0, span.outerStart)
+                val innerBefore = text.substring(span.innerStart, start)
+                val innerAfter = text.substring(end, span.innerEnd)
+                val suffixAfterSpan = text.substring(span.outerEnd)
+                val updated =
+                    buildString {
+                        append(prefixBeforeSpan)
+                        append(openReplacement)
+                        append(innerBefore)
+                        append('\n')
+                        append(innerAfter)
+                        append(closeReplacement)
+                        append(suffixAfterSpan)
+                    }
+                val caretOffset = prefixBeforeSpan.length + openReplacement.length + innerBefore.length + 1
+                return TextFieldValue(updated, TextRange(caretOffset))
+            }
         }
         val updated = text.take(start) + "\n" + text.substring(end)
         return TextFieldValue(updated, TextRange(start + 1))

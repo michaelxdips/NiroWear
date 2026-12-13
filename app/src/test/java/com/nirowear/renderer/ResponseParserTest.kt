@@ -167,4 +167,44 @@ class ResponseParserTest {
         assertTrue(math.complete)
         assertEquals("E = mc^2", math.source)
     }
+
+    @Test fun tableMathBarsEscapedTildesTaskListsAndUserNewlinesWork() {
+        val mathTable =
+            ResponseParser
+                .parse("| Expr | Norm |\n|---|---|\n| \$|x|\$ | \\(\\|v\\|\\) |\n")
+                .single() as ContentBlock.Table
+        assertEquals(2, mathTable.headers.size)
+        val row = mathTable.rows.single()
+        assertEquals(2, row.size)
+        assertTrue(row[0].any { it.math && it.text == "|x|" })
+        assertTrue(row[1].any { it.math && it.text == "\\|v\\|" })
+
+        val escapedPipeTable =
+            ResponseParser
+                .parse("| A | B |\n|---|---|\n| foo \\| bar | baz |\n")
+                .single() as ContentBlock.Table
+        assertEquals(
+            listOf("foo | bar", "baz"),
+            escapedPipeTable.rows.single().map { it.joinToString("") { s -> s.text }.trim() },
+        )
+
+        val escapedTilde = ResponseParser.parse("\\~~not struck~~").single() as ContentBlock.Paragraph
+        assertTrue(escapedTilde.content.none { it.strikethrough })
+        assertEquals("~~not struck~~", escapedTilde.content.joinToString("") { it.text })
+
+        val taskItem = ResponseParser.parse("- [ ] *done*\n- [x] ~~old~~").filterIsInstance<ContentBlock.ListEntry>()
+        assertEquals(2, taskItem.size)
+        assertEquals("☐", taskItem[0].marker)
+        assertTrue(taskItem[0].content.any { it.italic && it.text == "done" })
+        assertEquals("☑", taskItem[1].marker)
+        assertTrue(taskItem[1].content.any { it.strikethrough && it.text == "old" })
+
+        val userPara =
+            ResponseParser.parse("line1\nline2", preserveSingleNewlines = true).single() as ContentBlock.Paragraph
+        assertEquals("line1\nline2", userPara.content.joinToString("") { it.text })
+        val assistantPara = ResponseParser.parse("line1\nline2").single() as ContentBlock.Paragraph
+        assertEquals("line1 line2", assistantPara.content.joinToString("") { it.text })
+
+        assertNotEquals(InlineContent("x"), InlineContent("x", strikethrough = true))
+    }
 }

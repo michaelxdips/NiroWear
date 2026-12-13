@@ -1,6 +1,7 @@
 package com.nirowear.data
 
 import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -96,16 +97,14 @@ data class SearchHit(
 )
 
 /**
- * ASCII case-insensitive substring search over stored message text.
+ * Case-insensitive substring search over stored message bodies and conversation titles.
  *
- * "ASCII" is the honest bound: SQLite's LIKE folds case only for ASCII, so `café` does not match
- * `Café`. Folding in Kotlin would need a normalised column and a migration; not worth it for search
- * on a watch.
- *
- * Every term must appear somewhere in the message (implicit AND), which is what a person means by
- * typing two words. `%`, `_` and the escape character in the input are escaped, so a query for
- * "100%" is a literal match and not a wildcard. Returns empty rather than throwing: a search box must
- * never crash its screen.
+ * Pure-ASCII queries stay entirely inside SQLite's ASCII `LIKE` path (single bounded query). When
+ * any search term contains non-ASCII Unicode (accents, Greek, Cyrillic, CJK), pure-ASCII terms
+ * pre-filter candidates in SQLite while Kotlin evaluates NFC-normalized Unicode case-insensitive
+ * matching across bounded 8192-char SQLite `substr(...)` windows so Android's 2 MB `CursorWindow`
+ * limit is never exceeded and no schema migration or FTS virtual table is needed. Returns empty
+ * rather than throwing: a search box must never crash its screen.
  */
 fun ChatDatabase.searchMessages(
     input: String,
@@ -113,29 +112,56 @@ fun ChatDatabase.searchMessages(
     cancellationSignal: CancellationSignal? = null,
 ): List<SearchHit> = searchMessagesChecked(input, limit, cancellationSignal).getOrElse { emptyList() }
 
+private const val SEARCH_CELL_CHAR_LIMIT = 8192
+
+private fun ChatDatabase.rawSearchQuery(
+    query: SimpleSQLiteQuery,
+    cancellationSignal: CancellationSignal?,
+) = if (cancellationSignal != null) {
+    openHelper.readableDatabase.query(query, cancellationSignal)
+} else {
+    openHelper.readableDatabase.query(query)
+}
+
 /**
  * Checked variant of [searchMessages] that returns [Result.failure] on SQLite / I/O errors
  * instead of masking them as empty results. Matches across both message bodies and conversation
- * titles.
+ * titles, including Unicode case-insensitive queries when any term contains non-ASCII text.
  */
 fun ChatDatabase.searchMessagesChecked(
     input: String,
     limit: Int = 40,
     cancellationSignal: CancellationSignal? = null,
 ): Result<List<SearchHit>> {
+    if (limit <= 0) return Result.success(emptyList())
     val terms = likeTerms(input)
     if (terms.isEmpty()) return Result.success(emptyList())
     val plainTerms = unescapeLikeTerms(terms)
+    return if (hasNonAsciiTerm(plainTerms)) {
+        searchMessagesUnicodeChecked(terms, plainTerms, limit, cancellationSignal)
+    } else {
+        searchMessagesAsciiChecked(terms, plainTerms, limit, cancellationSignal)
+    }
+}
+
+private fun ChatDatabase.searchMessagesAsciiChecked(
+    terms: List<String>,
+    plainTerms: List<String>,
+    limit: Int,
+    cancellationSignal: CancellationSignal?,
+): Result<List<SearchHit>> {
     val anchorTerm = plainTerms.firstOrNull().orEmpty()
     val where = terms.joinToString(" AND ") { "(m.rawContent LIKE ? ESCAPE '\\' OR c.title LIKE ? ESCAPE '\\')" }
     // Bound each cell in SQLite before crossing Android's 2 MB CursorWindow so a single >2 MB row
     // cannot throw SQLiteBlobTooBigException and wipe all matching search results.
     val sql =
         "SELECT m.id, m.conversationId, m.role, " +
-            "CASE WHEN length(m.rawContent) <= 8192 THEN m.rawContent " +
+            "CASE WHEN length(m.rawContent) <= $SEARCH_CELL_CHAR_LIMIT THEN m.rawContent " +
             "ELSE substr(m.rawContent, max(1, instr(lower(m.rawContent), lower(?)) - 200), 600) END, " +
-            "CASE WHEN length(m.rawContent) > 8192 AND instr(lower(m.rawContent), lower(?)) > 201 THEN 1 ELSE 0 END, " +
-            "c.title, c.updatedAt " +
+            "CASE WHEN length(m.rawContent) > $SEARCH_CELL_CHAR_LIMIT " +
+            "AND instr(lower(m.rawContent), lower(?)) > 201 THEN 1 ELSE 0 END, " +
+            "CASE WHEN length(c.title) <= 2048 THEN c.title ELSE substr(c.title, 1, 2048) END, " +
+            "c.updatedAt " +
             "FROM messages m " +
             "JOIN conversations c ON m.conversationId = c.id " +
             "WHERE $where ORDER BY m.id DESC LIMIT ?"
@@ -151,17 +177,10 @@ fun ChatDatabase.searchMessagesChecked(
         }.toTypedArray()
     return try {
         val hits =
-            run {
-                val query = SimpleSQLiteQuery(sql, bindArgs)
-                if (cancellationSignal != null) {
-                    openHelper.readableDatabase.query(query, cancellationSignal)
-                } else {
-                    openHelper.readableDatabase.query(query)
-                }
-            }.use { cursor ->
+            rawSearchQuery(SimpleSQLiteQuery(sql, bindArgs), cancellationSignal).use { cursor ->
                 val list = mutableListOf<SearchHit>()
                 while (cursor.moveToNext()) {
-                    val snippet = extractSearchSnippetPlain(cursor.getString(3), plainTerms)
+                    val snippet = extractSearchSnippetPlain(cursor.getString(3).orEmpty(), plainTerms)
                     val leadingTruncated = cursor.getInt(4) == 1 && !snippet.startsWith("…")
                     list +=
                         SearchHit(
@@ -177,6 +196,157 @@ fun ChatDatabase.searchMessagesChecked(
             }
         Result.success(hits)
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: OperationCanceledException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+}
+
+private fun isAsciiCaseFoldSafe(ch: Char): Boolean {
+    if (ch.code >= 128) return false
+    val lower = ch.lowercaseChar()
+    // Exclude i/k/s because Kotlin Unicode ignoreCase folds them with Turkish İ/ı, Kelvin K, and ſ.
+    return lower != 'i' && lower != 'k' && lower != 's'
+}
+
+private fun ChatDatabase.searchMessagesUnicodeChecked(
+    escapedTerms: List<String>,
+    plainTerms: List<String>,
+    limit: Int,
+    cancellationSignal: CancellationSignal?,
+): Result<List<SearchHit>> {
+    val nfcTerms = plainTerms.map(::normalizeSearchNfc).filter { it.isNotEmpty() }.distinct()
+    if (nfcTerms.isEmpty()) return Result.success(emptyList())
+    val asciiLikeTerms =
+        escapedTerms
+            .zip(plainTerms)
+            .filter { (_, plain) -> plain.isNotEmpty() && plain.all(::isAsciiCaseFoldSafe) }
+            .map { (escaped, _) -> escaped }
+    val whereClause =
+        if (asciiLikeTerms.isEmpty()) {
+            ""
+        } else {
+            "WHERE " +
+                asciiLikeTerms.joinToString(" AND ") {
+                    "(m.rawContent LIKE ? ESCAPE '\\' OR c.title LIKE ? ESCAPE '\\')"
+                } +
+                " "
+        }
+    val sql =
+        "SELECT m.id, m.conversationId, m.role, " +
+            "CASE WHEN length(m.rawContent) <= $SEARCH_CELL_CHAR_LIMIT THEN m.rawContent ELSE NULL END, " +
+            "length(m.rawContent), " +
+            "CASE WHEN length(c.title) <= 2048 THEN c.title ELSE substr(c.title, 1, 2048) END, " +
+            "c.updatedAt " +
+            "FROM messages m " +
+            "JOIN conversations c ON m.conversationId = c.id " +
+            whereClause +
+            "ORDER BY m.id DESC"
+    val bindArgs =
+        buildList<Any> {
+            for (term in asciiLikeTerms) {
+                add("%$term%")
+                add("%$term%")
+            }
+        }.toTypedArray()
+    val maxTermLen = nfcTerms.maxOf { it.length }
+    val chunkOverlap = (maxTermLen * 3).coerceIn(64, 1024)
+    val chunkStep = (SEARCH_CELL_CHAR_LIMIT - chunkOverlap).coerceAtLeast(1024)
+    return try {
+        val hits = mutableListOf<SearchHit>()
+        rawSearchQuery(SimpleSQLiteQuery(sql, bindArgs), cancellationSignal).use { cursor ->
+            while (cursor.moveToNext() && hits.size < limit) {
+                cancellationSignal?.throwIfCanceled()
+                val messageId = cursor.getLong(0)
+                val conversationId = cursor.getString(1)
+                val role = cursor.getString(2)
+                val smallBody = cursor.getString(3)
+                val bodyLen = cursor.getLong(4)
+                val title = cursor.getString(5).orEmpty()
+                val updatedAt = cursor.getLong(6)
+                val normalizedTitle = normalizeSearchNfc(title)
+
+                if (smallBody != null) {
+                    val normalizedBody = normalizeSearchNfc(smallBody)
+                    val allMatched =
+                        nfcTerms.all { term ->
+                            normalizedBody.indexOf(term, ignoreCase = true) >= 0 ||
+                                normalizedTitle.indexOf(term, ignoreCase = true) >= 0
+                        }
+                    if (allMatched) {
+                        val snippet = extractSearchSnippetPlain(smallBody, nfcTerms)
+                        hits += SearchHit(messageId, conversationId, role, snippet, title, updatedAt)
+                    }
+                } else {
+                    val matched =
+                        BooleanArray(nfcTerms.size) { idx ->
+                            normalizedTitle.indexOf(nfcTerms[idx], ignoreCase = true) >= 0
+                        }
+                    var remaining = matched.count { !it }
+                    var firstChunk = ""
+                    var snippetChunk: String? = null
+                    var snippetOffset = 1L
+                    var offset = 1L
+                    while (offset <= bodyLen && (remaining > 0 || (offset == 1L && snippetChunk == null))) {
+                        cancellationSignal?.throwIfCanceled()
+                        val chunkSql =
+                            "SELECT substr(rawContent, ?, ?) FROM messages WHERE id = ?"
+                        val chunkArgs =
+                            arrayOf<Any>(
+                                offset.toString(),
+                                SEARCH_CELL_CHAR_LIMIT.toString(),
+                                messageId.toString(),
+                            )
+                        val chunk =
+                            rawSearchQuery(SimpleSQLiteQuery(chunkSql, chunkArgs), cancellationSignal).use { cc ->
+                                if (cc.moveToFirst()) cc.getString(0).orEmpty() else ""
+                            }
+                        if (chunk.isEmpty()) break
+                        if (offset == 1L) firstChunk = chunk
+                        val normalizedChunk = normalizeSearchNfc(chunk)
+                        var chunkMatchedAny = false
+                        for (i in nfcTerms.indices) {
+                            if (normalizedChunk.indexOf(nfcTerms[i], ignoreCase = true) >= 0) {
+                                chunkMatchedAny = true
+                                if (!matched[i]) {
+                                    matched[i] = true
+                                    remaining--
+                                }
+                            }
+                        }
+                        if (snippetChunk == null && chunkMatchedAny) {
+                            snippetChunk = chunk
+                            snippetOffset = offset
+                        }
+                        if (remaining == 0 && (snippetChunk != null || offset == 1L)) break
+                        offset += chunkStep
+                    }
+                    if (remaining == 0) {
+                        val sourceForSnippet = snippetChunk ?: firstChunk
+                        val rawSnippet = extractSearchSnippetPlain(sourceForSnippet, nfcTerms)
+                        val leadingTruncated =
+                            snippetOffset > 1L &&
+                                rawSnippet.isNotEmpty() &&
+                                !rawSnippet.startsWith("…")
+                        hits +=
+                            SearchHit(
+                                messageId = messageId,
+                                conversationId = conversationId,
+                                role = role,
+                                rawContent = if (leadingTruncated) "…$rawSnippet" else rawSnippet,
+                                conversationTitle = title,
+                                updatedAt = updatedAt,
+                            )
+                    }
+                }
+            }
+        }
+        Result.success(hits)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: OperationCanceledException) {
         throw e
     } catch (e: Throwable) {
         Result.failure(e)

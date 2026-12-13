@@ -115,6 +115,15 @@ object NativeMathRenderer : MathRenderer {
         return synchronized(cache) { (cache[key] as? CacheEntry.Hit)?.drawable }
     }
 
+    override fun isCachedMiss(
+        source: String,
+        textSizePx: Float,
+        maxWidthPx: Int,
+    ): Boolean {
+        val key = MathCacheKey(source, textSizePx, quantizeMaxWidth(maxWidthPx))
+        return synchronized(cache) { cache[key] === CacheEntry.Miss }
+    }
+
     private fun cachedEntry(
         targetCache: MutableMap<MathCacheKey, CacheEntry>,
         key: MathCacheKey,
@@ -600,6 +609,7 @@ internal object MathLineBreaker {
         setOf(
             "left",
             "right",
+            "not",
             "big",
             "Big",
             "bigg",
@@ -777,13 +787,34 @@ internal object MathLineBreaker {
         val hasTopLevelAmpersand: Boolean,
     )
 
+    private fun consumeLeftRightDelimiter(
+        s: String,
+        start: Int,
+    ): Int {
+        var i = start
+        val n = s.length
+        while (i < n && s[i].isWhitespace()) i++
+        if (i >= n) return n
+        if (s[i] == '\\' && i + 1 < n) {
+            if (s[i + 1] in 'a'..'z' || s[i + 1] in 'A'..'Z') {
+                var end = i + 2
+                while (end < n && (s[end] in 'a'..'z' || s[end] in 'A'..'Z')) end++
+                return end
+            }
+            return i + 2
+        }
+        return i + 1
+    }
+
     private fun scanBreakPoints(s: String): ScanResult {
         val breaks = mutableListOf<BreakPoint>()
         var hasTopLevelAmpersand = false
         var braceDepth = 0
         var leftRightDepth = 0
+        var parenDepth = 0
         var envDepth = 0
         var expectingTerm = true
+        var pendingNotIdx = -1
         var i = 0
         val n = s.length
 
@@ -792,6 +823,7 @@ internal object MathLineBreaker {
             if (ch == '\\' && i + 1 < n) {
                 if (s[i + 1] !in 'a'..'z' && s[i + 1] !in 'A'..'Z') {
                     // Escaped symbol like \{, \}, \&, \,
+                    pendingNotIdx = -1
                     if (s[i + 1] !in charArrayOf(',', ';', ':', '!')) {
                         expectingTerm = false
                     }
@@ -803,20 +835,23 @@ internal object MathLineBreaker {
                 val cmd = s.substring(i + 1, end)
                 when (cmd) {
                     "left" -> {
+                        pendingNotIdx = -1
                         leftRightDepth++
                         expectingTerm = true
-                        i = end
+                        i = consumeLeftRightDelimiter(s, end)
                         continue
                     }
 
                     "right" -> {
+                        pendingNotIdx = -1
                         leftRightDepth = (leftRightDepth - 1).coerceAtLeast(0)
                         expectingTerm = false
-                        i = end
+                        i = consumeLeftRightDelimiter(s, end)
                         continue
                     }
 
                     "begin" -> {
+                        pendingNotIdx = -1
                         envDepth++
                         var ws = end
                         while (ws < n && s[ws].isWhitespace()) ws++
@@ -833,6 +868,7 @@ internal object MathLineBreaker {
                     }
 
                     "end" -> {
+                        pendingNotIdx = -1
                         envDepth = (envDepth - 1).coerceAtLeast(0)
                         var ws = end
                         while (ws < n && s[ws].isWhitespace()) ws++
@@ -849,18 +885,28 @@ internal object MathLineBreaker {
                     }
                 }
 
-                val atTopLevel = braceDepth == 0 && leftRightDepth == 0 && envDepth == 0
+                val atTopLevel = braceDepth == 0 && leftRightDepth == 0 && parenDepth == 0 && envDepth == 0
+                if (cmd == "not") {
+                    pendingNotIdx = if (atTopLevel) i else -1
+                    expectingTerm = true
+                    i = end
+                    continue
+                }
                 if (cmd in STRONG_CMD_BREAKS) {
                     if (atTopLevel) {
-                        breaks += BreakPoint(i, end, BreakKind.STRONG, breakBefore = true)
+                        val breakStart = if (pendingNotIdx >= 0) pendingNotIdx else i
+                        breaks += BreakPoint(breakStart, end, BreakKind.STRONG, breakBefore = true)
                     }
+                    pendingNotIdx = -1
                     expectingTerm = true
                 } else if (cmd in WEAK_CMD_BREAKS) {
+                    pendingNotIdx = -1
                     if (atTopLevel && !expectingTerm) {
                         breaks += BreakPoint(i, end, BreakKind.WEAK_OP, breakBefore = true)
                     }
                     expectingTerm = true
                 } else {
+                    pendingNotIdx = -1
                     if (cmd !in setOf("quad", "qquad", "hspace", "vspace", "big", "Big", "bigg", "Bigg")) {
                         expectingTerm = false
                     }
@@ -881,18 +927,22 @@ internal object MathLineBreaker {
                 continue
             }
 
+            val atTopLevel = braceDepth == 0 && leftRightDepth == 0 && parenDepth == 0 && envDepth == 0
             when (ch) {
                 '{' -> {
+                    pendingNotIdx = -1
                     braceDepth++
                     expectingTerm = true
                 }
 
                 '}' -> {
+                    pendingNotIdx = -1
                     braceDepth = (braceDepth - 1).coerceAtLeast(0)
                     expectingTerm = false
                 }
 
                 '&' -> {
+                    pendingNotIdx = -1
                     if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0) {
                         hasTopLevelAmpersand = true
                     }
@@ -900,16 +950,26 @@ internal object MathLineBreaker {
                 }
 
                 '(', '[' -> {
+                    pendingNotIdx = -1
+                    parenDepth++
                     expectingTerm = true
                 }
 
                 ')', ']' -> {
+                    pendingNotIdx = -1
+                    parenDepth = (parenDepth - 1).coerceAtLeast(0)
                     expectingTerm = false
                 }
 
+                '^', '_' -> {
+                    pendingNotIdx = -1
+                    expectingTerm = true
+                }
+
                 ':' -> {
+                    pendingNotIdx = -1
                     if (i + 1 < n && s[i + 1] == '=') {
-                        if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0) {
+                        if (atTopLevel) {
                             breaks += BreakPoint(i, i + 2, BreakKind.STRONG, breakBefore = true)
                         }
                         expectingTerm = true
@@ -921,38 +981,63 @@ internal object MathLineBreaker {
 
                 '=' -> {
                     if (i + 1 < n && s[i + 1] == ':') {
-                        if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0) {
+                        pendingNotIdx = -1
+                        if (atTopLevel) {
                             breaks += BreakPoint(i, i + 2, BreakKind.STRONG, breakBefore = true)
                         }
                         expectingTerm = true
                         i += 2
                         continue
                     }
-                    if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0) {
-                        breaks += BreakPoint(i, i + 1, BreakKind.STRONG, breakBefore = true)
+                    if (atTopLevel) {
+                        val breakStart = if (pendingNotIdx >= 0) pendingNotIdx else i
+                        breaks += BreakPoint(breakStart, i + 1, BreakKind.STRONG, breakBefore = true)
                     }
+                    pendingNotIdx = -1
                     expectingTerm = true
                 }
 
                 '<', '>' -> {
                     val tokenEnd = if (i + 1 < n && s[i + 1] == '=') i + 2 else i + 1
-                    if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0) {
-                        breaks += BreakPoint(i, tokenEnd, BreakKind.STRONG, breakBefore = true)
+                    if (atTopLevel) {
+                        val breakStart = if (pendingNotIdx >= 0) pendingNotIdx else i
+                        breaks += BreakPoint(breakStart, tokenEnd, BreakKind.STRONG, breakBefore = true)
                     }
+                    pendingNotIdx = -1
                     expectingTerm = true
                     i = tokenEnd
                     continue
                 }
 
-                '+', '-' -> {
-                    if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0 && !expectingTerm) {
+                '≤', '≥', '≠', '≈', '→', '⇒', '⇔', '≡', '∈', '∉', '⊂', '⊃', '⊆', '⊇' -> {
+                    if (atTopLevel) {
+                        val breakStart = if (pendingNotIdx >= 0) pendingNotIdx else i
+                        breaks += BreakPoint(breakStart, i + 1, BreakKind.STRONG, breakBefore = true)
+                    }
+                    pendingNotIdx = -1
+                    expectingTerm = true
+                }
+
+                '+', '-', '±', '−' -> {
+                    pendingNotIdx = -1
+                    if (atTopLevel && !expectingTerm) {
+                        breaks += BreakPoint(i, i + 1, BreakKind.WEAK_OP, breakBefore = true)
+                    }
+                    expectingTerm = true
+                }
+
+                '*', '/' -> {
+                    pendingNotIdx = -1
+                    val isCommentOrDouble = ch == '/' && i + 1 < n && s[i + 1] == '/'
+                    if (!isCommentOrDouble && atTopLevel && !expectingTerm) {
                         breaks += BreakPoint(i, i + 1, BreakKind.WEAK_OP, breakBefore = true)
                     }
                     expectingTerm = true
                 }
 
                 ',' -> {
-                    if (braceDepth == 0 && leftRightDepth == 0 && envDepth == 0) {
+                    pendingNotIdx = -1
+                    if (atTopLevel) {
                         breaks += BreakPoint(i, i + 1, BreakKind.COMMA, breakBefore = false)
                     }
                     expectingTerm = true
@@ -960,6 +1045,7 @@ internal object MathLineBreaker {
 
                 else -> {
                     if (!ch.isWhitespace()) {
+                        pendingNotIdx = -1
                         expectingTerm = false
                     }
                 }
@@ -1063,11 +1149,17 @@ internal object MathLineBreaker {
     private fun startsWithStrongRelation(segment: String): Boolean {
         val t = segment.trimStart()
         if (t.isEmpty()) return false
-        if (t[0] == '=' || t[0] == '<' || t[0] == '>' || t.startsWith(":=")) return true
+        if (t[0] in charArrayOf('=', '<', '>', '≤', '≥', '≠', '≈', '→', '⇒', '⇔', '≡', '∈', '∉', '⊂', '⊃', '⊆', '⊇') ||
+            t.startsWith(":=")
+        ) {
+            return true
+        }
         if (t[0] == '\\' && t.length > 1 && (t[1] in 'a'..'z' || t[1] in 'A'..'Z')) {
             var end = 2
             while (end < t.length && (t[end] in 'a'..'z' || t[end] in 'A'..'Z')) end++
-            return t.substring(1, end) in STRONG_CMD_BREAKS
+            val cmd = t.substring(1, end)
+            if (cmd == "not") return startsWithStrongRelation(t.substring(end))
+            return cmd in STRONG_CMD_BREAKS
         }
         return false
     }

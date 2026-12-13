@@ -318,8 +318,9 @@ class ProviderSettings(
 
     /** Prepends [id] to the persisted math-palette MRU list, deduplicating and capping at [MAX_MATH_MRU_STORED]. */
     suspend fun recordMathMru(id: String) {
-        if (id.isBlank()) return
-        val entry = id.trim()
+        val entry =
+            com.nirowear.chat.MathPalette
+                .canonicalMruId(id) ?: return
         mutex.withLock {
             store.edit { prefs ->
                 val current = decodeMathMruIds(prefs[mathMruKey])

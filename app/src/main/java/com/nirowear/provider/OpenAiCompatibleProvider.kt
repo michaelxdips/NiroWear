@@ -235,7 +235,7 @@ class CompatibleStreamDecoder {
                     val hasContentReasoning =
                         !extractCompatibleContent(contentEl, includeReasoning = true).isNullOrBlank()
                     val hasReasoningField =
-                        !extractCompatibleContent(reasoningEl, includeReasoning = true).isNullOrBlank() ||
+                        hasReasoningActivity(reasoningEl) ||
                             hasReasoningActivity(reasoningDetailsEl) ||
                             hasReasoningActivity(thinkingEl)
                     require(

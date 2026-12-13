@@ -10,6 +10,7 @@ data class InlineContent(
     val code: Boolean = false,
     val link: String? = null,
     val math: Boolean = false,
+    val strikethrough: Boolean = false,
 )
 
 @Immutable

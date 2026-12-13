@@ -151,4 +151,25 @@ class NativeMathRendererTest {
         assertTrue("Expected \\dv differential normalization", out.contains("\\frac{d"))
         assertTrue("Expected \\pdv partial differential normalization", out.contains("\\partial"))
     }
+
+    @Test
+    fun mathLineBreakerRespectsParensNotNegatedRelationsLeftRightAndUnicodeOps() {
+        val parenEq = MathLineBreaker.wrapTopLevelEquation("f(a+b+c+d+e+f+g) = h(x+y+z+w)", maxColsEstimate = 16)
+        assertNotNull(parenEq)
+        val linesParen = parenEq!!.substringAfter("\\begin{aligned}").substringBefore("\\end{aligned}").split("\\\\")
+        assertTrue("Break must happen at '=' not inside (a+b...): $parenEq", linesParen[1].trimStart().startsWith("&="))
+
+        val notEq = MathLineBreaker.wrapTopLevelEquation("A+B+C+D \\not= E+F+G+H", maxColsEstimate = 14)
+        assertNotNull(notEq)
+        val notLines = notEq!!.substringAfter("\\begin{aligned}").substringBefore("\\end{aligned}").split("\\\\")
+        assertTrue("Must keep \\not= together: $notEq", notLines[1].trimStart().startsWith("&\\not="))
+
+        val expNeg = MathLineBreaker.wrapTopLevelEquation("e^-x + y + z + w + k = 1 + 2", maxColsEstimate = 10)
+        assertNotNull(expNeg)
+        assertFalse("Must not break unary minus after '^': $expNeg", expNeg!!.contains("&-x"))
+
+        val unicodeRel = MathLineBreaker.wrapTopLevelEquation("a+b+c+d+e ≤ f+g+h+i+j", maxColsEstimate = 12)
+        assertNotNull(unicodeRel)
+        assertTrue("Expected aligned break before '≤': $unicodeRel", unicodeRel!!.contains("&≤"))
+    }
 }

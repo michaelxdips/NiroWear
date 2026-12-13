@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -210,14 +211,20 @@ fun DocumentBlock(
     // 8-entry layout cache, so a 40-paragraph answer used to hold 40 caches of the same text. The
     // default keeps the old single-argument call site working; the reader passes its own.
     measurer: TextMeasurer = rememberTextMeasurer(),
+    contentMaxWidthPx: Int = 0,
 ) {
     when (block) {
         is ContentBlock.Paragraph -> {
-            RichText(block.content, measurer = measurer)
+            RichText(block.content, measurer = measurer, contentMaxWidthPx = contentMaxWidthPx)
         }
 
         is ContentBlock.Heading -> {
-            RichText(block.content, heading = block.level, measurer = measurer)
+            RichText(
+                block.content,
+                heading = block.level,
+                measurer = measurer,
+                contentMaxWidthPx = contentMaxWidthPx,
+            )
         }
 
         is ContentBlock.ListEntry -> {
@@ -238,6 +245,7 @@ fun DocumentBlock(
                 Text(
                     block.marker,
                     fontSize = 16.sp,
+                    lineHeight = 22.sp,
                     color =
                         when {
                             isTaskChecked -> Color(0xFF81C784)
@@ -248,7 +256,12 @@ fun DocumentBlock(
                     softWrap = false,
                     modifier = Modifier.widthIn(min = 22.dp),
                 )
-                RichText(block.content, modifier = Modifier.weight(1f), measurer = measurer)
+                RichText(
+                    block.content,
+                    modifier = Modifier.weight(1f),
+                    measurer = measurer,
+                    contentMaxWidthPx = contentMaxWidthPx,
+                )
             }
         }
 
@@ -263,7 +276,7 @@ fun DocumentBlock(
                     .semantics(mergeDescendants = true) { contentDescription = quoteLabel }
                     .quoteAccentBar(),
             ) {
-                RichText(block.content, measurer = measurer)
+                RichText(block.content, measurer = measurer, contentMaxWidthPx = contentMaxWidthPx)
             }
         }
 
@@ -276,7 +289,12 @@ fun DocumentBlock(
         }
 
         is ContentBlock.Math -> {
-            MathContent(block.source, block.complete, block.depth)
+            MathContent(
+                source = block.source,
+                complete = block.complete,
+                depth = block.depth,
+                contentMaxWidthPx = contentMaxWidthPx,
+            )
         }
 
         is ContentBlock.Table -> {
@@ -285,32 +303,21 @@ fun DocumentBlock(
             // only draws a header-only table or a single row. The old 40-row cap and its
             // "N rows withheld" notice are gone with the cap — nothing is withheld any more.
             val resources = LocalResources.current
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (block.rows.isEmpty()) block.headers.forEach { RichText(it, heading = 4, measurer = measurer) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (block.rows.isEmpty()) {
+                    block.headers.forEach {
+                        RichText(it, heading = 4, measurer = measurer, contentMaxWidthPx = contentMaxWidthPx)
+                    }
+                }
                 block.rows.forEachIndexed { rowIndex, cells ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        cells.forEachIndexed { index, cell ->
-                            val label = block.headers.getOrNull(index).orEmpty()
-                            if (label.isNotEmpty()) {
-                                RichText(
-                                    label,
-                                    heading = 4,
-                                    semanticsHeading = rowIndex == 0,
-                                    textColor = Color(0xFFB8C4D4),
-                                    measurer = measurer,
-                                )
-                            }
-                            if (cell.isEmpty()) {
-                                Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
-                            } else {
-                                RichText(cell, measurer = measurer, compactLinks = true)
-                            }
-                        }
-                    }
-                    // No rule after the LAST row: a trailing rule read as a table that continued below.
-                    if (rowIndex < block.rows.lastIndex) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF5F646C)))
-                    }
+                    TableRowCard(
+                        rowIndex = rowIndex,
+                        totalRows = block.rows.size,
+                        headers = block.headers,
+                        cells = cells,
+                        measurer = measurer,
+                        contentMaxWidthPx = contentMaxWidthPx,
+                    )
                 }
                 if (block.droppedCells > 0) {
                     RichText(
@@ -321,6 +328,7 @@ fun DocumentBlock(
                         ),
                         heading = null,
                         measurer = measurer,
+                        contentMaxWidthPx = contentMaxWidthPx,
                     )
                 }
             }
@@ -332,14 +340,80 @@ fun DocumentBlock(
     }
 }
 
+@Composable
+private fun TableRowCard(
+    rowIndex: Int,
+    totalRows: Int,
+    headers: List<List<InlineContent>>,
+    cells: List<List<InlineContent>>,
+    measurer: TextMeasurer,
+    contentMaxWidthPx: Int = 0,
+) {
+    val cardShape = RoundedCornerShape(10.dp)
+    val resources = LocalResources.current
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(Color(0xFF0E1218))
+                .border(1.dp, Color(0xFF232A34), cardShape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (totalRows > 1) {
+            val rowDesc = resources.getString(R.string.renderer_table_row_description, rowIndex + 1, totalRows)
+            Text(
+                text = resources.getString(R.string.renderer_table_row_label, rowIndex + 1, totalRows),
+                fontSize = 11.sp,
+                color = Color(0xFF8E99A8),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = rowDesc },
+            )
+        }
+        cells.forEachIndexed { index, cell ->
+            val label = headers.getOrNull(index).orEmpty()
+            // Heading semantics only on the first row, so a 100-row table does not become
+            // 100 heading stops for TalkBack.
+            if (label.isNotEmpty()) {
+                RichText(
+                    label,
+                    heading = 4,
+                    semanticsHeading = rowIndex == 0,
+                    textColor = Color(0xFFB8C4D4),
+                    measurer = measurer,
+                    contentMaxWidthPx = contentMaxWidthPx,
+                )
+            }
+            if (cell.isEmpty()) {
+                Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
+            } else {
+                RichText(
+                    cell,
+                    measurer = measurer,
+                    compactLinks = true,
+                    contentMaxWidthPx = contentMaxWidthPx,
+                )
+            }
+        }
+    }
+}
+
 /** Draws edge fades, slate cue bars, bottom progress bar, and gesture exclusion when [scroll] can pan. */
-internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
+internal fun Modifier.horizontalPanCues(
+    scroll: ScrollState,
+    fadeColor: Color = Color.Black,
+    showProgressTrack: Boolean = true,
+): Modifier =
     this
         .then(if (scroll.canScrollForward || scroll.canScrollBackward) Modifier.systemGestureExclusion() else Modifier)
         .drawWithCache {
             val cueColor = Color(0xFF99AABB)
             val trackColor = Color(0xFF2B3440)
             val thumbColor = Color(0xFF4DD0E1)
+            val fadeStop = fadeColor.copy(alpha = 0.85f)
             val barWidth = 2.dp.toPx()
             val trackHeight = 2.dp.toPx()
             val trackInsetX = 6.dp.toPx().coerceAtMost(size.width / 6f)
@@ -351,13 +425,13 @@ internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
             }
             val rightBrush =
                 Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+                    colors = listOf(Color.Transparent, fadeStop),
                     startX = size.width - fadeWidth,
                     endX = size.width,
                 )
             val leftBrush =
                 Brush.horizontalGradient(
-                    colors = listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent),
+                    colors = listOf(fadeStop, Color.Transparent),
                     startX = 0f,
                     endX = fadeWidth,
                 )
@@ -392,7 +466,7 @@ internal fun Modifier.horizontalPanCues(scroll: ScrollState): Modifier =
                 }
                 val maxScroll = scroll.maxValue
                 val trackWidth = (size.width - trackInsetX * 2f).coerceAtLeast(0f)
-                if (maxScroll > 0 && trackWidth > 0f && size.height > trackHeight * 2f) {
+                if (showProgressTrack && maxScroll > 0 && trackWidth > 0f && size.height > trackHeight * 2f) {
                     val trackY = size.height - trackHeight
                     drawRect(
                         color = trackColor,
@@ -435,14 +509,16 @@ private fun CodeBlockScrollable(
     bottomPaddingDp: Dp = 6.dp,
     shape: Shape = RoundedCornerShape(8.dp),
     scroll: ScrollState = rememberScrollState(),
+    showProgressTrack: Boolean = true,
 ) {
+    val codeBg = Color(0xFF10141A)
     val highlighted = remember(code, language) { CodeSyntaxHighlighter.highlight(code, language) }
     Box(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color(0xFF10141A))
-            .horizontalPanCues(scroll),
+            .background(codeBg)
+            .horizontalPanCues(scroll, fadeColor = codeBg, showProgressTrack = showProgressTrack),
     ) {
         Text(
             highlighted,
@@ -471,16 +547,15 @@ private fun CodeBlockScrollable(
 internal fun RenderUnitView(
     unit: RenderUnit,
     measurer: TextMeasurer = rememberTextMeasurer(),
-    codeScrollStates: Map<String, ScrollState> = emptyMap(),
+    contentMaxWidthPx: Int = 0,
 ) {
     when (unit) {
         is RenderUnit.Whole -> {
-            DocumentBlock(unit.block, measurer)
+            DocumentBlock(unit.block, measurer, contentMaxWidthPx = contentMaxWidthPx)
         }
 
         is RenderUnit.CodeChunk -> {
-            val fallbackScroll = rememberScrollState()
-            val sharedScroll = codeScrollStates[unit.blockKey] ?: fallbackScroll
+            val scroll = rememberScrollState()
             val chunkShape =
                 when {
                     unit.isFirstChunk && unit.isLastChunk -> RoundedCornerShape(8.dp)
@@ -498,55 +573,22 @@ internal fun RenderUnitView(
                     topPaddingDp = if (unit.isFirstChunk) 6.dp else 0.dp,
                     bottomPaddingDp = if (unit.isLastChunk) 6.dp else 0.dp,
                     shape = chunkShape,
-                    scroll = sharedScroll,
+                    scroll = scroll,
+                    showProgressTrack = unit.isLastChunk,
                 )
             }
         }
 
         is RenderUnit.TableRowUnit -> {
-            val cardShape = RoundedCornerShape(10.dp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(cardShape)
-                            .background(Color(0xFF0E1218))
-                            .border(1.dp, Color(0xFF232A34), cardShape)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (unit.totalRows > 1) {
-                        Text(
-                            text = "${unit.rowIndex + 1} / ${unit.totalRows}",
-                            fontSize = 10.sp,
-                            color = Color(0xFF8E99A8),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    unit.cells.forEachIndexed { index, cell ->
-                        val label = unit.headers.getOrNull(index).orEmpty()
-                        // Heading semantics only on the first row, so a 100-row table does not become
-                        // 100 heading stops for TalkBack.
-                        if (label.isNotEmpty()) {
-                            RichText(
-                                label,
-                                heading = 4,
-                                semanticsHeading = unit.rowIndex == 0,
-                                textColor = Color(0xFFB8C4D4),
-                                measurer = measurer,
-                            )
-                        }
-                        if (cell.isEmpty()) {
-                            Text("—", fontSize = 16.sp, color = Color(0xFF7D8794))
-                        } else {
-                            RichText(cell, measurer = measurer, compactLinks = true)
-                        }
-                    }
-                }
-                // A rule between rows, never after the last: a trailing rule read as a table that
-                // continued below.
-                if (!unit.last) Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF5F646C)))
+                TableRowCard(
+                    rowIndex = unit.rowIndex,
+                    totalRows = unit.totalRows,
+                    headers = unit.headers,
+                    cells = unit.cells,
+                    measurer = measurer,
+                    contentMaxWidthPx = contentMaxWidthPx,
+                )
                 // Cells the parser dropped are announced after the LAST row of the table, which is
                 // where the single-item branch used to put it. Only on the final unit, or a 40-row
                 // table would repeat the same sentence 40 times.
@@ -560,6 +602,7 @@ internal fun RenderUnitView(
                         ),
                         heading = null,
                         measurer = measurer,
+                        contentMaxWidthPx = contentMaxWidthPx,
                     )
                 }
             }
@@ -585,6 +628,7 @@ private fun RichText(
     textColor: Color = Color.White,
     measurer: TextMeasurer = rememberTextMeasurer(),
     compactLinks: Boolean = false,
+    contentMaxWidthPx: Int = 0,
 ) {
     val links = remember(content) { content.mapNotNull { it.link }.filter { isOpenableLink(it) }.distinct() }
     val linkActions = links.isNotEmpty()
@@ -616,19 +660,66 @@ private fun RichText(
     val mathFontSize = if (heading != null) headingFontSize(heading) else 18.sp
     val math = rememberMathList(content, fontSize = mathFontSize)
     val fallbackSize = headingFontSize(heading)
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val width = with(density) { maxWidth.toPx() }
-        // ponytail: memoize per (content, maxWidth, drawables); recompute only when spans, width,
-        // heading size or a typeset formula arrives.
-        //
-        // `math` is a KEY, not just a captured value. rememberMath is a produceState that yields null
-        // on its first composition, so on the first pass every formula was measured from its raw
-        // LaTeX source (never what gets drawn) and that wrong width was cached for the life of the
-        // item. A formula wider than the screen stayed inline with no pan affordance, and a narrow one
-        // was hoisted onto its own row for nothing. Keying on the drawables recomputes once the real
-        // widths exist.
-        val wide =
-            remember(content, width, heading, math, density) {
+    if (contentMaxWidthPx > 0) {
+        Box(modifier.fillMaxWidth()) {
+            RichTextMathBody(
+                content = content,
+                math = math,
+                widthPx = contentMaxWidthPx,
+                heading = heading,
+                semanticsHeading = semanticsHeading,
+                textColor = textColor,
+                measurer = measurer,
+                compactLinks = compactLinks,
+                linkActions = linkActions,
+                links = links,
+                mathFontSize = mathFontSize,
+                fallbackSize = fallbackSize,
+            )
+        }
+    } else {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            val widthPx = with(density) { maxWidth.toPx() }.toInt().coerceAtLeast(0)
+            RichTextMathBody(
+                content = content,
+                math = math,
+                widthPx = widthPx,
+                heading = heading,
+                semanticsHeading = semanticsHeading,
+                textColor = textColor,
+                measurer = measurer,
+                compactLinks = compactLinks,
+                linkActions = linkActions,
+                links = links,
+                mathFontSize = mathFontSize,
+                fallbackSize = fallbackSize,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RichTextMathBody(
+    content: List<InlineContent>,
+    math: List<Drawable?>,
+    widthPx: Int,
+    heading: Int?,
+    semanticsHeading: Boolean,
+    textColor: Color,
+    measurer: TextMeasurer,
+    compactLinks: Boolean,
+    linkActions: Boolean,
+    links: List<String>,
+    mathFontSize: androidx.compose.ui.unit.TextUnit,
+    fallbackSize: androidx.compose.ui.unit.TextUnit,
+) {
+    val density = LocalDensity.current
+    val width = widthPx.toFloat()
+    val wide =
+        remember(content, width, heading, math, density) {
+            if (width <= 0f) {
+                emptyList()
+            } else {
                 content.indices.filter { index ->
                     content[index].math && (
                         math[index]?.intrinsicWidth?.toFloat()
@@ -655,53 +746,55 @@ private fun RichText(
                         width
                 }
             }
-        if (wide.isEmpty()) {
-            if (linkActions) {
-                Column {
-                    InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
-                    if (compactLinks) CompactLinkChips(links) else LinkActions(links)
-                }
-            } else {
+        }
+    if (wide.isEmpty()) {
+        if (linkActions) {
+            Column {
                 InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
+                if (compactLinks) CompactLinkChips(links) else LinkActions(links)
             }
         } else {
-            Column {
-                // ponytail: intact formula pan; upgrade to math-aware wrapping when renderer supports width.
-                var start = 0
-                wide.forEach { index ->
-                    if (start <
-                        index
-                    ) {
-                        InlineRichText(
-                            content.subList(start, index),
-                            math.subList(start, index),
-                            heading,
-                            semanticsHeading = semanticsHeading,
-                            textColor = textColor,
-                        )
-                    }
-                    MathContent(
-                        source = content[index].text,
-                        complete = true,
-                        preResolvedDrawable = math[index],
-                        fontSize = mathFontSize,
-                    )
-                    start = index + 1
-                }
+            InlineRichText(content, math, heading, semanticsHeading = semanticsHeading, textColor = textColor)
+        }
+    } else {
+        Column {
+            // Promoted wide inline formulas wrap via MathContent math-aware line breaking first
+            // and pan horizontally when unbreakable.
+            var start = 0
+            wide.forEach { index ->
                 if (start <
-                    content.size
+                    index
                 ) {
                     InlineRichText(
-                        content.subList(start, content.size),
-                        math.subList(start, content.size),
+                        content.subList(start, index),
+                        math.subList(start, index),
                         heading,
                         semanticsHeading = semanticsHeading,
                         textColor = textColor,
                     )
                 }
-                if (linkActions) {
-                    if (compactLinks) CompactLinkChips(links) else LinkActions(links)
-                }
+                MathContent(
+                    source = content[index].text,
+                    complete = true,
+                    preResolvedDrawable = math[index],
+                    fontSize = mathFontSize,
+                    contentMaxWidthPx = widthPx,
+                )
+                start = index + 1
+            }
+            if (start <
+                content.size
+            ) {
+                InlineRichText(
+                    content.subList(start, content.size),
+                    math.subList(start, content.size),
+                    heading,
+                    semanticsHeading = semanticsHeading,
+                    textColor = textColor,
+                )
+            }
+            if (linkActions) {
+                if (compactLinks) CompactLinkChips(links) else LinkActions(links)
             }
         }
     }
@@ -837,6 +930,7 @@ private fun InlineRichText(
                 math
                     .mapIndexedNotNull { index, drawable ->
                         drawable?.let {
+                            val struck = content[index].strikethrough
                             "math$index" to
                                 InlineTextContent(
                                     Placeholder(
@@ -844,15 +938,32 @@ private fun InlineRichText(
                                         with(density) { it.intrinsicHeight.toSp() },
                                         PlaceholderVerticalAlign.TextCenter,
                                     ),
-                                ) { MathCanvas(drawable, content[index].text) }
+                                ) {
+                                    if (struck) {
+                                        Box(
+                                            Modifier.drawWithContent {
+                                                drawContent()
+                                                drawLine(
+                                                    color = textColor,
+                                                    start = Offset(0f, size.height * 0.52f),
+                                                    end = Offset(size.width, size.height * 0.52f),
+                                                    strokeWidth = 1.5.dp.toPx(),
+                                                )
+                                            },
+                                        ) {
+                                            MathCanvas(drawable, content[index].text)
+                                        }
+                                    } else {
+                                        MathCanvas(drawable, content[index].text)
+                                    }
+                                }
                         }
                     }.toMap()
             }
         }
     var pendingInlineLink by remember(content) { mutableStateOf<String?>(null) }
-    val strikeFlags = remember(content) { content.map { ResponseParser.isStrikethrough(it) } }
     val text =
-        remember(content, strikeFlags, math, heading, context) {
+        remember(content, math, heading, context) {
             buildAnnotatedString {
                 append(paragraphDirectionMarker(content))
                 content.forEachIndexed { index, span ->
@@ -864,7 +975,7 @@ private fun InlineRichText(
                     // mailto: and javascript: used to render blue and underlined with no click action,
                     // so the reader was told "this is tappable" and nothing happened.
                     val link = span.link?.takeIf { isOpenableLink(it) }
-                    val isStrike = strikeFlags.getOrNull(index) == true
+                    val isStrike = span.strikethrough
                     val decoration =
                         when {
                             link != null && isStrike -> {

@@ -3,6 +3,17 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.5.2` pre-tag host & API 34 emulator baseline (2026-12-13)
+
+- **Host release gate (`versionCode 28`, `versionName 0.5.2`, `app-release-unsigned.apk` = `4,899,197 B`)**:
+  - `:app:ktlintCheck`: **0** violations; `:app:lintDebug`: `No issues found.`; Pairing JS syntax OK (`17,563` chars).
+  - `:app:testDebugUnitTest --rerun-tasks`: **448** tests across **62** suites (**447** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest`); EN/`in-ID` parity **479** / **479** `<string>` + `renderer_strings.xml` (**15** `<string>`, **4** `<plurals>` each).
+  - `:app:assembleRelease`: **passed** (`assets/dexopt/baseline.prof = 7,870 B`, `baseline.profm = 1,083 B`, `mapping.txt = 55,438,875 B`, `RENDER_TORTURE_FIXTURE.md` absent).
+- **Disposable API 34 (`sdk_gwear_x86_64`, `466×466 @ 320 dpi`, SwiftShader)**:
+  - **Batch 1**: **28/28** passed (`NiroBoardComposeTest` `21/21`, `ReaderNavigationTest` `7/7`; `566.576s`).
+  - **Batch 2**: **22/22** passed (`MathPaletteUiTest` `1/1`, `ComposerImeCommitTest` `1/1`, `InputControlsUiTest` `1/1`, `InputResultUiTest` `8/8`, `HistoryReadFailureTest` `1/1`, `MenuTargetUiTest` `1/1`, `UnicodeSearchTest` `2/2`, `PairingUiTest` `1/1`, `ProviderSetupUiTest` `6/6`; `415.288s`).
+  - **Batch 3**: **21/21** passed across all 14 Renderer suites including updated `MathPanEndpointTest` (`58.046s`).
+
 ## Release `v0.5.1` pre-tag host, API 34 EN/ID emulator, R8 smoke & visual baseline (2026-12-09)
 
 - **Host release gate (`versionCode 27`, `versionName 0.5.1`, `app-release-unsigned.apk` = `4,796,405 B`)**:

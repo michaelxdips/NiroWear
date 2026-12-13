@@ -105,6 +105,7 @@ data class ChatState(
     val working: Boolean = false,
     val interrupted: Boolean = false,
     val error: String? = null,
+    val failedDeleteId: String? = null,
     val conversationId: String? = null,
     val loadedConversationId: String? = null,
     val unsaved: Boolean = false,
@@ -466,11 +467,21 @@ class ChatViewModel(
                     history?.cancel()
                     messages.value = emptyList()
                     mutableState.update { ChatState(turnSeq = it.turnSeq) }
+                } else {
+                    mutableState.update { current ->
+                        if (current.error == FailureToken.DELETE_FAILED &&
+                            (current.failedDeleteId == null || current.failedDeleteId == id)
+                        ) {
+                            current.copy(error = null, failedDeleteId = null)
+                        } else {
+                            current
+                        }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                mutableState.update { it.copy(error = FailureToken.DELETE_FAILED) }
+                mutableState.update { it.copy(error = FailureToken.DELETE_FAILED, failedDeleteId = id) }
             } finally {
                 mutableDeletingIds.update { it - id }
             }
@@ -516,7 +527,19 @@ class ChatViewModel(
 
     fun clearTransientError(expected: String? = null) {
         mutableState.update { current ->
-            if (expected == null || current.error == expected) current.copy(error = null) else current
+            if (expected == null || current.error == expected) {
+                current.copy(
+                    error = null,
+                    failedDeleteId =
+                        if (expected == null || expected == FailureToken.DELETE_FAILED) {
+                            null
+                        } else {
+                            current.failedDeleteId
+                        },
+                )
+            } else {
+                current
+            }
         }
     }
 

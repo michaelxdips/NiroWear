@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,10 +36,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,7 +73,8 @@ fun rememberMath(
     var drawable by remember(source, complete, px, maxWidthPx) {
         mutableStateOf(if (complete) mathRenderer.cached(source, px, maxWidthPx) else null)
     }
-    if (complete && drawable == null) {
+    val cachedMiss = complete && drawable == null && mathRenderer.isCachedMiss(source, px, maxWidthPx)
+    if (complete && drawable == null && !cachedMiss) {
         LaunchedEffect(source, px, maxWidthPx) {
             drawable = mathRenderer.render(source, px, maxWidthPx)
         }
@@ -90,13 +95,21 @@ fun rememberMathList(
         )
     }
     LaunchedEffect(content, px, maxWidthPx) {
-        if (content.indices.none { content[it].math && resolved[it] == null }) {
+        if (content.indices.none {
+                content[it].math &&
+                    resolved[it] == null &&
+                    !mathRenderer.isCachedMiss(content[it].text, px, maxWidthPx)
+            }
+        ) {
             return@LaunchedEffect
         }
         val next = resolved.toMutableList()
         var changed = false
         for (i in content.indices) {
-            if (content[i].math && next[i] == null) {
+            if (content[i].math &&
+                next[i] == null &&
+                !mathRenderer.isCachedMiss(content[i].text, px, maxWidthPx)
+            ) {
                 val rendered = mathRenderer.render(content[i].text, px, maxWidthPx)
                 if (rendered != null) {
                     next[i] = rendered
@@ -118,63 +131,107 @@ fun MathContent(
     depth: Int = 0,
     preResolvedDrawable: Drawable? = null,
     fontSize: TextUnit = 18.sp,
+    contentMaxWidthPx: Int = 0,
 ) {
-    // A display inside a list item keeps the item's indentation. The bullet itself is gone — the
-    // formula is extracted before the list is parsed — but a flush-left formula under an indented
-    // paragraph reads as a different document.
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = (depth.coerceIn(0, 4) * 16).dp),
-    ) {
-        val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.coerceAtLeast(0) else 0
-        val computed =
-            rememberMath(
+    val depthPadDp = (depth.coerceIn(0, 4) * 16).dp
+    val density = LocalDensity.current
+    if (contentMaxWidthPx > 0) {
+        val depthPadPx = with(density) { depthPadDp.roundToPx() }
+        val maxWidthPx = (contentMaxWidthPx - depthPadPx).coerceAtLeast(0)
+        Box(Modifier.fillMaxWidth().padding(start = depthPadDp)) {
+            MathContentInner(
                 source = source,
-                complete = complete && preResolvedDrawable == null,
+                complete = complete,
+                preResolvedDrawable = preResolvedDrawable,
                 fontSize = fontSize,
                 maxWidthPx = maxWidthPx,
             )
-        val drawable = preResolvedDrawable ?: computed
-        if (drawable == null) {
-            Text(
-                text = source,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 15.sp,
-                lineHeight = 20.sp,
-                color = Color(0xFFD0D7E2),
-                modifier = Modifier.fillMaxWidth(),
+        }
+    } else {
+        // A display inside a list item keeps the item's indentation. The bullet itself is gone — the
+        // formula is extracted before the list is parsed — but a flush-left formula under an indented
+        // paragraph reads as a different document.
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = depthPadDp),
+        ) {
+            val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth.coerceAtLeast(0) else 0
+            MathContentInner(
+                source = source,
+                complete = complete,
+                preResolvedDrawable = preResolvedDrawable,
+                fontSize = fontSize,
+                maxWidthPx = maxWidthPx,
             )
-        } else {
-            val scroll = rememberScrollState()
-            var inspectOpen by remember { mutableStateOf(false) }
+        }
+    }
+}
+
+@Composable
+private fun MathContentInner(
+    source: String,
+    complete: Boolean,
+    preResolvedDrawable: Drawable?,
+    fontSize: TextUnit,
+    maxWidthPx: Int,
+) {
+    val horizontalPadPx = with(LocalDensity.current) { 16.dp.roundToPx() }
+    val renderMaxWidthPx = if (maxWidthPx > horizontalPadPx) maxWidthPx - horizontalPadPx else maxWidthPx
+    val needsWidthRefinement =
+        preResolvedDrawable == null ||
+            (renderMaxWidthPx > 0 && preResolvedDrawable.intrinsicWidth > renderMaxWidthPx)
+    val computed =
+        rememberMath(
+            source = source,
+            complete = complete && needsWidthRefinement,
+            fontSize = fontSize,
+            maxWidthPx = renderMaxWidthPx,
+        )
+    val drawable = computed ?: preResolvedDrawable
+    if (drawable == null) {
+        Text(
+            text = source,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            color = Color(0xFFD0D7E2),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        val scroll = rememberScrollState()
+        val needsPan =
+            (renderMaxWidthPx > 0 && drawable.intrinsicWidth > renderMaxWidthPx) ||
+                scroll.canScrollForward ||
+                scroll.canScrollBackward
+        var inspectOpen by remember { mutableStateOf(false) }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(if (needsPan) Modifier.horizontalPanCues(scroll) else Modifier)
+                .padding(start = 4.dp, end = 6.dp, bottom = if (needsPan) 6.dp else 0.dp)
+                .horizontalScroll(scroll),
+        ) {
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .horizontalPanCues(scroll)
-                    .horizontalScroll(scroll),
+                    .padding(end = 6.dp)
+                    .then(
+                        if (source.isNotBlank()) {
+                            Modifier.clickable { inspectOpen = true }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
-                Box(
-                    Modifier
-                        .padding(end = 6.dp)
-                        .then(
-                            if (source.isNotBlank()) {
-                                Modifier.clickable { inspectOpen = true }
-                            } else {
-                                Modifier
-                            },
-                        ),
-                ) {
-                    MathCanvas(drawable, source)
-                }
+                MathCanvas(drawable, source)
             }
-            if (inspectOpen && source.isNotBlank()) {
-                MathInspectDialog(
-                    source = source,
-                    baseFontSize = fontSize,
-                    onDismiss = { inspectOpen = false },
-                )
-            }
+        }
+        if (inspectOpen && source.isNotBlank()) {
+            MathInspectDialog(
+                source = source,
+                baseFontSize = fontSize,
+                onDismiss = { inspectOpen = false },
+            )
         }
     }
 }
@@ -196,9 +253,17 @@ private fun MathInspectDialog(
             fontSize = zoomedFontSize,
             maxWidthPx = 0,
         )
+    var lastDrawable by remember(source) { mutableStateOf<Drawable?>(null) }
+    if (zoomedDrawable != null) {
+        lastDrawable = zoomedDrawable
+    }
+    val displayDrawable = zoomedDrawable ?: lastDrawable
     val hScroll = rememberScrollState()
     val vScroll = rememberScrollState()
     val chipShape = RoundedCornerShape(18.dp)
+    val resources = LocalResources.current
+    val zoomDesc = resources.getString(R.string.renderer_math_zoom_description, zoomLabels[zoomIndex])
+    val closeDesc = resources.getString(R.string.renderer_close_description)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -223,11 +288,15 @@ private fun MathInspectDialog(
                 Box(
                     modifier =
                         Modifier
-                            .heightIn(min = 36.dp)
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
                             .clip(chipShape)
                             .background(Color(0xFF1A222D))
                             .border(1.dp, Color(0xFF334155), chipShape)
-                            .clickable { zoomIndex = (zoomIndex + 1) % zoomLevels.size }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = zoomDesc
+                            }.clickable { zoomIndex = (zoomIndex + 1) % zoomLevels.size }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -236,17 +305,23 @@ private fun MathInspectDialog(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFFA8C7FA),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Box(
                     modifier =
                         Modifier
-                            .widthIn(min = 36.dp)
-                            .heightIn(min = 36.dp)
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
                             .clip(chipShape)
                             .background(Color(0xFF1A222D))
                             .border(1.dp, Color(0xFF334155), chipShape)
-                            .clickable(onClick = onDismiss)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = closeDesc
+                            }.clickable(onClick = onDismiss)
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -254,6 +329,8 @@ private fun MathInspectDialog(
                         text = "✕",
                         fontSize = 14.sp,
                         color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -262,13 +339,14 @@ private fun MathInspectDialog(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .systemGestureExclusion()
                         .horizontalScroll(hScroll)
                         .verticalScroll(vScroll)
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = 32.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (zoomedDrawable != null) {
-                    MathCanvas(zoomedDrawable, source)
+                if (displayDrawable != null) {
+                    MathCanvas(displayDrawable, source)
                 } else {
                     Text(
                         text = source,

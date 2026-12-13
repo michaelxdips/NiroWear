@@ -1120,4 +1120,34 @@ class MathPaletteTest {
         assertTrue(LatexMacroIndex.search("\\lrarr").any { it.command == "\\leftrightarrow" })
         assertTrue(LatexMacroIndex.search("\\iff").isNotEmpty())
     }
+
+    @Test
+    fun enterAndCanonicalMruAndWordRightInlineMathContracts() {
+        // Enter at the end of inline `$x+y$` exits outside the closing `$` onto a new line.
+        val endInline = MathPaletteEditor.insertNewline("\$x+y\$tail", TextRange(4))
+        assertEquals("\$x+y\$\ntail", endInline.text)
+        assertEquals(TextRange(6), endInline.selection)
+
+        // Enter in the middle of `$a+b$` promotes cleanly to `$$...$$`.
+        val midInline = MathPaletteEditor.insertNewline("\$a+b\$", TextRange(3))
+        assertEquals("\$\$a+\nb\$\$", midInline.text)
+        assertEquals(TextRange(5), midInline.selection)
+
+        // Cross-span selection never throws StringIndexOutOfBoundsException.
+        val crossSpan = MathPaletteEditor.insertNewline("prefix \$a+b\$ suffix", TextRange(3, 14))
+        assertTrue(crossSpan.text.contains("\n"))
+
+        // All alphabet math secondary IDs resolve canonically to persisted MathPalette keys.
+        for (sec in NiroBoardController.mathSecondaryByChar.values) {
+            val canonical = MathPalette.canonicalMruId(sec.id)
+            assertNotNull("Expected canonical MRU ID for ${sec.id}", canonical)
+            assertNotNull("Expected MathPalette key for $canonical", MathPalette.findKeyById(canonical!!))
+        }
+        assertEquals(null, MathPalette.canonicalMruId("does_not_exist"))
+
+        // Word-right exiting `$abc |$` cleans the trailing space inside the closing `$` delimiter.
+        val wordExit = moveWordRight(TextFieldValue("\$abc \$", TextRange(5)))
+        assertEquals("\$abc\$", wordExit.text)
+        assertEquals(TextRange(5), wordExit.selection)
+    }
 }

@@ -1237,6 +1237,7 @@ function codeText(code){
  if(norm==='MODEL_REQUIRED')return 'Model ID is required.';
  if(norm==='WATCH_SAVE_FAILED')return 'Watch could not save settings. Keep Pairing open and retry.';
  if(norm==='INVALID_CREDENTIAL')return 'Provider rejected the API key. Check key and try again.';
+ if(norm==='CREDENTIAL_REENTRY')return 'Saved key on the watch is unavailable. Re-enter API key and retry.';
  if(norm==='PERMISSION_DENIED')return 'Provider permission was denied for this key or project.';
  if(norm==='RATE_LIMITED')return 'Provider rate limit or quota exceeded.';
  if(norm==='MODEL_UNAVAILABLE')return 'Selected model was not found or is unavailable.';
@@ -1288,6 +1289,7 @@ function validateFields(requireModel){
 }
 function fetchErrorText(code){
  if(code==='INVALID_CREDENTIAL')return 'Watch is still paired, but the provider rejected the API key. Enter Model ID below or fix key.';
+ if(code==='CREDENTIAL_REENTRY')return 'Saved key on the watch is unavailable. Re-enter API key and retry.';
  if(code==='PERMISSION_DENIED')return 'Watch is still paired, but provider permission was denied. Enter Model ID below.';
  if(code==='NETWORK_UNAVAILABLE')return 'Watch is still paired, but cannot reach provider over Wi-Fi. Type Model ID below and tap Send to watch.';
  if(code==='TIMEOUT')return 'Watch is still paired, but provider timed out. Type Model ID below and tap Send to watch.';

@@ -3,6 +3,11 @@
 Notable changes to NiroWear. Versions follow the published APK releases at
 [NiroWear releases](https://github.com/michaelxdips/NiroWear/releases).
 
+## 0.5.2 — 2026-12-13
+
+- **NiroBoard Enter UX, touch precision & UI decomposition (`NiroBoardAlphabet`, `NiroBoardComponents`, `MathPalette`, `HistoryScreen`, `ChatMenuItems`):** Fixed Row 3 `minimumTouchTargetSize = 48.dp` hit-stealing in `NiroBoardAlphabet` (`gridViewConfig` with `DpSize.Zero`) so `⌫` / `Shift` / `ABC` no longer intercept taps on `p_enter`, `m`, `z`, or `p_lparen`; verified Enter/newline across Spacebar long-press, `?123` `p_enter`, and Math `⇥` + `MathPaletteEditor.insertNewline`; canonicalized `alpha_math_*` MRU IDs; split `MainActivity` & `MathPaletteScreen` into focused modules and upgraded Compose BOM `2026.12.00` / Wear Material 3 `1.7.2` / Lifecycle `2.11.1` / `compileSdk 37.1`.
+- **Reader, math wrapping, search & performance (`MathContent`, `NativeMathRenderer`, `ResponseParser`, `DocumentBlock`, `SearchQuery`, `MainActivity`, `baseline-prof.txt`):** Rendered single user-message newlines (`preserveSingleNewlines`), subtracted `16.dp` horizontal padding in `MathContentInner` so promoted wide inline formulas apply math-aware line breaking before horizontal pan, fixed Hangul Jamo & `i`/`k`/`s` Unicode case-fold SQLite pre-filtering (`UnicodeSearchTest`), moved streaming indicators/scrollbars to draw/graphicsLayer phases, cached 64 syntax highlights, and added `UnicodeSearchTest` to CI `SMOKE`.
+
 ## 0.5.1 — 2026-12-09
 
 - **NiroBoard & drafting:** Atomic `backspaceSmartPair`, expanded LaTeX shorthands + trailing-space exit, 2-finger rollover fix, `<=219dp` Band 2 compaction, rotary crown autocomplete & Alphabet caret scrub, Band 1 `niroboard_voice`, Alphabet math preview pill, `editTruncateCount` warning, unique `macro_chip_${entry.id}` tags, `opticalYOffsetDp`, swipe-left `⌫` word delete, matching-delimiter highlight, `insertCodeFence`, and `DraftReviewOverlay` SOURCE scroll-to-caret / syntax tinting / live preview.

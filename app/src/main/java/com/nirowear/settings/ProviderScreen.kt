@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -70,6 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -393,8 +397,9 @@ fun ProviderScreen(
             delay(500L)
         }
     }
-    DisposableEffect(Unit) {
-        val window = (context as? android.app.Activity)?.window
+    val activity = LocalActivity.current
+    DisposableEffect(activity) {
+        val window = activity?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
             key = ""
@@ -416,15 +421,15 @@ fun ProviderScreen(
     }
     val keepScreenOn = pairingStarting || pairing != null
     val view = LocalView.current
-    DisposableEffect(keepScreenOn, view) {
-        val window = (context as? android.app.Activity)?.window
+    DisposableEffect(keepScreenOn, view, activity) {
+        val window = activity?.window
         if (keepScreenOn) {
             view.keepScreenOn = true
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
-            view.keepScreenOn = false
             if (keepScreenOn) {
+                view.keepScreenOn = false
                 window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
@@ -476,7 +481,9 @@ fun ProviderScreen(
                     // A missing adapter is a configuration error, not a null to assert away:
                     // report it as a validation failure the user can see.
                     val adapter = app.provider(p.type) ?: return@save ProviderError.PROTOCOL
-                    adapter.validate(p, candidate)
+                    withTimeoutOrNull(DISCOVERY_BUDGET_MS) {
+                        adapter.validate(p, candidate)
+                    } ?: ProviderError.TIMEOUT
                 }
             runCatching { app.settings.recordRecentModel(targetProfile.id, targetProfile.selectedModelId) }
             pickerModelCache = pickerModelCache - targetProfile.id
@@ -610,6 +617,17 @@ fun ProviderScreen(
         pairingConnected = false
         pairingHasSavedKey = false
         pairingNote = note
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_STOP && (pairing != null || pairingStarting)) {
+                    stopPairing()
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun stepBack() {
@@ -889,7 +907,11 @@ fun ProviderScreen(
                                                 pairingAcceptJob = saveJob
                                                 val outcome =
                                                     runBlocking {
-                                                        withTimeoutOrNull(25_000L) { deferred.await() }
+                                                        withTimeoutOrNull(
+                                                            DISCOVERY_BUDGET_MS + 10_000L,
+                                                        ) {
+                                                            deferred.await()
+                                                        }
                                                     }
                                                 if (outcome == null) {
                                                     saveJob.cancel()
@@ -2161,11 +2183,16 @@ fun ProviderScreen(
                             modifier = Modifier.fillMaxWidth(),
                             enabled = !busy && !pairingStarting && pairing == null,
                             colors =
-                                ButtonDefaults.buttonColors(
-                                    containerColor =
-                                        if (confirmDelete) Color(0xFF3A1214) else Color.Transparent,
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
+                                if (confirmDelete) {
+                                    ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF3A1214),
+                                        contentColor = MaterialTheme.colorScheme.error,
+                                    )
+                                } else {
+                                    ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error,
+                                    )
+                                },
                             border =
                                 ButtonDefaults.outlinedButtonBorder(
                                     enabled = !busy && !pairingStarting && pairing == null,

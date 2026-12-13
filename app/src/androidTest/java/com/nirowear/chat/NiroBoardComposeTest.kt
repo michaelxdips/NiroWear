@@ -670,6 +670,28 @@ class NiroBoardComposeTest {
         composeRule.onNodeWithTag("niroboard_alpha_space").performTouchInput { up() }
         composeRule.waitUntil(3_000) { harness.field.text == "hi\n" }
         assertEquals(TextRange(3), harness.field.selection)
+
+        // Punctuation layer `↵` key inserts newline directly and exposes localized "New line" label.
+        composeRule.onNodeWithTag("niroboard_punct").performClick()
+        awaitTag("niroboard_alpha_p_enter")
+        composeRule.onNodeWithContentDescription("New line").assertIsDisplayed()
+        composeRule.onNodeWithTag("niroboard_alpha_p_enter").performClick()
+        composeRule.waitForIdle()
+        assertEquals("hi\n\n", harness.field.text)
+        composeRule.onNodeWithTag("niroboard_punct_abc").performClick()
+        awaitTag("niroboard_alpha_m")
+
+        // Alphabet Row 3 rightmost key (`m`) must not have its tap stolen by neighboring `⌫` (auto-caps after `\n` yields `M`).
+        composeRule.onNodeWithTag("niroboard_alpha_m").performClick()
+        composeRule.waitForIdle()
+        assertEquals("hi\n\nM", harness.field.text)
+
+        // Math page long-press on `⇥` inserts newline when outside a matrix environment.
+        composeRule.onNodeWithTag("niroboard_sigma").performClick()
+        awaitTag("niroboard_next_slot")
+        composeRule.onNodeWithTag("niroboard_next_slot").performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals("hi\n\nM\n", harness.field.text)
     }
 
     @Test

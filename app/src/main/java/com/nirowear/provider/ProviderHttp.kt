@@ -375,6 +375,10 @@ private val LARGE_TERMINAL_EVENT_TYPES =
         "response.output_text.done",
         "response.content_part.done",
         "response.output_item.done",
+        "response.refusal.done",
+        "response.reasoning_text.done",
+        "response.reasoning_summary_text.done",
+        "response.reasoning_summary_part.done",
     )
 
 private fun isLargeTerminalFrame(

@@ -197,7 +197,7 @@
     <string name="chat_math_env_cell">Sel matriks berikutnya</string>
     <string name="chat_math_env_row">Baris matriks baru</string>
     <string name="chat_math_enter">Baris baru</string>
-    <string name="chat_math_space_scrub_hint">Geser spasi untuk pindahkan kursor</string>
+    <string name="chat_math_space_scrub_hint">Geser untuk pindahkan kursor, tahan untuk baris baru</string>
     <string name="chat_math_macro_complete">Sisipkan %1$s</string>
     <string name="chat_math_cat_picker_open">Pemilih kategori terbuka</string>
     <string name="chat_math_cat_picker_closed">Pemilih kategori tertutup</string>

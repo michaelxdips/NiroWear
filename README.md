@@ -13,7 +13,7 @@
 
 [Install](#install) · [Capabilities](#capabilities) · [Providers](#provider-setup) · [Architecture](#architecture) · [Build](#build-from-source) · [Evidence](#testing-and-evidence) · [Limitations](#known-limitations)
 
-[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.5.1 notes](docs/release/RELEASE_NOTES_0.5.1.md)
+[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.5.2 notes](docs/release/RELEASE_NOTES_0.5.2.md)
 
 </div>
 
@@ -70,7 +70,7 @@ Room stores raw assistant Markdown so future parser updates apply to saved threa
 - Incoming SSE deltas coalesce at a 16 ms frame budget via `StreamParse` and single-flight `parseDispatcher` with safe top-level prefix caching. When you scroll up during output, auto-follow pauses and a `Latest` action appears to jump back to the end.
 - Tapping `Stop` cancels the active OkHttp call and keeps received partial text under `STOPPED` status. The next prompt sends a fresh request and never replays prior partial output.
 - Editing an earlier user message replaces that row, deletes subsequent messages in one Room transaction, and generates a single linear continuation.
-- History supports multi-term ASCII `LIKE` search (`SearchHit`) across all stored conversations.
+- History supports multi-term case-insensitive search (`SearchHit`) across all stored conversations, using SQLite `LIKE` for pure-ASCII queries and bounded NFC Unicode matching for accented, Greek, and Cyrillic queries.
 
 ### Input, pairing, security, and localization
 
