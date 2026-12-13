@@ -16,6 +16,7 @@ NiroWear application source is MIT-licensed. Third-party components retain their
 | JetBrains annotations 23.0.0 | [Apache-2.0](JETBRAINS-ANNOTATIONS-LICENSE.txt) |
 | DataStore repackaged protobuf-javalite 4.28.2 | [Packaged BSD terms](DATASTORE-PROTOBUF-BSD-3-Clause.txt), [full protobuf copyright/license](PROTOBUF-UPSTREAM-SUPPLEMENTAL.txt) |
 | Public Suffix List data bundled by OkHttp | [MPL-2.0](MPL-2.0.txt), [NOTICE](PUBLIC_SUFFIX_LIST-NOTICE.txt), [corresponding unmodified source list](PUBLIC_SUFFIX_LIST.dat) |
+| Google Play Services SDK components bundled transitively via `androidx.wear:wear-remote-interactions:1.2.0` (`com.google.android.gms:play-services-base:17.5.0`, `play-services-basement:18.10.0`, `play-services-tasks:17.2.0`, `play-services-wearable:17.1.0`) | Android Software Development Kit License |
 
 Public Suffix List source is supplied here and inside the APK. Its MPL obligations do not require publishing independent NiroWear application source.
 

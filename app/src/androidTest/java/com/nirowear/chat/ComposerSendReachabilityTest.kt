@@ -45,7 +45,7 @@ class ComposerSendReachabilityTest {
 
     /** On API 34 the IME window can be the active root, so scan every window, as a reader would. */
     private fun scan(): List<AccessibilityNodeInfo> {
-        i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         val roots =
             i.uiAutomation.windows.mapNotNull { it.root } +
                 listOfNotNull(i.uiAutomation.rootInActiveWindow)

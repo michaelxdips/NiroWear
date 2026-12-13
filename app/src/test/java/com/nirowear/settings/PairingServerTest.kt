@@ -16,7 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -74,7 +74,7 @@ class PairingServerTest {
      * clicking through the browser warning, and no test may depend on a CA the watch cannot obtain.
      */
     private fun connection(url: String): HttpURLConnection =
-        (URL(url).openConnection() as HttpsURLConnection).apply {
+        (URI(url).toURL().openConnection() as HttpsURLConnection).apply {
             sslSocketFactory = trustAll.socketFactory
             hostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier()
             // Non-infinite, so a server that never answers fails the test instead of hanging it.
@@ -718,6 +718,60 @@ class PairingServerTest {
             assertEquals(200, okCode)
             assertEquals("https://api.groq.com/openai/v1", received.get()?.baseUrl)
             assertEquals("", received.get()?.apiKey)
+        }
+    }
+
+    @Test
+    fun modelsAndValidateReturnCredentialReentryWithoutConsumingWhenSavedSecretUnavailable() {
+        val received = AtomicReference<PairingPayload?>(null)
+        val readSecret: (String) -> String = { throw com.nirowear.security.CredentialUnavailable() }
+        val preset =
+            PairingPreset(
+                type = ProviderType.OPENAI,
+                name = "OpenAI",
+                baseUrl = "https://api.openai.com/v1",
+                modelId = "gpt-4o",
+                hasSavedKey = true,
+            )
+        val pairing =
+            PairingServer(
+                host = "127.0.0.1",
+                initialPreset = preset,
+                onFetchModels = {
+                    try {
+                        readSecret("saved-ref")
+                        ModelDiscoveryResult.Models(listOf("unused"))
+                    } catch (_: com.nirowear.security.CredentialUnavailable) {
+                        ModelDiscoveryResult.Unavailable(ProviderError.CREDENTIAL_REENTRY)
+                    }
+                },
+                onValidatePayload = {
+                    try {
+                        readSecret("saved-ref")
+                        null
+                    } catch (_: com.nirowear.security.CredentialUnavailable) {
+                        ProviderError.CREDENTIAL_REENTRY
+                    }
+                },
+            ) { received.set(it) }.apply { start() }
+
+        pairing.use {
+            val hs = get(pairing.url + "handshake").second
+            val browser = Browser(hs, capability(pairing.url))
+
+            val modelReq = """{"type":"OPENAI","base":"https://api.openai.com/v1","key":""}"""
+            val (mCode, mBody) = post(pairing.url + "models", browser.encrypt(modelReq))
+            assertEquals(200, mCode)
+            assertTrue("Expected ok:false & CREDENTIAL_REENTRY in /models body, got: $mBody", mBody.contains(""""ok":false""") && mBody.contains("CREDENTIAL_REENTRY"))
+
+            val validateReq =
+                """{"v":1,"type":"OPENAI","name":"OpenAI","base":"https://api.openai.com/v1","model":"gpt-4o","key":""}"""
+            val (vCode, vBody) = post(pairing.url + "validate", browser.encrypt(validateReq))
+            assertEquals(200, vCode)
+            assertTrue("Expected ok:false & CREDENTIAL_REENTRY in /validate body, got: $vBody", vBody.contains(""""ok":false""") && vBody.contains("CREDENTIAL_REENTRY"))
+
+            assertNull("CREDENTIAL_REENTRY must not consume pairing session", received.get())
+            assertEquals(200, post(pairing.url + "pair", browser.encrypt(payload())).first)
         }
     }
 }

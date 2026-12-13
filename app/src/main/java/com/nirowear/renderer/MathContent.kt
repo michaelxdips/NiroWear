@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -254,8 +255,10 @@ private fun MathInspectDialog(
             maxWidthPx = 0,
         )
     var lastDrawable by remember(source) { mutableStateOf<Drawable?>(null) }
-    if (zoomedDrawable != null) {
-        lastDrawable = zoomedDrawable
+    LaunchedEffect(source, zoomedDrawable) {
+        if (zoomedDrawable != null) {
+            lastDrawable = zoomedDrawable
+        }
     }
     val displayDrawable = zoomedDrawable ?: lastDrawable
     val hScroll = rememberScrollState()
@@ -308,6 +311,7 @@ private fun MathInspectDialog(
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
                 Box(
@@ -331,6 +335,7 @@ private fun MathInspectDialog(
                         color = Color.White,
                         maxLines = 1,
                         softWrap = false,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
             }

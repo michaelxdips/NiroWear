@@ -30,7 +30,7 @@ class LinkTouchTargetTest {
             val deadline = SystemClock.uptimeMillis() + 10000
             var node: AccessibilityNodeInfo? = null
             while (SystemClock.uptimeMillis() < deadline) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 node = nodes(i.uiAutomation.rootInActiveWindow).firstOrNull { it.text?.contains("Before") == true }
                 if (node != null) break
                 SystemClock.sleep(100)

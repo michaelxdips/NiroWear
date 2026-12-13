@@ -30,6 +30,7 @@ import com.nirowear.provider.StreamEvent
 import com.nirowear.security.CredentialUnavailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -243,15 +244,31 @@ internal fun mergeLiveMessage(
     return merged
 }
 
-class ChatViewModel(
+class ChatViewModel private constructor(
     application: Application,
-    savedState: SavedStateHandle? = null,
+    savedState: SavedStateHandle?,
+    private val testScope: CoroutineScope?,
+    testDao: com.nirowear.data.ChatDao?,
 ) : AndroidViewModel(application) {
+    @JvmOverloads
+    constructor(
+        application: Application,
+        savedState: SavedStateHandle? = null,
+    ) : this(application, savedState, testScope = null, testDao = null)
+
+    internal constructor(
+        application: Application,
+        testScope: CoroutineScope,
+        testDao: com.nirowear.data.ChatDao,
+    ) : this(application, savedState = null, testScope = testScope, testDao = testDao)
+
     private val app = application as NiroApplication
 
     // Kept as a direct nullable field (not `by lazy` delegate) so reflection in HistoryReadFailureTest
     // can swap `dao` while still deferring Room database open off the Main thread on cold start.
-    @Volatile private var dao: com.nirowear.data.ChatDao? = null
+    @Volatile private var dao: com.nirowear.data.ChatDao? = testDao
+
+    private val activeScope: CoroutineScope get() = testScope ?: viewModelScope
 
     private fun requireDao(): com.nirowear.data.ChatDao = dao ?: app.database.chats().also { dao = it }
 
@@ -311,21 +328,31 @@ class ChatViewModel(
     private val mutableState = MutableStateFlow(ChatState())
     val state = mutableState.asStateFlow()
     private var generation: Job? = null
+    private var cancelledGeneration: Job? = null
     private var pendingSave: (suspend () -> Unit)? = null
 
+    private fun cancelGeneration() {
+        val current = generation ?: return
+        cancelledGeneration = current
+        generation = null
+        current.cancel()
+    }
+
     init {
-        // Background key cleanup is serialized against save()/delete() by ProviderSettings.mutex, so it
-        // runs independently without blocking startup readiness or the first Send.
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                app.settings.recover()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                mutableState.update { it.copy(error = FailureToken.KEY_CLEANUP_PENDING) }
+        if (testScope == null) {
+            // Background key cleanup is serialized against save()/delete() by ProviderSettings.mutex, so it
+            // runs independently without blocking startup readiness or the first Send.
+            activeScope.launch(Dispatchers.IO) {
+                try {
+                    app.settings.recover()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    mutableState.update { it.copy(error = FailureToken.KEY_CLEANUP_PENDING) }
+                }
             }
         }
-        viewModelScope.launch {
+        activeScope.launch {
             try {
                 val latestConversation =
                     withContext(Dispatchers.IO) {
@@ -374,7 +401,7 @@ class ChatViewModel(
         history?.cancel()
         messages.value = emptyList()
         history =
-            viewModelScope.launch {
+            activeScope.launch {
                 try {
                     streamingBaseRows
                         .flatMapLatest { frozen ->
@@ -456,12 +483,13 @@ class ChatViewModel(
             )
         if (decision == DeleteDecision.BLOCKED || id in mutableDeletingIds.value) return
         mutableDeletingIds.update { it + id }
-        viewModelScope.launch {
+        activeScope.launch {
             try {
                 withContext(Dispatchers.IO + NonCancellable) {
                     requireDao().deleteConversation(id)
                 }
                 if (mutableState.value.conversationId == id) {
+                    cancelGeneration()
                     streamingBaseRows.value = null
                     liveAnswer.value = null
                     history?.cancel()
@@ -494,7 +522,7 @@ class ChatViewModel(
     ) {
         val normalized = formatConversationTitle(newTitle, fallback = "")
         if (initFailed || !ready.isCompleted || normalized.isEmpty()) return
-        viewModelScope.launch {
+        activeScope.launch {
             try {
                 withContext(Dispatchers.IO + NonCancellable) {
                     requireDao().retitle(conversationId, normalized)
@@ -512,7 +540,7 @@ class ChatViewModel(
         pinned: Boolean,
     ) {
         if (initFailed || !ready.isCompleted) return
-        viewModelScope.launch {
+        activeScope.launch {
             try {
                 withContext(Dispatchers.IO + NonCancellable) {
                     requireDao().setPinned(conversationId, pinned)
@@ -544,7 +572,7 @@ class ChatViewModel(
     }
 
     fun setVoiceLanguagePref(pref: VoiceLanguagePref) {
-        viewModelScope.launch {
+        activeScope.launch {
             runCatching {
                 app.settings.setVoiceLanguagePref(pref)
             }.onFailure { error ->
@@ -640,7 +668,7 @@ class ChatViewModel(
 
     fun persistDraftIfLive() {
         if (!composerLoaded || composerBusy || !composerLive) return
-        viewModelScope.launch {
+        activeScope.launch {
             draftMutex.withLock {
                 if (!composerLoaded || composerBusy || !composerLive) return@withLock
                 val snapshot = composerField.text
@@ -673,8 +701,10 @@ class ChatViewModel(
         retry: Boolean = false,
         onDraftSaved: ((Boolean) -> Unit)? = null,
     ): Boolean {
+        val activeConversationId = mutableState.value.conversationId
         if (prompt?.isBlank() == true || mutableState.value.unsaved || mutableState.value.generating ||
-            generation?.isActive == true
+            generation?.isActive == true ||
+            (activeConversationId != null && activeConversationId in mutableDeletingIds.value)
         ) {
             return false
         }
@@ -713,7 +743,7 @@ class ChatViewModel(
                 null
             }
         generation =
-            viewModelScope.launch {
+            activeScope.launch {
                 val chats = requireDao()
                 var assistantId: Long? = null
                 val text = StringBuilder()
@@ -1010,103 +1040,107 @@ class ChatViewModel(
                     withContext(NonCancellable) {
                         uiFlusher?.cancelAndJoin()
                         checkpoints?.cancelAndJoin()
-                        val finalText = synchronized(text) { text.toString() }
+                        if (cancelledGeneration === streamJob) {
+                            cancelledGeneration = null
+                        } else {
+                            val finalText = synchronized(text) { text.toString() }
 
-                        fun settleCancellation() {
-                            if (streamJob.isCancelled && terminal != "SUCCESS") {
-                                terminal = "STOPPED"
-                                failure = null
-                                localPhases = null
+                            fun settleCancellation() {
+                                if (streamJob.isCancelled && terminal != "SUCCESS") {
+                                    terminal = "STOPPED"
+                                    failure = null
+                                    localPhases = null
+                                }
                             }
-                        }
-                        try {
-                            assistantId?.let {
-                                ChatStorageProbe.finishing()
-                                settleCancellation()
-                                chats.finish(it, finalText, terminal, failure, localPhases)
-                            }
-                        } catch (_: Exception) {
-                            settleCancellation()
-                            val savedId = assistantId
-                            val savedStatus = terminal
-                            val savedFailure = failure
-                            val savedPhases = localPhases
-                            pendingSave = {
-                                savedId?.let {
+                            try {
+                                assistantId?.let {
                                     ChatStorageProbe.finishing()
-                                    chats.finish(it, finalText, savedStatus, savedFailure, savedPhases)
-                                    liveAnswer.update { current ->
-                                        if (current?.id == it) {
-                                            current.copy(
-                                                rawContent = finalText,
-                                                status = savedStatus,
-                                                error = savedFailure,
-                                            )
-                                        } else {
-                                            current
+                                    settleCancellation()
+                                    chats.finish(it, finalText, terminal, failure, localPhases)
+                                }
+                            } catch (_: Exception) {
+                                settleCancellation()
+                                val savedId = assistantId
+                                val savedStatus = terminal
+                                val savedFailure = failure
+                                val savedPhases = localPhases
+                                pendingSave = {
+                                    savedId?.let {
+                                        ChatStorageProbe.finishing()
+                                        chats.finish(it, finalText, savedStatus, savedFailure, savedPhases)
+                                        liveAnswer.update { current ->
+                                            if (current?.id == it) {
+                                                current.copy(
+                                                    rawContent = finalText,
+                                                    status = savedStatus,
+                                                    error = savedFailure,
+                                                )
+                                            } else {
+                                                current
+                                            }
                                         }
                                     }
                                 }
+                                failure = FailureToken.ANSWER_NOT_SAVED
+                                mutableState.update { it.copy(rawMarkdown = finalText, unsaved = true) }
                             }
-                            failure = FailureToken.ANSWER_NOT_SAVED
-                            mutableState.update { it.copy(rawMarkdown = finalText, unsaved = true) }
-                        }
-                        val recordingId = mutableState.value.conversationId ?: newConversationId
-                        if (assistantId == null && !nothingSent && recordingId != null &&
-                            ((editId == null && !retry) || wrote)
-                        ) {
-                            runCatching {
-                                suspend fun recordFailureWrite() {
-                                    chats.ensureConversation(
-                                        Conversation(
+                            val recordingId = mutableState.value.conversationId ?: newConversationId
+                            if (assistantId == null && !nothingSent && recordingId != null &&
+                                ((editId == null && !retry) || wrote)
+                            ) {
+                                runCatching {
+                                    suspend fun recordFailureWrite() {
+                                        chats.ensureConversation(
+                                            Conversation(
+                                                recordingId,
+                                                formatConversationTitle(prompt),
+                                                System.currentTimeMillis(),
+                                            ),
+                                        )
+                                        chats.recordFailure(
                                             recordingId,
-                                            formatConversationTitle(prompt),
-                                            System.currentTimeMillis(),
-                                        ),
-                                    )
-                                    chats.recordFailure(
-                                        recordingId,
-                                        if (editId == null && !retry) prompt?.trim() else null,
-                                        usedProfile,
-                                        failure,
-                                        status = if (failure == null) "STOPPED" else "ERROR",
-                                        consumeComposerDraft = onDraftSaved != null,
-                                    )
-                                    if (onDraftSaved != null) composerCommitted()
-                                }
-                                if (onDraftSaved != null) {
-                                    draftMutex.withLock { recordFailureWrite() }
-                                } else {
-                                    recordFailureWrite()
-                                }
-                            }.onSuccess {
-                                if (mutableState.value.conversationId == null) {
-                                    mutableState.update { it.copy(conversationId = recordingId) }
-                                    observe(recordingId)
+                                            if (editId == null && !retry) prompt?.trim() else null,
+                                            usedProfile,
+                                            failure,
+                                            status = if (failure == null) "STOPPED" else "ERROR",
+                                            consumeComposerDraft = onDraftSaved != null,
+                                        )
+                                        if (onDraftSaved != null) composerCommitted()
+                                    }
+                                    if (onDraftSaved != null) {
+                                        draftMutex.withLock { recordFailureWrite() }
+                                    } else {
+                                        recordFailureWrite()
+                                    }
+                                }.onSuccess {
+                                    if (mutableState.value.conversationId == null) {
+                                        mutableState.update { it.copy(conversationId = recordingId) }
+                                        observe(recordingId)
+                                    }
                                 }
                             }
-                        }
-                        // Publish the finalized row synchronously BEFORE clearing streamingBaseRows so
-                        // `messages` already reflects the terminal status/error on the same commit.
-                        val frozen = streamingBaseRows.value
-                        val finalized =
-                            liveAnswer.value?.copy(rawContent = finalText, status = terminal, error = failure)
-                        liveAnswer.value = finalized
-                        if (frozen != null &&
-                            finalized != null &&
-                            frozen.firstOrNull()?.conversationId == finalized.conversationId
-                        ) {
-                            messages.value = mergeLiveMessage(frozen, finalized, finalized.conversationId)
-                        }
-                        streamingBaseRows.value = null
-                        if (generation === streamJob) generation = null
-                        mutableState.update {
-                            it.copy(
-                                generating = false,
-                                working = false,
-                                interrupted = terminal == "STOPPED",
-                                error = failure,
-                            )
+                            // Publish the finalized row synchronously BEFORE clearing streamingBaseRows so
+                            // `messages` already reflects the terminal status/error on the same commit.
+                            val frozen = streamingBaseRows.value
+                            val finalized =
+                                liveAnswer.value?.copy(rawContent = finalText, status = terminal, error = failure)
+                            liveAnswer.value = finalized
+                            if (frozen != null &&
+                                finalized != null &&
+                                frozen.firstOrNull()?.conversationId == finalized.conversationId
+                            ) {
+                                messages.value = mergeLiveMessage(frozen, finalized, finalized.conversationId)
+                            }
+                            streamingBaseRows.value = null
+                            if (generation === streamJob) generation = null
+                            mutableState.update {
+                                it.copy(
+                                    generating = false,
+                                    working = false,
+                                    interrupted = terminal == "STOPPED",
+                                    error = failure,
+                                )
+                            }
                         }
                     }
                 }
@@ -1135,7 +1169,7 @@ class ChatViewModel(
         if (generation?.isActive == true || mutableState.value.generating) return
         mutableState.update { it.copy(generating = true) }
         generation =
-            viewModelScope.launch {
+            activeScope.launch {
                 val retryJob = currentCoroutineContext()[Job]
                 try {
                     save()
@@ -1150,8 +1184,12 @@ class ChatViewModel(
                 } catch (_: Exception) {
                     mutableState.update { it.copy(error = FailureToken.SAVE_STILL_FAILING) }
                 } finally {
-                    if (generation === retryJob) generation = null
-                    mutableState.update { it.copy(generating = false) }
+                    if (cancelledGeneration === retryJob) {
+                        cancelledGeneration = null
+                    } else {
+                        if (generation === retryJob) generation = null
+                        mutableState.update { it.copy(generating = false) }
+                    }
                 }
             }
     }
@@ -1171,15 +1209,19 @@ class ChatViewModel(
         messages.value = emptyList()
         mutableState.value = ChatState(rawMarkdown = "", generating = true)
         generation =
-            viewModelScope.launch {
+            activeScope.launch {
                 val fakeJob = currentCoroutineContext()[Job]
                 try {
                     fakeStream(source).collect { chunk ->
                         mutableState.update { it.copy(rawMarkdown = it.rawMarkdown.orEmpty() + chunk) }
                     }
                 } finally {
-                    if (generation === fakeJob) generation = null
-                    mutableState.update { it.copy(generating = false) }
+                    if (cancelledGeneration === fakeJob) {
+                        cancelledGeneration = null
+                    } else {
+                        if (generation === fakeJob) generation = null
+                        mutableState.update { it.copy(generating = false) }
+                    }
                 }
             }
     }

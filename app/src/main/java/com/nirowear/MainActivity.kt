@@ -2,7 +2,9 @@ package com.nirowear
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import android.os.Bundle
 import android.os.SystemClock
 import android.speech.RecognizerIntent
@@ -53,13 +55,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -87,6 +93,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -101,6 +108,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
@@ -110,15 +118,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.traversalIndex
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,11 +135,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.Text
 import com.nirowear.chat.BindRotaryScrollAccumulator
+import com.nirowear.chat.ChatState
 import com.nirowear.chat.ChatViewModel
 import com.nirowear.chat.MAX_SCROLL_ANCHORS
 import com.nirowear.chat.MathPaletteScreen
@@ -157,21 +160,25 @@ import com.nirowear.chat.needsParse
 import com.nirowear.chat.putBoundedAnchor
 import com.nirowear.chat.voiceLanguageTag
 import com.nirowear.data.ProviderSettingsState
-import com.nirowear.data.VoiceLanguagePref
+import com.nirowear.data.StoredMessage
 import com.nirowear.renderer.ContentBlock
 import com.nirowear.renderer.DocumentBlock
 import com.nirowear.renderer.InlineContent
+import com.nirowear.renderer.RenderUnit
 import com.nirowear.renderer.RenderUnitView
 import com.nirowear.renderer.ResponseParser
 import com.nirowear.renderer.renderUnitsFor
 import com.nirowear.renderer.unitRangeByBlock
 import com.nirowear.settings.ProviderScreen
 import com.nirowear.ui.NiroWearColorScheme
+import com.nirowear.ui.WatchMetrics
 import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.chordWidthDp
 import com.nirowear.ui.rememberWatchMetrics
 import com.nirowear.ui.roundEdgeTaper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -229,16 +236,14 @@ private class ComposerSessionTracker(
     }
 }
 
-private val NewlineGlyphTransformation =
-    VisualTransformation { raw ->
-        val src = raw.text
-        val mapped =
-            if (src.indexOf('\n') >= 0 || src.indexOf('\r') >= 0) {
-                src.replace('\r', '↵').replace('\n', '↵')
-            } else {
-                src
+private val NewlineGlyphOutputTransformation =
+    OutputTransformation {
+        for (i in 0 until length) {
+            val ch = charAt(i)
+            if (ch == '\r' || ch == '\n') {
+                replace(i, i + 1, "↵")
             }
-        TransformedText(AnnotatedString(mapped), OffsetMapping.Identity)
+        }
     }
 
 private fun systemKeyboardUndoKind(
@@ -861,8 +866,11 @@ private fun ChatReader(initialSection: String?) {
         }
     }
     val activity = LocalActivity.current
+    var activeComposerVoiceInserter by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var activeComposerFieldSync by remember { mutableStateOf<(() -> Unit)?>(null) }
     val savePosition by rememberUpdatedState({
         if (editing && editedId == null) {
+            activeComposerFieldSync?.invoke()
             if (activity?.isFinishing != true) chat.persistDraftIfLive()
         } else if (!sectionMenu && !jumpMenu && !historyScreen && !providerScreen && !editing) {
             saveReaderPosition()
@@ -914,8 +922,6 @@ private fun ChatReader(initialSection: String?) {
     val draftNotice = stringResource(R.string.chat_draft_not_saved)
     val voiceFailedNotice = stringResource(R.string.chat_voice_failed)
     val backUnsavedNotice = stringResource(R.string.chat_back_unsaved_guard)
-
-    var activeComposerVoiceInserter by remember { mutableStateOf<((String) -> Unit)?>(null) }
 
     fun openComposer(spoken: String?) {
         // Keep recognition in memory even if restoring the saved slot fails or is in flight.
@@ -1011,6 +1017,7 @@ private fun ChatReader(initialSection: String?) {
             editField = TextFieldValue()
             editedId = null
         } else if (!chat.composerBusy) {
+            activeComposerFieldSync?.invoke()
             val closing = chat.composerField.text
             chat.composerBusy = true
             draftScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1092,7 +1099,6 @@ private fun ChatReader(initialSection: String?) {
                             providerOpenModelPicker = false
                         },
                     )
-                    return@AnimatedContent
                 }
 
                 ActiveScreen.HISTORY -> {
@@ -1157,1269 +1163,1496 @@ private fun ChatReader(initialSection: String?) {
                             chat.deleteConversation(id)
                         },
                     )
-                    return@AnimatedContent
                 }
 
                 ActiveScreen.COMPOSER -> {
-                    val exitSnapshot = remember { ComposerExitSnapshot() }
-                    val sessionTracker = remember { ComposerSessionTracker() }
-                    val sessionKey = sessionTracker.nextKey(editing)
-                    val displayEditedId = if (editing) editedId else exitSnapshot.editedId
-                    val composing = displayEditedId != null
-                    val editorField =
-                        if (editing) {
-                            if (composing) editField else chat.composerField
-                        } else {
-                            exitSnapshot.field
-                        }
-                    val editorText = editorField.text
-                    val liveCanSend =
-                        editorText.isNotBlank() &&
-                            !chat.composerBusy &&
-                            !chatState.generating &&
-                            !chatState.unsaved
-                    val canSendDisplay = if (editing) liveCanSend else exitSnapshot.canSend
-                    if (editing) {
-                        exitSnapshot.editedId = editedId
-                        exitSnapshot.field = editorField
-                        exitSnapshot.canSend = liveCanSend
-                    }
-
-                    fun showReader() {
-                        editing = false
-                        renderLab = false
-                        sectionMenu = false
-                        following = true
-                        followNewConversation = chatState.conversationId == null
-                        notice = ""
-                        composerNotice = ""
-                        editedId = null
-                    }
-
-                    // IME Send and the app's button take the same guarded path.
-                    fun submitEditor() {
-                        if (!editing || editorText.isBlank() || chat.composerBusy || chatState.generating ||
-                            chatState.unsaved
-                        ) {
-                            return
-                        }
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        val editTarget = editedId
-                        if (editTarget != null) {
-                            val trimmedEdit = editorText.trim()
-                            if (chat.edit(editTarget, trimmedEdit)) {
-                                anchors.remove(chatState.conversationId)
-                                lastEditAttempt = Triple(editTarget, trimmedEdit, chat.state.value.turnSeq)
-                                editField = TextFieldValue()
-                                showReader()
-                            }
-                        } else {
-                            chat.composerBusy = true
-                            if (!chat.sendComposer(editorText) { saved ->
-                                    chat.composerBusy = false
-                                    if (saved) showReader() else composerNotice = draftNotice
-                                }
-                            ) {
-                                chat.composerBusy = false
-                            }
-                        }
-                    }
-                    val focusRequester = remember { FocusRequester() }
-                    val keyboardController =
-                        androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-                    var showMathPalette by remember(sessionKey, displayEditedId) {
-                        mutableStateOf(providerState.mathKeyboardEnabled)
-                    }
-                    var userChoseSystemKeyboard by remember(sessionKey, displayEditedId) { mutableStateOf(false) }
-                    var returningFromMathPalette by remember(sessionKey, displayEditedId) { mutableStateOf(false) }
-                    val mathUndo = remember(sessionKey, displayEditedId) { MathUndoStack() }
-                    DisposableEffect(editing, composing, mathUndo) {
-                        if (editing) {
-                            activeComposerVoiceInserter = { spoken ->
-                                if (editing && !(!composing && chat.composerBusy)) {
-                                    val current = if (composing) editField else chat.composerField
-                                    val next = insertTextAtSelection(current, spoken)
-                                    if (next != current) {
-                                        mathUndo.pushEdit(
-                                            current.copy(composition = null),
-                                            UndoEditKind.EXTERNAL,
-                                            SystemClock.uptimeMillis(),
-                                        )
-                                        if (composing) {
-                                            editField = next
-                                        } else {
-                                            chat.composerField = next
-                                        }
-                                        composerNotice = ""
-                                    }
-                                }
-                            }
-                        }
-                        onDispose { activeComposerVoiceInserter = null }
-                    }
-                    LaunchedEffect(sessionKey, displayEditedId, composing) {
-                        if (editing && providerState.mathKeyboardEnabled) {
-                            chat.niroBoardPageState =
-                                chat.niroBoardPageState.copy(
-                                    page = NiroBoardPage.Alphabet,
-                                    manualOverrideInsideMath = null,
-                                    punctuationLayer = false,
-                                    deferPageSwitch = false,
-                                )
-                        }
-                    }
-                    LaunchedEffect(providerState.mathKeyboardEnabled, providerState.error) {
-                        if (providerState.error == null) {
-                            if (!providerState.mathKeyboardEnabled) {
-                                showMathPalette = false
-                                userChoseSystemKeyboard = false
-                            } else if (!userChoseSystemKeyboard) {
-                                showMathPalette = true
-                            }
-                        }
-                    }
-                    LaunchedEffect(sessionKey, showMathPalette) {
-                        if (!editing) return@LaunchedEffect
-                        if (showMathPalette) {
-                            keyboardController?.hide()
-                        } else {
-                            // Focus once after BasicTextField is composed; only force-show the full-screen
-                            // Wear IME when returning from NiroBoard, not on initial entry.
-                            focusRequester.requestFocus()
-                            if (returningFromMathPalette) {
-                                returningFromMathPalette = false
-                                keyboardController?.show()
-                            }
-                        }
-                    }
-                    BackHandler(editing && showMathPalette && chat.niroBoardPageState.page is NiroBoardPage.Math) {
-                        val curText = if (composing) editField.text else chat.composerField.text
-                        val curCaret =
-                            (if (composing) editField.selection.min else chat.composerField.selection.min)
-                                .coerceIn(0, curText.length)
-                        chat.niroBoardPageState =
-                            NiroBoardController.reducePage(
-                                chat.niroBoardPageState,
-                                NiroBoardEvent.ManualToAlphabet(curText, curCaret),
-                            )
-                    }
-                    if (showMathPalette) {
-                        MathPaletteScreen(
-                            value = editorField,
-                            canSend = canSendDisplay,
-                            isEditing = composing,
-                            isBusy = !composing && chat.composerBusy,
-                            notice = composerNotice,
-                            undoStack = mathUndo,
-                            pageState = chat.niroBoardPageState,
-                            mruIds = providerState.mathMruIds,
-                            onRecordMru = { keyId ->
-                                if (!editing) return@MathPaletteScreen
-                                draftScope.launch {
-                                    runCatching {
-                                        val app =
-                                            (activity?.applicationContext as? NiroApplication)
-                                                ?: (screenContext.applicationContext as? NiroApplication)
-                                        app?.settings?.recordMathMru(keyId)
-                                    }
-                                }
-                            },
-                            onPageStateChange = {
-                                if (editing) chat.niroBoardPageState = it
-                            },
-                            onTransformField = { recordUndo, transform ->
-                                if (!editing || (!composing && chat.composerBusy)) {
-                                    null
-                                } else {
-                                    val current = if (composing) editField else chat.composerField
-                                    val next = transform(current)
-                                    if (next != current) {
-                                        if (recordUndo) {
-                                            mathUndo.pushEdit(
-                                                current,
-                                                UndoEditKind.EXTERNAL,
-                                                SystemClock.uptimeMillis(),
-                                            )
-                                        }
-                                        if (composing) {
-                                            editField = next
-                                        } else {
-                                            chat.composerField = next
-                                        }
-                                    }
-                                    current to next
-                                }
-                            },
-                            onSwitchToSystemKeyboard = {
-                                if (!editing) return@MathPaletteScreen
-                                userChoseSystemKeyboard = true
-                                returningFromMathPalette = true
-                                showMathPalette = false
-                            },
-                            onDismissNotice = {
-                                if (editing) composerNotice = ""
-                            },
-                            onSend = {
-                                if (!editing) return@MathPaletteScreen
-                                submitEditor()
-                            },
-                            onVoiceInput = {
-                                if (editing) launchVoiceInput()
-                            },
-                            editTruncateCount = if (composing) editTruncateCount else 0,
-                        )
-                        return@AnimatedContent
-                    }
-                    Column(
-                        // imePadding, not just adjustResize: this app targets SDK 37, so on Android 15+
-                        // it is edge-to-edge by default and the IME arrives as an INSET the window no
-                        // longer shrinks for. Without consuming it, the keyboard covered the field and the
-                        // Send button on the 466 px dial.
-                        Modifier.fillMaxSize().imePadding().padding(
-                            horizontal = metrics.composerHorizontalDp,
-                            vertical = metrics.composerVerticalDp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            stringResource(R.string.chat_prompt),
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.align(Alignment.CenterHorizontally),
-                        )
-                        if (composing && editTruncateCount > 0) {
-                            Text(
-                                pluralStringResource(
-                                    R.plurals.chat_edit_truncation_warning,
-                                    editTruncateCount,
-                                    editTruncateCount,
-                                ),
-                                color = Color(0xFFFFB74D),
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier =
-                                    Modifier
-                                        .testTag("edit_truncation_warning")
-                                        .align(Alignment.CenterHorizontally),
-                            )
-                        }
-                        // A save failure leaves this editor open on purpose, so its error has to be visible
-                        // HERE — the reader's notice row is behind the editor and would never be seen.
-                        if (composerNotice.isNotEmpty()) {
-                            Text(
-                                composerNotice,
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center,
-                                modifier =
-                                    Modifier
-                                        .testTag("composer_notice")
-                                        .semantics { liveRegion = LiveRegionMode.Polite }
-                                        .align(Alignment.CenterHorizontally),
-                            )
-                        }
-                        // The `semantics` lambda is not a composable scope.
-                        val promptEditorLabel = stringResource(R.string.chat_prompt_editor)
-                        BasicTextField(
-                            value = editorField,
-                            onValueChange = {
-                                // While a save is settling the snapshot must not move under it; the editor
-                                // closes only after that write lands, so a keystroke here would be lost.
-                                if (!editing || (!composing && chat.composerBusy)) return@BasicTextField
-                                val previous = if (composing) editField else chat.composerField
-                                if (it.text != previous.text) {
-                                    composerNotice = ""
-                                    mathUndo.pushEdit(
-                                        previous.copy(composition = null),
-                                        systemKeyboardUndoKind(previous.text, it.text),
-                                        SystemClock.uptimeMillis(),
-                                    )
-                                }
-                                if (composing) {
-                                    editField = it
-                                } else {
-                                    chat.composerField = it
-                                }
-                            },
-                            modifier =
-                                Modifier
-                                    .testTag("composer_field")
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, Color(0xFF283440), RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF161B22))
-                                    // The field carries its own label. It used to rely on the visible
-                                    // "Prompt" heading above it, so TalkBack reached an unlabelled edit box
-                                    // and announced only "edit box" — the heading is a separate node and does
-                                    // not describe the field it sits above.
-                                    .semantics { contentDescription = promptEditorLabel }
-                                    .focusRequester(focusRequester)
-                                    .padding(8.dp),
-                            textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                            cursorBrush =
-                                androidx.compose.ui.graphics
-                                    .SolidColor(Color.White),
-                            visualTransformation = NewlineGlyphTransformation,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions =
-                                KeyboardActions(
-                                    onSend = {
-                                        if (editing) submitEditor()
-                                    },
-                                ),
-                            // singleLine is what makes the ImeAction above real. A multi-line
-                            // BasicTextField is flagged TYPE_TEXT_FLAG_MULTI_LINE, so Gboard Wear shows a
-                            // return key and the framework routes Enter to a newline instead of onSend —
-                            // measured on the reference watch: with the flag off, a composing draft
-                            // "hello" plus KEYCODE_ENTER became "hello\n" and nothing was sent. The
-                            // keyboard is a full-screen overlay here, so the draft is read in the IME's own
-                            // composing strip anyway and losing soft wrap inside the hidden field costs
-                            // nothing, while the Send key it buys is the only reachable one.
-                            singleLine = true,
-                        )
-                        val sendLabel =
-                            stringResource(if (!composing) R.string.chat_send else R.string.chat_edit_resend)
-                        val chordMaxDp =
-                            remember(metrics) {
-                                if (metrics.isRound) {
-                                    val d = minOf(metrics.widthDp, metrics.heightDp).toFloat()
-                                    (chordWidthDp(d, metrics.composerVerticalDp.value + 10f) - 4f)
-                                        .coerceAtLeast(118f)
-                                        .toInt()
-                                        .dp
-                                } else {
-                                    (metrics.widthDp - metrics.composerHorizontalDp.value * 2f)
-                                        .coerceAtLeast(118f)
-                                        .toInt()
-                                        .dp
-                                }
-                            }
-                        if (providerState.mathKeyboardEnabled) {
-                            val mathDesc = stringResource(R.string.chat_math_palette_open)
-                            val mathSendLabel =
-                                stringResource(
-                                    if (!composing) R.string.chat_send else R.string.chat_math_edit_resend_short,
-                                )
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .align(Alignment.CenterHorizontally)
-                                        .widthIn(max = chordMaxDp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .testTag("composer_sigma")
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF141A21))
-                                            .border(1.5.dp, Color(0xFF2D7F6F), CircleShape)
-                                            .clickable(role = Role.Button) {
-                                                if (!editing) return@clickable
-                                                val curText =
-                                                    if (composing) editField.text else chat.composerField.text
-                                                val curCaret =
-                                                    (
-                                                        if (composing) {
-                                                            editField.selection.min
-                                                        } else {
-                                                            chat.composerField.selection.min
-                                                        }
-                                                    ).coerceIn(0, curText.length)
-                                                chat.niroBoardPageState =
-                                                    NiroBoardController.reducePage(
-                                                        chat.niroBoardPageState,
-                                                        NiroBoardEvent.ManualToMath(curText, curCaret),
-                                                    )
-                                                userChoseSystemKeyboard = false
-                                                showMathPalette = true
-                                            }.semantics { contentDescription = mathDesc },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "Σ",
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF7EE6CC),
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                    )
-                                }
-                                Box(
-                                    modifier =
-                                        Modifier
-                                            .testTag("composer_send")
-                                            .weight(1f, fill = false)
-                                            .heightIn(min = 40.dp)
-                                            .widthIn(min = 76.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(if (canSendDisplay) Color(0xFF7EE6CC) else Color(0xFF1E242B))
-                                            .clickable(enabled = canSendDisplay, role = Role.Button) {
-                                                if (!editing) return@clickable
-                                                submitEditor()
-                                            }.semantics { contentDescription = sendLabel },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = mathSendLabel,
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (canSendDisplay) Color(0xFF081412) else Color(0xFF7D8794),
-                                        maxLines = 1,
-                                        textAlign = TextAlign.Center,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        } else {
-                            Button(
-                                onClick = {
-                                    if (!editing) return@Button
-                                    submitEditor()
-                                },
-                                enabled = canSendDisplay,
-                                modifier =
-                                    Modifier
-                                        .testTag("composer_send")
-                                        .widthIn(max = chordMaxDp)
-                                        .align(Alignment.CenterHorizontally),
-                            ) {
-                                Text(
-                                    sendLabel,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
-                    return@AnimatedContent
+                    ChatComposerScreen(
+                        chat = chat,
+                        chatState = chatState,
+                        providerState = providerState,
+                        editing = editing,
+                        editedId = editedId,
+                        editField = editField,
+                        onEditFieldChange = { editField = it },
+                        editTruncateCount = editTruncateCount,
+                        composerNotice = composerNotice,
+                        onComposerNoticeChange = { composerNotice = it },
+                        draftNotice = draftNotice,
+                        metrics = metrics,
+                        haptics = haptics,
+                        screenContext = screenContext,
+                        activity = activity,
+                        draftScope = draftScope,
+                        anchors = anchors,
+                        onRegisterVoiceInserter = { activeComposerVoiceInserter = it },
+                        onRegisterFieldSync = { activeComposerFieldSync = it },
+                        onShowReader = {
+                            editing = false
+                            renderLab = false
+                            sectionMenu = false
+                            following = true
+                            followNewConversation = chatState.conversationId == null
+                            notice = ""
+                            composerNotice = ""
+                            editedId = null
+                        },
+                        onEditStarted = { targetId, trimmedEdit, turnSeq ->
+                            lastEditAttempt = Triple(targetId, trimmedEdit, turnSeq)
+                            editField = TextFieldValue()
+                        },
+                        onLaunchVoiceInput = ::launchVoiceInput,
+                    )
                 }
 
                 ActiveScreen.READER -> {
-                    Unit
+                    ChatReaderContent(
+                        chat = chat,
+                        chatState = chatState,
+                        providerState = providerState,
+                        storedMessages = storedMessages,
+                        fixture = fixture,
+                        renderLab = renderLab,
+                        onRenderLabChange = { renderLab = it },
+                        section = section,
+                        onSectionChange = { section = it },
+                        sectionMenu = sectionMenu,
+                        onSectionMenuChange = { sectionMenu = it },
+                        jumpMenu = jumpMenu,
+                        onJumpMenuChange = { jumpMenu = it },
+                        following = following,
+                        onFollowingChange = { following = it },
+                        followNewConversation = followNewConversation,
+                        onFollowNewConversationChange = { followNewConversation = it },
+                        idleLatest = idleLatest,
+                        notice = notice,
+                        onNoticeChange = { notice = it },
+                        copiedNotice = copiedNotice,
+                        parsedRows = parsedRows,
+                        historyBlocks = historyBlocks,
+                        parsedConversation = parsedConversation,
+                        restoredConversation = restoredConversation,
+                        renderUnits = renderUnits,
+                        unitRanges = unitRanges,
+                        parseDispatcher = parseDispatcher,
+                        readerTextMeasurer = readerTextMeasurer,
+                        messageById = messageById,
+                        headerHeightPx = headerHeightPx,
+                        onHeaderHeightPxChange = { headerHeightPx = it },
+                        footerHeight = footerHeight,
+                        onFooterHeightChange = { footerHeight = it },
+                        listState = listState,
+                        menuState = menuState,
+                        jumpListState = jumpListState,
+                        labState = labState,
+                        anchors = anchors,
+                        editing = editing,
+                        metrics = metrics,
+                        compactChrome = compactChrome,
+                        haptics = haptics,
+                        screenContext = screenContext,
+                        errorResources = errorResources,
+                        stoppedPartial = stoppedPartial,
+                        streamingLabel = streamingLabel,
+                        youLabel = youLabel,
+                        answerLabel = answerLabel,
+                        transientErrorText = transientErrorText,
+                        providerErrorText = providerErrorText,
+                        thinkingLabel = thinkingLabel,
+                        stoppingLabel = stoppingLabel,
+                        onSaveReaderPosition = ::saveReaderPosition,
+                        onOpenProviders = { openPicker ->
+                            providerOpenModelPicker = openPicker
+                            providerScreen = true
+                        },
+                        onOpenHistory = { historyScreen = true },
+                        onOpenComposerForEdit = { target ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            saveReaderPosition()
+                            composerNotice = ""
+                            // Use a dedicated edit slot so abandoning an edit never alters the unsent draft.
+                            editField = fieldOf(target.rawContent)
+                            editedId = target.id
+                            editing = true
+                        },
+                        onOpenComposer = ::openComposer,
+                        onLaunchVoiceInput = ::launchVoiceInput,
+                    )
                 }
             }
-            Box(Modifier.fillMaxSize()) {
-                val liveBlocksShown = renderLab || !chatState.unsaved || historyBlocks.isEmpty()
-                val source =
-                    if (!renderLab) {
-                        if (liveBlocksShown) chatState.rawMarkdown.orEmpty() else ""
-                    } else {
-                        when (section) {
-                            "Unicode" -> {
-                                "## Unicode and symbols" +
-                                    fixture
-                                        .substringAfter(
-                                            "## Unicode and symbols",
-                                        ).substringBefore("## Inline math")
-                            }
+        }
+    }
+}
 
-                            "Math" -> {
-                                "## Inline math" +
-                                    fixture.substringAfter("## Inline math").substringBefore("## Code")
-                            }
+@Composable
+private fun ChatComposerScreen(
+    chat: ChatViewModel,
+    chatState: ChatState,
+    providerState: ProviderSettingsState,
+    editing: Boolean,
+    editedId: Long?,
+    editField: TextFieldValue,
+    onEditFieldChange: (TextFieldValue) -> Unit,
+    editTruncateCount: Int,
+    composerNotice: String,
+    onComposerNoticeChange: (String) -> Unit,
+    draftNotice: String,
+    metrics: WatchMetrics,
+    haptics: HapticFeedback,
+    screenContext: Context,
+    activity: Activity?,
+    draftScope: CoroutineScope,
+    anchors: MutableMap<String, ReaderAnchor>,
+    onRegisterVoiceInserter: (((String) -> Unit)?) -> Unit,
+    onRegisterFieldSync: ((() -> Unit)?) -> Unit,
+    onShowReader: () -> Unit,
+    onEditStarted: (Long, String, Long) -> Unit,
+    onLaunchVoiceInput: () -> Unit,
+) {
+    val exitSnapshot = remember { ComposerExitSnapshot() }
+    val sessionTracker = remember { ComposerSessionTracker() }
+    val sessionKey = sessionTracker.nextKey(editing)
+    val displayEditedId = if (editing) editedId else exitSnapshot.editedId
+    val composing = displayEditedId != null
+    val editorField =
+        if (editing) {
+            if (composing) editField else chat.composerField
+        } else {
+            exitSnapshot.field
+        }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController =
+        androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var showMathPalette by remember(sessionKey, displayEditedId) {
+        mutableStateOf(providerState.mathKeyboardEnabled)
+    }
+    var userChoseSystemKeyboard by remember(sessionKey, displayEditedId) { mutableStateOf(false) }
+    var returningFromMathPalette by remember(sessionKey, displayEditedId) { mutableStateOf(false) }
+    val mathUndo = remember(sessionKey, displayEditedId) { MathUndoStack() }
+    val fieldState =
+        remember(sessionKey, displayEditedId) {
+            TextFieldState(editorField.text, editorField.selection)
+        }
+    var lastSyncedFromField by
+        remember(fieldState) {
+            mutableStateOf(fieldState.text.toString() to fieldState.selection)
+        }
 
-                            "Code" -> {
-                                "## Code" + fixture.substringAfter("## Code").substringBefore("## Table")
-                            }
+    fun syncFieldToModel(
+        newText: String = fieldState.text.toString(),
+        newSelection: TextRange = fieldState.selection,
+    ) {
+        val clamped =
+            TextRange(
+                newSelection.start.coerceIn(0, newText.length),
+                newSelection.end.coerceIn(0, newText.length),
+            )
+        val pair = newText to clamped
+        if (pair == lastSyncedFromField) return
+        lastSyncedFromField = pair
+        if (!editing || (!composing && chat.composerBusy)) return
+        val previous = if (composing) editField else chat.composerField
+        if (newText != previous.text) {
+            onComposerNoticeChange("")
+            mathUndo.pushEdit(
+                previous.copy(composition = null),
+                systemKeyboardUndoKind(previous.text, newText),
+                SystemClock.uptimeMillis(),
+            )
+        }
+        val updated = TextFieldValue(newText, clamped)
+        if (composing) {
+            onEditFieldChange(updated)
+        } else {
+            chat.composerField = updated
+        }
+    }
 
-                            "Table" -> {
-                                "## Table" +
-                                    fixture.substringAfter("## Table").substringBefore("## Very long URL")
-                            }
+    val currentEditorText = if (showMathPalette) editorField.text else fieldState.text.toString()
+    val liveCanSend =
+        currentEditorText.isNotBlank() &&
+            !chat.composerBusy &&
+            !chatState.generating &&
+            !chatState.unsaved
+    val canSendDisplay = if (editing) liveCanSend else exitSnapshot.canSend
+    if (editing) {
+        exitSnapshot.editedId = editedId
+        exitSnapshot.field =
+            if (showMathPalette) {
+                editorField
+            } else {
+                TextFieldValue(fieldState.text.toString(), fieldState.selection)
+            }
+        exitSnapshot.canSend = liveCanSend
+    }
 
-                            "Partial syntax" -> {
-                                "**unfinished bold\n\n`unfinished code\n\n\\[\\frac{1"
-                            }
-
-                            else -> {
-                                fixture
-                            }
-                        }
-                    }
-                var blocks by remember(
-                    renderLab,
-                    section,
-                    chatState.conversationId,
-                ) { mutableStateOf<List<ContentBlock>>(emptyList()) }
-                LaunchedEffect(source, renderLab, section, chatState.conversationId) {
-                    blocks =
-                        if (source.isEmpty()) {
-                            emptyList()
-                        } else {
-                            kotlinx.coroutines.withContext(parseDispatcher) { ResponseParser.parse(source) }
-                        }
+    // IME Send and the app's button take the same guarded path.
+    fun submitEditor() {
+        if (!showMathPalette) syncFieldToModel()
+        val submitText = if (showMathPalette) editorField.text else fieldState.text.toString()
+        if (!editing || submitText.isBlank() || chat.composerBusy || chatState.generating ||
+            chatState.unsaved
+        ) {
+            return
+        }
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        val editTarget = editedId
+        if (editTarget != null) {
+            val trimmedEdit = submitText.trim()
+            if (chat.edit(editTarget, trimmedEdit)) {
+                anchors.remove(chatState.conversationId)
+                onEditStarted(editTarget, trimmedEdit, chat.state.value.turnSeq)
+                onShowReader()
+            }
+        } else {
+            chat.composerBusy = true
+            if (!chat.sendComposer(submitText) { saved ->
+                    chat.composerBusy = false
+                    if (saved) onShowReader() else onComposerNoticeChange(draftNotice)
                 }
-                // Keyed by the list's own stable key string, not by the block value. `ContentBlock.Paragraph`
-                // is a data class holding the whole inline run, so a value key hashed the entire streaming
-                // paragraph on every layout write and inserted a fresh entry per parse; `retainAll` then
-                // re-hashed every block of the conversation once per frame. A String key is an identity
-                // compare, and it also removes the duplicate keys a value key produced for two identical
-                // blocks inside one message.
-                val blockHeights =
-                    remember(chatState.conversationId, LocalDensity.current, providerState.textSize) {
-                        if (BuildConfig.DEBUG) {
-                            androidx.compose.runtime.mutableStateMapOf<String, Int>()
-                        } else {
-                            HashMap<String, Int>()
-                        }
-                    }
-                LaunchedEffect(renderUnits) {
-                    if (blockHeights.size > renderUnits.size + 16) {
-                        blockHeights.keys.retainAll(renderUnits.mapTo(HashSet()) { it.key })
-                    }
-                }
-                val spacingPx = with(LocalDensity.current) { 12.dp.roundToPx() }
-                // Height of a trailing action row (`ReaderAction` is a 48 dp box); used to leave room for
-                // the Retry row below the answer instead of scrolling the answer itself off screen.
-                val trailingRowPx = with(LocalDensity.current) { 48.dp.roundToPx() }
-                val answerId = storedMessages.lastOrNull()?.takeIf { it.role == "ASSISTANT" }?.id
-                // Find the row BY ID rather than taking the last KEY. `parsedRows` is a LinkedHashMap keyed by
-                // the row itself, and `previous + parsed` keeps an existing key's position, so after History
-                // A→B→A nothing moved, the last key was B's message, `takeIf` failed and the row read as
-                // absent: the STOPPED/error status paragraph was counted as answer content again.
-                val answerRow =
-                    remember(answerId, parsedRows) {
-                        answerId?.let { id -> parsedRows.keys.firstOrNull { it.id == id } }
-                    }
-                val transientStopped =
-                    chatState.interrupted && !chatState.generating && storedMessages.isEmpty()
-                // ONE source of truth for which trailing rows exist. The follow effect counts them and the
-                // LazyColumn emits them, and the two had drifted: the count ignored the unsaved-answer row
-                // and the provider-error row, and it counted live blocks even while they were suppressed —
-                // so auto-follow stopped short of the real last item.
-                val transientErrorShown =
-                    !renderLab && chatState.error != null &&
-                        chatState.error != FailureToken.DELETE_FAILED &&
-                        storedMessages.lastOrNull()?.error != chatState.error
-                val unsavedRowShown = !renderLab && chatState.unsaved
-                val providerErrorShown = providerState.error != null
-                // "Ask anything" needs the conversation's parse to have run first: `storedMessages` is
-                // cleared on every observe(id), so opening a 40-message conversation flashed the empty
-                // prompt and then repopulated it. No conversation, or a parse that found nothing, is the
-                // only honest moment to invite the user to start.
-                val emptyPromptShown =
-                    !renderLab && storedMessages.isEmpty() && chatState.rawMarkdown == null &&
-                        (
-                            chatState.conversationId == null ||
-                                (
-                                    chatState.loadedConversationId == chatState.conversationId &&
-                                        parsedConversation == chatState.conversationId
-                                )
-                        )
-                val retryRowShown =
-                    !renderLab && !chatState.generating && !chatState.unsaved &&
-                        storedMessages.lastOrNull()?.role == "ASSISTANT"
-                val streamingRowShown = !renderLab && (chatState.generating || transientStopped)
-                val noticeRowShown = notice.isNotEmpty()
-                // Memoised like its two neighbours: it used to allocate an index list, a filter result and
-                // two more copies on every recomposition, i.e. once per checkpoint emission.
-                val answerIndices =
-                    remember(historyBlocks, answerId, answerRow?.status, answerRow?.error) {
-                        if (answerId == null) {
-                            emptyList()
-                        } else {
-                            historyBlocks.indices.filter { historyBlocks[it].first == answerId }.drop(1).let {
-                                if (answerRow?.status == "STOPPED" ||
-                                    answerRow?.error != null
-                                ) {
-                                    it.dropLast(1)
-                                } else {
-                                    it
-                                }
-                            }
-                        }
-                    }
-                val answerUnitKeys =
-                    remember(answerIndices, unitRanges, renderUnits) {
-                        buildAnswerUnitKeys(answerIndices, unitRanges, renderUnits)
-                    }
-                var pendingJumpBlock by remember { mutableStateOf<Int?>(null) }
-                var measuredAnswer by remember(
-                    answerId,
-                    chatState.generating,
-                ) { mutableStateOf(false) }
-                LaunchedEffect(
-                    blocks,
-                    historyBlocks,
-                    // blockHeights is deliberately NOT a key. It is written once per rendered block from
-                    // onSizeChanged, and `blockHeights.toMap()` produced a new map on every write, so
-                    // every measurement restarted this effect and re-ran the whole scroll decision. The
-                    // map is read inside the effect instead, where it is a snapshot read, so new heights
-                    // are seen without relaunching.
-                    following,
-                    renderLab,
-                    sectionMenu,
-                    jumpMenu,
-                    chatState.generating,
-                    restoredConversation,
-                    footerHeight,
-                    answerId,
-                    chatState.error,
-                    chatState.interrupted,
-                    // Trailing rows are appended AFTER the answer's last unit. They were not keys, so a
-                    // newly visible Retry/streaming row never re-ran the follow decision and could sit
-                    // entirely below the fold.
-                    retryRowShown,
-                    streamingRowShown,
-                ) {
-                    if (!renderLab && !sectionMenu && !jumpMenu && following &&
-                        (chatState.conversationId == null || restoredConversation == chatState.conversationId) &&
-                        (chatState.rawMarkdown != null || storedMessages.isNotEmpty())
-                    ) {
-                        val count =
-                            renderUnits.size +
-                                (if (liveBlocksShown) blocks.size else 0) +
-                                (if (noticeRowShown) 1 else 0) +
-                                (if (transientErrorShown) 1 else 0) +
-                                (if (unsavedRowShown) 1 else 0) +
-                                (if (providerErrorShown) 1 else 0) +
-                                (if (emptyPromptShown) 1 else 0) +
-                                (if (retryRowShown) 1 else 0) +
-                                (if (streamingRowShown) 1 else 0)
+            ) {
+                chat.composerBusy = false
+            }
+        }
+    }
 
-                        // Everything above is a BLOCK index; the list is indexed by UNIT. A long code
-                        // fence or a big table is many units, so a block's first item is its anchor and
-                        // its last item is what "scroll to the bottom of this block" means.
-                        fun firstUnit(blockIndex: Int): Int? =
-                            unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.first
-
-                        fun lastUnit(blockIndex: Int): Int? =
-                            unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.last
-
-                        val noticeItems = if (notice.isNotEmpty()) 1 else 0
-                        val firstAnswer = answerIndices.firstOrNull()?.let(::firstUnit)?.plus(noticeItems)
-
-                        // Every unit of the answer, not one per block: a flattened table or fence spans
-                        // several items and a per-block height would undercount it and scroll short.
-                        fun answerHeightMetrics(): Triple<Int, Boolean, Boolean> {
-                            var knownSum = 0
-                            var missingAny = false
-                            for (key in answerUnitKeys) {
-                                val h = blockHeights[key]
-                                if (h == null) {
-                                    missingAny = true
-                                } else {
-                                    knownSum += h
-                                }
-                            }
-                            val spacingSum = spacingPx * (answerUnitKeys.size - 1).coerceAtLeast(0)
-                            return Triple(knownSum + spacingSum, missingAny, answerUnitKeys.isNotEmpty() && !missingAny)
-                        }
-                        val (initialTotal, missingInitial, _) = answerHeightMetrics()
-                        val viewport =
-                            listState.layoutInfo.let {
-                                (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
-                                    .coerceAtLeast(
-                                        1,
-                                    )
-                            }
-                        val alreadyTooTall = initialTotal > viewport - spacingPx * 2
-                        if (!chatState.generating &&
-                            !measuredAnswer &&
-                            firstAnswer != null &&
-                            answerRow?.status != "STOPPED" &&
-                            missingInitial &&
-                            !alreadyTooTall
-                        ) {
-                            measuredAnswer = true
-                            listState.scrollToItem(firstAnswer)
-                            androidx.compose.runtime.withFrameNanos { }
-                        } else if (!chatState.generating) {
-                            measuredAnswer = true
-                        }
-                        val (refreshedTotal, _, allMeasured) = answerHeightMetrics()
-                        val answerFits = allMeasured && refreshedTotal <= viewport - spacingPx * 2
-                        if (!chatState.generating && answerRow?.status == "STOPPED") {
-                            // Keep the single persisted status before Retry visible; never follow a detached reader.
-                            listState.scrollToItem(
-                                lastUnit(historyBlocks.lastIndex)?.plus(noticeItems) ?: (count - 1).coerceAtLeast(0),
-                            )
-                        } else if (answerFits && firstAnswer != null) {
-                            listState.scrollToItem(firstAnswer)
-                        } else {
-                            if (chatState.generating && !listState.canScrollForward) {
-                                androidx.compose.runtime.withFrameNanos { }
-                            }
-                            if (listState.canScrollForward) {
-                                val lastContent = answerIndices.lastOrNull()
-                                val lastContentUnit = lastContent?.let(::lastUnit)
-                                val height = lastContentUnit?.let { blockHeights[renderUnits.getOrNull(it)?.key] }
-                                if (!chatState.generating && lastContentUnit != null && height != null) {
-                                    // The Retry action is a trailing list item, and aligning the answer's last
-                                    // unit to the viewport bottom left it below the fold: measured "No safe
-                                    // touch target: Retry response" with the reader node ending at y=302 and
-                                    // the row at 268..364. Scrolling to the tail instead pushed the partial
-                                    // answer off screen ("Partial content retained 1.3"), so leave exactly the
-                                    // trailing row's height below the answer: both stay visible.
-                                    val trailing = if (retryRowShown) trailingRowPx + spacingPx else 0
-                                    listState.scrollToItem(
-                                        lastContentUnit + noticeItems,
-                                        (height - viewport + spacingPx + trailing).coerceAtLeast(0),
-                                    )
-                                } else {
-                                    listState.scrollToItem((count - 1).coerceAtLeast(0))
-                                }
-                            }
-                        }
-                    }
-                }
-                LaunchedEffect(notice, sectionMenu, jumpMenu) {
-                    if (notice.isNotEmpty() && !sectionMenu && !jumpMenu && !renderLab && !editing) {
-                        following = false
-                        listState.scrollToItem(0)
-                    }
-                }
-                val rotaryList =
-                    when {
-                        jumpMenu -> jumpListState
-                        sectionMenu -> menuState
-                        renderLab -> labState
-                        else -> listState
-                    }
-                // Single-coroutine debounced crown scroll accumulator; cancelled on dispose/editor takeover.
-                BindRotaryScrollAccumulator(
-                    listState = rotaryList,
-                    enabled = !editing,
-                    onTick = { delta ->
-                        // Only detach when the crown can actually move the list backwards: an upward
-                        // tick on a conversation that fits on screen scrolled nothing, yet it used to
-                        // hide following and raise the jump-to-latest arrow over an unmoved reader.
-                        if (delta < 0f && !renderLab && !sectionMenu && !jumpMenu && rotaryList.canScrollBackward) {
-                            following = false
-                            followNewConversation = false
-                        }
-                    },
-                    onAfterScroll = { delta ->
-                        if (!renderLab && !sectionMenu && !jumpMenu && delta > 0f && !rotaryList.canScrollForward) {
-                            following = true
-                        }
-                    },
-                    onSettled = {
-                        if (!renderLab && !sectionMenu && !jumpMenu) {
-                            saveReaderPosition()
-                        }
-                    },
-                    onRegister = { handler ->
-                        rotary = handler
-                        { if (rotary === handler) rotary = null }
-                    },
-                )
-                val activeListState =
-                    when {
-                        jumpMenu -> jumpListState
-                        sectionMenu -> menuState
-                        renderLab -> labState
-                        else -> listState
-                    }
-                val baseDensity = LocalDensity.current
-                val readerDensity =
-                    remember(baseDensity, providerState.textSize) {
-                        Density(baseDensity.density, baseDensity.fontScale * providerState.textSize.scale)
-                    }
-                val readerContentMaxWidthPx =
-                    remember(baseDensity, metrics) {
-                        with(baseDensity) {
-                            (metrics.widthDp.dp - metrics.readerHorizontalDp * 2)
-                                .roundToPx()
-                                .coerceAtLeast(0)
-                        }
-                    }
-                val readerOutline =
-                    remember(historyBlocks, messageById, youLabel, answerLabel, jumpMenu, sectionMenu) {
-                        if (jumpMenu || sectionMenu) {
-                            com.nirowear.chat.buildReaderOutline(
-                                historyBlocks = historyBlocks,
-                                messageById = messageById,
-                                youLabel = youLabel,
-                                answerLabel = answerLabel,
-                            )
-                        } else {
-                            com.nirowear.chat.ReaderOutline(emptyList(), emptyList())
-                        }
-                    }
-                val dockFooterBottomDp =
-                    if (chatState.generating && !renderLab && !following && !chatState.unsaved) {
-                        metrics.footerBottomThreeIconsDp
-                    } else {
-                        metrics.footerBottomTwoIconsDp
-                    }
-                val dockedFooterReserveDp =
-                    (with(baseDensity) { footerHeight.toDp() } + dockFooterBottomDp).coerceAtLeast(56.dp)
-                LaunchedEffect(pendingJumpBlock, jumpMenu, sectionMenu, renderLab, noticeRowShown) {
-                    val targetBlock = pendingJumpBlock ?: return@LaunchedEffect
-                    if (jumpMenu || sectionMenu || renderLab) return@LaunchedEffect
-                    withFrameNanos {}
-                    jumpToReaderBlock(
-                        listState = listState,
-                        blockIndex = targetBlock,
-                        unitRanges = unitRanges,
-                        leadingItems = if (noticeRowShown) 1 else 0,
-                        animate = true,
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() to fieldState.selection }
+            .collect { (newText, newSelection) ->
+                syncFieldToModel(newText, newSelection)
+            }
+    }
+    LaunchedEffect(editorField, composing, editing) {
+        if (!editing) return@LaunchedEffect
+        val target = editorField.text to editorField.selection
+        if (target == lastSyncedFromField) return@LaunchedEffect
+        lastSyncedFromField = target
+        if (fieldState.text.toString() != editorField.text || fieldState.selection != editorField.selection) {
+            fieldState.edit {
+                replace(0, length, editorField.text)
+                selection =
+                    TextRange(
+                        editorField.selection.start.coerceIn(0, length),
+                        editorField.selection.end.coerceIn(0, length),
                     )
-                    saveReaderPosition()
-                    pendingJumpBlock = null
-                }
-                val copyToClipboard: (String) -> Unit = { value ->
-                    val clipboard =
-                        screenContext.getSystemService(
-                            android.content.Context.CLIPBOARD_SERVICE,
-                        ) as android.content.ClipboardManager
-                    val clip = android.content.ClipData.newPlainText("NiroWear", value)
-                    markClipSensitive(clip)
-                    clipboard.setPrimaryClip(clip)
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    notice = copiedNotice
-                }
-                val jumpMenuLabel = stringResource(R.string.chat_jump_to)
-                val navMenuLabel = stringResource(R.string.chat_nav_menu)
-                val readerLabel = stringResource(R.string.chat_reader_description)
-                val menuLabel = stringResource(R.string.chat_menu)
-                val menuScope = rememberCoroutineScope()
-                val topClearanceDp =
-                    if (headerHeightPx > 0) {
-                        maxOf(metrics.headerHeightDp, with(baseDensity) { headerHeightPx.toDp() })
-                    } else {
-                        metrics.headerHeightDp
-                    }
-                val headerStreamingDot = chatState.generating && !chatState.unsaved && !renderLab
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        // Bounds keep the 48 dp touch target while adapting width to the display chord
-                        // so two-line headers stay inside the circular dial without bezel clipping.
-                        .widthIn(min = 110.dp, max = metrics.headerMaxWidthDp)
-                        .heightIn(min = metrics.headerHeightDp)
-                        .onSizeChanged { headerHeightPx = it.height }
-                        .semantics {
-                            traversalIndex = 0f
-                            contentDescription = menuLabel
-                        }.clickable(role = Role.Button) {
-                            if (jumpMenu) {
-                                jumpMenu = false
-                            } else {
-                                if (!sectionMenu) saveReaderPosition()
-                                sectionMenu = !sectionMenu
-                            }
-                        },
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .heightIn(min = metrics.headerHeightDp)
-                                .padding(
-                                    start = 12.dp,
-                                    top = metrics.headerInnerTopDp,
-                                    end = 12.dp,
-                                    bottom = 4.dp,
-                                ).wrapContentHeight(Alignment.CenterVertically),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (headerStreamingDot) {
-                            HeaderStreamingDot(MaterialTheme.colorScheme.primary)
-                        }
-                        Text(
-                            if (renderLab) {
-                                "RenderLab · $section"
-                            } else {
-                                providerState.selected?.let { "${it.displayName} · ${it.selectedModelId}" }
-                                    ?: stringResource(R.string.chat_header_add_provider)
-                            },
-                            modifier = Modifier.weight(1f, fill = false),
-                            fontSize = 12.sp,
-                            lineHeight = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            // Two lines at 2.0x instead of one clipped line. The parent's contentDescription
-                            // still carries the full text for TalkBack, so nothing is lost if it wraps.
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+            }
+        }
+    }
+    DisposableEffect(editing, composing, showMathPalette, fieldState) {
+        if (editing && !showMathPalette) {
+            onRegisterFieldSync { syncFieldToModel() }
+        } else {
+            onRegisterFieldSync(null)
+        }
+        onDispose { onRegisterFieldSync(null) }
+    }
+    DisposableEffect(editing, composing, mathUndo) {
+        if (editing) {
+            onRegisterVoiceInserter { spoken ->
+                if (editing && !(!composing && chat.composerBusy)) {
+                    val current = if (composing) editField else chat.composerField
+                    val next = insertTextAtSelection(current, spoken)
+                    if (next != current) {
+                        mathUndo.pushEdit(
+                            current.copy(composition = null),
+                            UndoEditKind.EXTERNAL,
+                            SystemClock.uptimeMillis(),
                         )
+                        if (composing) {
+                            onEditFieldChange(next)
+                        } else {
+                            chat.composerField = next
+                        }
+                        onComposerNoticeChange("")
                     }
                 }
-                val isMenuOrJump = sectionMenu || jumpMenu
-                LazyColumn(
+            }
+        }
+        onDispose { onRegisterVoiceInserter(null) }
+    }
+    LaunchedEffect(sessionKey, displayEditedId, composing) {
+        if (editing && providerState.mathKeyboardEnabled) {
+            chat.niroBoardPageState =
+                chat.niroBoardPageState.copy(
+                    page = NiroBoardPage.Alphabet,
+                    manualOverrideInsideMath = null,
+                    punctuationLayer = false,
+                    deferPageSwitch = false,
+                )
+        }
+    }
+    LaunchedEffect(providerState.mathKeyboardEnabled, providerState.error) {
+        if (providerState.error == null) {
+            if (!providerState.mathKeyboardEnabled) {
+                showMathPalette = false
+                userChoseSystemKeyboard = false
+            } else if (!userChoseSystemKeyboard) {
+                showMathPalette = true
+            }
+        }
+    }
+    LaunchedEffect(sessionKey, showMathPalette) {
+        if (!editing) return@LaunchedEffect
+        if (showMathPalette) {
+            keyboardController?.hide()
+        } else {
+            // Focus once after BasicTextField is composed; only force-show the full-screen
+            // Wear IME when returning from NiroBoard, not on initial entry.
+            focusRequester.requestFocus()
+            if (returningFromMathPalette) {
+                returningFromMathPalette = false
+                keyboardController?.show()
+            }
+        }
+    }
+    BackHandler(editing && showMathPalette && chat.niroBoardPageState.page is NiroBoardPage.Math) {
+        val curText = if (composing) editField.text else chat.composerField.text
+        val curCaret =
+            (if (composing) editField.selection.min else chat.composerField.selection.min)
+                .coerceIn(0, curText.length)
+        chat.niroBoardPageState =
+            NiroBoardController.reducePage(
+                chat.niroBoardPageState,
+                NiroBoardEvent.ManualToAlphabet(curText, curCaret),
+            )
+    }
+    if (showMathPalette) {
+        MathPaletteScreen(
+            value = editorField,
+            canSend = canSendDisplay,
+            isEditing = composing,
+            isBusy = !composing && chat.composerBusy,
+            notice = composerNotice,
+            undoStack = mathUndo,
+            pageState = chat.niroBoardPageState,
+            mruIds = providerState.mathMruIds,
+            onRecordMru = { keyId ->
+                if (!editing) return@MathPaletteScreen
+                draftScope.launch {
+                    runCatching {
+                        val app =
+                            (activity?.applicationContext as? NiroApplication)
+                                ?: (screenContext.applicationContext as? NiroApplication)
+                        app?.settings?.recordMathMru(keyId)
+                    }
+                }
+            },
+            onPageStateChange = {
+                if (editing) chat.niroBoardPageState = it
+            },
+            onTransformField = { recordUndo, transform ->
+                if (!editing || (!composing && chat.composerBusy)) {
+                    null
+                } else {
+                    val current = if (composing) editField else chat.composerField
+                    val next = transform(current)
+                    if (next != current) {
+                        if (recordUndo) {
+                            mathUndo.pushEdit(
+                                current,
+                                UndoEditKind.EXTERNAL,
+                                SystemClock.uptimeMillis(),
+                            )
+                        }
+                        if (composing) {
+                            onEditFieldChange(next)
+                        } else {
+                            chat.composerField = next
+                        }
+                    }
+                    current to next
+                }
+            },
+            onSwitchToSystemKeyboard = {
+                if (!editing) return@MathPaletteScreen
+                userChoseSystemKeyboard = true
+                returningFromMathPalette = true
+                showMathPalette = false
+            },
+            onDismissNotice = {
+                if (editing) onComposerNoticeChange("")
+            },
+            onSend = {
+                if (!editing) return@MathPaletteScreen
+                submitEditor()
+            },
+            onVoiceInput = {
+                if (editing) onLaunchVoiceInput()
+            },
+            editTruncateCount = if (composing) editTruncateCount else 0,
+        )
+        return
+    }
+    Column(
+        // imePadding, not just adjustResize: this app targets SDK 37, so on Android 15+
+        // it is edge-to-edge by default and the IME arrives as an INSET the window no
+        // longer shrinks for. Without consuming it, the keyboard covered the field and the
+        // Send button on the 466 px dial.
+        Modifier.fillMaxSize().imePadding().padding(
+            horizontal = metrics.composerHorizontalDp,
+            vertical = metrics.composerVerticalDp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.chat_prompt),
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+        if (composing && editTruncateCount > 0) {
+            Text(
+                pluralStringResource(
+                    R.plurals.chat_edit_truncation_warning,
+                    editTruncateCount,
+                    editTruncateCount,
+                ),
+                color = Color(0xFFFFB74D),
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .testTag("edit_truncation_warning")
+                        .align(Alignment.CenterHorizontally),
+            )
+        }
+        // A save failure leaves this editor open on purpose, so its error has to be visible
+        // HERE — the reader's notice row is behind the editor and would never be seen.
+        if (composerNotice.isNotEmpty()) {
+            Text(
+                composerNotice,
+                color = MaterialTheme.colorScheme.error,
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier =
+                    Modifier
+                        .testTag("composer_notice")
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .align(Alignment.CenterHorizontally),
+            )
+        }
+        // The `semantics` lambda is not a composable scope.
+        val promptEditorLabel = stringResource(R.string.chat_prompt_editor)
+        BasicTextField(
+            state = fieldState,
+            modifier =
+                Modifier
+                    .testTag("composer_field")
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFF283440), RoundedCornerShape(10.dp))
+                    .background(Color(0xFF161B22))
+                    // The field carries its own label. It used to rely on the visible
+                    // "Prompt" heading above it, so TalkBack reached an unlabelled edit box
+                    // and announced only "edit box" — the heading is a separate node and does
+                    // not describe the field it sits above.
+                    .semantics { contentDescription = promptEditorLabel }
+                    .focusRequester(focusRequester)
+                    .padding(8.dp),
+            readOnly = !editing || (!composing && chat.composerBusy),
+            inputTransformation =
+                InputTransformation {
+                    // While a save is settling the snapshot must not move under it; the editor
+                    // closes only after that write lands, so a keystroke here would be lost.
+                    if (!editing || (!composing && chat.composerBusy)) revertAllChanges()
+                },
+            textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+            cursorBrush =
+                androidx.compose.ui.graphics
+                    .SolidColor(Color.White),
+            outputTransformation = NewlineGlyphOutputTransformation,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            onKeyboardAction = {
+                if (editing) submitEditor()
+            },
+            // SingleLine is what makes the ImeAction above real. A multi-line
+            // BasicTextField is flagged TYPE_TEXT_FLAG_MULTI_LINE, so Gboard Wear shows a
+            // return key and the framework routes Enter to a newline instead of onSend —
+            // measured on the reference watch: with the flag off, a composing draft
+            // "hello" plus KEYCODE_ENTER became "hello\n" and nothing was sent. The
+            // keyboard is a full-screen overlay here, so the draft is read in the IME's own
+            // composing strip anyway and losing soft wrap inside the hidden field costs
+            // nothing, while the Send key it buys is the only reachable one.
+            lineLimits = TextFieldLineLimits.SingleLine,
+        )
+        val sendLabel =
+            stringResource(if (!composing) R.string.chat_send else R.string.chat_edit_resend)
+        val chordMaxDp =
+            remember(metrics) {
+                if (metrics.isRound) {
+                    val d = minOf(metrics.widthDp, metrics.heightDp).toFloat()
+                    (chordWidthDp(d, metrics.composerVerticalDp.value + 10f) - 4f)
+                        .coerceAtLeast(118f)
+                        .toInt()
+                        .dp
+                } else {
+                    (metrics.widthDp - metrics.composerHorizontalDp.value * 2f)
+                        .coerceAtLeast(118f)
+                        .toInt()
+                        .dp
+                }
+            }
+        if (providerState.mathKeyboardEnabled) {
+            val mathDesc = stringResource(R.string.chat_math_palette_open)
+            val mathSendLabel =
+                stringResource(
+                    if (!composing) R.string.chat_send else R.string.chat_math_edit_resend_short,
+                )
+            Row(
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .widthIn(max = chordMaxDp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
                     modifier =
                         Modifier
-                            .fillMaxSize()
-                            .padding(top = topClearanceDp)
-                            .semantics {
-                                traversalIndex = 1f
-                                contentDescription =
-                                    when {
-                                        jumpMenu -> jumpMenuLabel
-
-                                        sectionMenu -> navMenuLabel
-
-                                        renderLab -> "RenderLab reader"
-
-                                        // Debug-only RenderLab surface.
-                                        else -> readerLabel
-                                    }
-                                if (BuildConfig.DEBUG) {
-                                    stateDescription =
-                                        "viewport=${listState.layoutInfo.let {
-                                            (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
-                                                .coerceAtLeast(1)
-                                        }};answer=" +
-                                        answerIndices.joinToString(",") { blockIndex ->
-                                            val range = unitRanges.getOrNull(blockIndex) ?: IntRange.EMPTY
-                                            if (range.isEmpty()) {
-                                                "unknown"
-                                            } else {
-                                                range
-                                                    .sumOf { unit ->
-                                                        blockHeights[renderUnits.getOrNull(unit)?.key] ?: 0
-                                                    }.toString()
-                                            }
-                                        } +
-                                        ";index=${listState.firstVisibleItemIndex}" +
-                                        ";offset=${listState.firstVisibleItemScrollOffset}" +
-                                        ";forward=${listState.canScrollForward}" +
-                                        // Forward extent in PIXELS above content bottom padding.
-                                        ";remaining=" +
-                                        listState.layoutInfo.let { info ->
-                                            val last = info.visibleItemsInfo.lastOrNull()
-                                            if (last == null) {
-                                                0
-                                            } else {
-                                                (last.offset + last.size) -
-                                                    (info.viewportEndOffset - info.afterContentPadding)
-                                            }
-                                        } +
-                                        ";scrolling=${listState.isScrollInProgress}" +
-                                        ";following=$following" +
-                                        ";footer=$footerHeight" +
-                                        ";visible=${listState.layoutInfo.visibleItemsInfo.joinToString {
-                                            "${it.index}:${it.offset}:${it.size}"
-                                        }}"
-                                }
-                            },
-                    state = activeListState,
-                    contentPadding =
-                        PaddingValues(
-                            start = if (isMenuOrJump) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
-                            end = if (isMenuOrJump) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
-                            top =
-                                if (isMenuOrJump) {
-                                    4.dp
-                                } else if (metrics.isRound) {
-                                    16.dp
-                                } else {
-                                    4.dp
-                                },
-                            bottom =
-                                if (isMenuOrJump) {
-                                    metrics.listVerticalDp + if (metrics.isRound) 44.dp else 0.dp
-                                } else {
-                                    dockedFooterReserveDp + 8.dp
-                                },
-                        ),
-                    verticalArrangement = if (isMenuOrJump) Arrangement.spacedBy(4.dp) else Arrangement.Top,
+                            .testTag("composer_sigma")
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF141A21))
+                            .border(1.5.dp, Color(0xFF2D7F6F), CircleShape)
+                            .clickable(role = Role.Button) {
+                                if (!editing) return@clickable
+                                syncFieldToModel()
+                                val curText = fieldState.text.toString()
+                                val curCaret = fieldState.selection.min.coerceIn(0, curText.length)
+                                chat.niroBoardPageState =
+                                    NiroBoardController.reducePage(
+                                        chat.niroBoardPageState,
+                                        NiroBoardEvent.ManualToMath(curText, curCaret),
+                                    )
+                                userChoseSystemKeyboard = false
+                                showMathPalette = true
+                            }.semantics { contentDescription = mathDesc },
+                    contentAlignment = Alignment.Center,
                 ) {
+                    Text(
+                        text = "Σ",
+                        modifier = Modifier.clearAndSetSemantics {},
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF7EE6CC),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                    )
+                }
+                Box(
+                    modifier =
+                        Modifier
+                            .testTag("composer_send")
+                            .weight(1f, fill = false)
+                            .heightIn(min = 40.dp)
+                            .widthIn(min = 76.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (canSendDisplay) Color(0xFF7EE6CC) else Color(0xFF1E242B))
+                            .clickable(enabled = canSendDisplay, role = Role.Button) {
+                                if (!editing) return@clickable
+                                submitEditor()
+                            }.then(
+                                if (sendLabel != mathSendLabel) {
+                                    Modifier.semantics { contentDescription = sendLabel }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = mathSendLabel,
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (canSendDisplay) Color(0xFF081412) else Color(0xFF7D8794),
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            Button(
+                onClick = {
+                    if (!editing) return@Button
+                    submitEditor()
+                },
+                enabled = canSendDisplay,
+                modifier =
+                    Modifier
+                        .testTag("composer_send")
+                        .widthIn(max = chordMaxDp)
+                        .align(Alignment.CenterHorizontally),
+            ) {
+                Text(
+                    sendLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatReaderContent(
+    chat: ChatViewModel,
+    chatState: ChatState,
+    providerState: ProviderSettingsState,
+    storedMessages: List<StoredMessage>,
+    fixture: String,
+    renderLab: Boolean,
+    onRenderLabChange: (Boolean) -> Unit,
+    section: String,
+    onSectionChange: (String) -> Unit,
+    sectionMenu: Boolean,
+    onSectionMenuChange: (Boolean) -> Unit,
+    jumpMenu: Boolean,
+    onJumpMenuChange: (Boolean) -> Unit,
+    following: Boolean,
+    onFollowingChange: (Boolean) -> Unit,
+    followNewConversation: Boolean,
+    onFollowNewConversationChange: (Boolean) -> Unit,
+    idleLatest: Boolean,
+    notice: String,
+    onNoticeChange: (String) -> Unit,
+    copiedNotice: String,
+    parsedRows: Map<StoredMessage, List<Pair<Long, ContentBlock>>>,
+    historyBlocks: List<Pair<Long, ContentBlock>>,
+    parsedConversation: String?,
+    restoredConversation: String?,
+    renderUnits: List<RenderUnit>,
+    unitRanges: List<IntRange>,
+    parseDispatcher: CoroutineDispatcher,
+    readerTextMeasurer: androidx.compose.ui.text.TextMeasurer,
+    messageById: Map<Long, StoredMessage>,
+    headerHeightPx: Int,
+    onHeaderHeightPxChange: (Int) -> Unit,
+    footerHeight: Int,
+    onFooterHeightChange: (Int) -> Unit,
+    listState: LazyListState,
+    menuState: LazyListState,
+    jumpListState: LazyListState,
+    labState: LazyListState,
+    anchors: MutableMap<String, ReaderAnchor>,
+    editing: Boolean,
+    metrics: WatchMetrics,
+    compactChrome: Boolean,
+    haptics: HapticFeedback,
+    screenContext: Context,
+    errorResources: Resources,
+    stoppedPartial: String,
+    streamingLabel: String,
+    youLabel: String,
+    answerLabel: String,
+    transientErrorText: String?,
+    providerErrorText: String?,
+    thinkingLabel: String,
+    stoppingLabel: String,
+    onSaveReaderPosition: () -> Unit,
+    onOpenProviders: (Boolean) -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenComposerForEdit: (StoredMessage) -> Unit,
+    onOpenComposer: (String?) -> Unit,
+    onLaunchVoiceInput: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize()) {
+        val liveBlocksShown = renderLab || !chatState.unsaved || historyBlocks.isEmpty()
+        val source =
+            if (!renderLab) {
+                if (liveBlocksShown) chatState.rawMarkdown.orEmpty() else ""
+            } else {
+                when (section) {
+                    "Unicode" -> {
+                        "## Unicode and symbols" +
+                            fixture
+                                .substringAfter(
+                                    "## Unicode and symbols",
+                                ).substringBefore("## Inline math")
+                    }
+
+                    "Math" -> {
+                        "## Inline math" +
+                            fixture.substringAfter("## Inline math").substringBefore("## Code")
+                    }
+
+                    "Code" -> {
+                        "## Code" + fixture.substringAfter("## Code").substringBefore("## Table")
+                    }
+
+                    "Table" -> {
+                        "## Table" +
+                            fixture.substringAfter("## Table").substringBefore("## Very long URL")
+                    }
+
+                    "Partial syntax" -> {
+                        "**unfinished bold\n\n`unfinished code\n\n\\[\\frac{1"
+                    }
+
+                    else -> {
+                        fixture
+                    }
+                }
+            }
+        var blocks by remember(
+            renderLab,
+            section,
+            chatState.conversationId,
+        ) { mutableStateOf<List<ContentBlock>>(emptyList()) }
+        LaunchedEffect(source, renderLab, section, chatState.conversationId) {
+            blocks =
+                if (source.isEmpty()) {
+                    emptyList()
+                } else {
+                    kotlinx.coroutines.withContext(parseDispatcher) { ResponseParser.parse(source) }
+                }
+        }
+        // Keyed by the list's own stable key string, not by the block value. `ContentBlock.Paragraph`
+        // is a data class holding the whole inline run, so a value key hashed the entire streaming
+        // paragraph on every layout write and inserted a fresh entry per parse; `retainAll` then
+        // re-hashed every block of the conversation once per frame. A String key is an identity
+        // compare, and it also removes the duplicate keys a value key produced for two identical
+        // blocks inside one message.
+        val blockHeights =
+            remember(chatState.conversationId, LocalDensity.current, providerState.textSize) {
+                if (BuildConfig.DEBUG) {
+                    androidx.compose.runtime.mutableStateMapOf<String, Int>()
+                } else {
+                    HashMap<String, Int>()
+                }
+            }
+        LaunchedEffect(renderUnits) {
+            if (blockHeights.size > renderUnits.size + 16) {
+                blockHeights.keys.retainAll(renderUnits.mapTo(HashSet()) { it.key })
+            }
+        }
+        val spacingPx = with(LocalDensity.current) { 12.dp.roundToPx() }
+        // Height of a trailing action row (`ReaderAction` is a 48 dp box); used to leave room for
+        // the Retry row below the answer instead of scrolling the answer itself off screen.
+        val trailingRowPx = with(LocalDensity.current) { 48.dp.roundToPx() }
+        val answerId = storedMessages.lastOrNull()?.takeIf { it.role == "ASSISTANT" }?.id
+        // Find the row BY ID rather than taking the last KEY. `parsedRows` is a LinkedHashMap keyed by
+        // the row itself, and `previous + parsed` keeps an existing key's position, so after History
+        // A→B→A nothing moved, the last key was B's message, `takeIf` failed and the row read as
+        // absent: the STOPPED/error status paragraph was counted as answer content again.
+        val answerRow =
+            remember(answerId, parsedRows) {
+                answerId?.let { id -> parsedRows.keys.firstOrNull { it.id == id } }
+            }
+        val transientStopped =
+            chatState.interrupted && !chatState.generating && storedMessages.isEmpty()
+        // ONE source of truth for which trailing rows exist. The follow effect counts them and the
+        // LazyColumn emits them, and the two had drifted: the count ignored the unsaved-answer row
+        // and the provider-error row, and it counted live blocks even while they were suppressed —
+        // so auto-follow stopped short of the real last item.
+        val transientErrorShown =
+            !renderLab && chatState.error != null &&
+                chatState.error != FailureToken.DELETE_FAILED &&
+                storedMessages.lastOrNull()?.error != chatState.error
+        val unsavedRowShown = !renderLab && chatState.unsaved
+        val providerErrorShown = providerState.error != null
+        // "Ask anything" needs the conversation's parse to have run first: `storedMessages` is
+        // cleared on every observe(id), so opening a 40-message conversation flashed the empty
+        // prompt and then repopulated it. No conversation, or a parse that found nothing, is the
+        // only honest moment to invite the user to start.
+        val emptyPromptShown =
+            !renderLab && storedMessages.isEmpty() && chatState.rawMarkdown == null &&
+                (
+                    chatState.conversationId == null ||
+                        (
+                            chatState.loadedConversationId == chatState.conversationId &&
+                                parsedConversation == chatState.conversationId
+                        )
+                )
+        val retryRowShown =
+            !renderLab && !chatState.generating && !chatState.unsaved &&
+                storedMessages.lastOrNull()?.role == "ASSISTANT"
+        val streamingRowShown = !renderLab && (chatState.generating || transientStopped)
+        val noticeRowShown = notice.isNotEmpty()
+        // Memoised like its two neighbours: it used to allocate an index list, a filter result and
+        // two more copies on every recomposition, i.e. once per checkpoint emission.
+        val answerIndices =
+            remember(historyBlocks, answerId, answerRow?.status, answerRow?.error) {
+                if (answerId == null) {
+                    emptyList()
+                } else {
+                    historyBlocks.indices.filter { historyBlocks[it].first == answerId }.drop(1).let {
+                        if (answerRow?.status == "STOPPED" ||
+                            answerRow?.error != null
+                        ) {
+                            it.dropLast(1)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+        val answerUnitKeys =
+            remember(answerIndices, unitRanges, renderUnits) {
+                buildAnswerUnitKeys(answerIndices, unitRanges, renderUnits)
+            }
+        var pendingJumpBlock by remember { mutableStateOf<Int?>(null) }
+        var measuredAnswer by remember(
+            answerId,
+            chatState.generating,
+        ) { mutableStateOf(false) }
+        LaunchedEffect(
+            blocks,
+            historyBlocks,
+            // blockHeights is deliberately NOT a key. It is written once per rendered block from
+            // onSizeChanged, and `blockHeights.toMap()` produced a new map on every write, so
+            // every measurement restarted this effect and re-ran the whole scroll decision. The
+            // map is read inside the effect instead, where it is a snapshot read, so new heights
+            // are seen without relaunching.
+            following,
+            renderLab,
+            sectionMenu,
+            jumpMenu,
+            chatState.generating,
+            restoredConversation,
+            footerHeight,
+            answerId,
+            chatState.error,
+            chatState.interrupted,
+            // Trailing rows are appended AFTER the answer's last unit. They were not keys, so a
+            // newly visible Retry/streaming row never re-ran the follow decision and could sit
+            // entirely below the fold.
+            retryRowShown,
+            streamingRowShown,
+        ) {
+            if (!renderLab && !sectionMenu && !jumpMenu && following &&
+                (chatState.conversationId == null || restoredConversation == chatState.conversationId) &&
+                (chatState.rawMarkdown != null || storedMessages.isNotEmpty())
+            ) {
+                val count =
+                    renderUnits.size +
+                        (if (liveBlocksShown) blocks.size else 0) +
+                        (if (noticeRowShown) 1 else 0) +
+                        (if (transientErrorShown) 1 else 0) +
+                        (if (unsavedRowShown) 1 else 0) +
+                        (if (providerErrorShown) 1 else 0) +
+                        (if (emptyPromptShown) 1 else 0) +
+                        (if (retryRowShown) 1 else 0) +
+                        (if (streamingRowShown) 1 else 0)
+
+                // Everything above is a BLOCK index; the list is indexed by UNIT. A long code
+                // fence or a big table is many units, so a block's first item is its anchor and
+                // its last item is what "scroll to the bottom of this block" means.
+                fun firstUnit(blockIndex: Int): Int? = unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.first
+
+                fun lastUnit(blockIndex: Int): Int? = unitRanges.getOrNull(blockIndex)?.takeIf { !it.isEmpty() }?.last
+
+                val noticeItems = if (notice.isNotEmpty()) 1 else 0
+                val firstAnswer = answerIndices.firstOrNull()?.let(::firstUnit)?.plus(noticeItems)
+
+                // Every unit of the answer, not one per block: a flattened table or fence spans
+                // several items and a per-block height would undercount it and scroll short.
+                fun answerHeightMetrics(): Triple<Int, Boolean, Boolean> {
+                    var knownSum = 0
+                    var missingAny = false
+                    for (key in answerUnitKeys) {
+                        val h = blockHeights[key]
+                        if (h == null) {
+                            missingAny = true
+                        } else {
+                            knownSum += h
+                        }
+                    }
+                    val spacingSum = spacingPx * (answerUnitKeys.size - 1).coerceAtLeast(0)
+                    return Triple(knownSum + spacingSum, missingAny, answerUnitKeys.isNotEmpty() && !missingAny)
+                }
+                val (initialTotal, missingInitial, _) = answerHeightMetrics()
+                val viewport =
+                    listState.layoutInfo.let {
+                        (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
+                            .coerceAtLeast(
+                                1,
+                            )
+                    }
+                val alreadyTooTall = initialTotal > viewport - spacingPx * 2
+                if (!chatState.generating &&
+                    !measuredAnswer &&
+                    firstAnswer != null &&
+                    answerRow?.status != "STOPPED" &&
+                    missingInitial &&
+                    !alreadyTooTall
+                ) {
+                    measuredAnswer = true
+                    listState.scrollToItem(firstAnswer)
+                    withFrameNanos { }
+                } else if (!chatState.generating) {
+                    measuredAnswer = true
+                }
+                val (refreshedTotal, _, allMeasured) = answerHeightMetrics()
+                val answerFits = allMeasured && refreshedTotal <= viewport - spacingPx * 2
+                if (!chatState.generating && answerRow?.status == "STOPPED") {
+                    // Keep the single persisted status before Retry visible; never follow a detached reader.
+                    listState.scrollToItem(
+                        lastUnit(historyBlocks.lastIndex)?.plus(noticeItems) ?: (count - 1).coerceAtLeast(0),
+                    )
+                } else if (answerFits && firstAnswer != null) {
+                    listState.scrollToItem(firstAnswer)
+                } else {
+                    if (chatState.generating && !listState.canScrollForward) {
+                        withFrameNanos { }
+                    }
+                    if (listState.canScrollForward) {
+                        val lastContent = answerIndices.lastOrNull()
+                        val lastContentUnit = lastContent?.let(::lastUnit)
+                        val height = lastContentUnit?.let { blockHeights[renderUnits.getOrNull(it)?.key] }
+                        if (!chatState.generating && lastContentUnit != null && height != null) {
+                            // The Retry action is a trailing list item, and aligning the answer's last
+                            // unit to the viewport bottom left it below the fold: measured "No safe
+                            // touch target: Retry response" with the reader node ending at y=302 and
+                            // the row at 268..364. Scrolling to the tail instead pushed the partial
+                            // answer off screen ("Partial content retained 1.3"), so leave exactly the
+                            // trailing row's height below the answer: both stay visible.
+                            val trailing = if (retryRowShown) trailingRowPx + spacingPx else 0
+                            listState.scrollToItem(
+                                lastContentUnit + noticeItems,
+                                (height - viewport + spacingPx + trailing).coerceAtLeast(0),
+                            )
+                        } else {
+                            listState.scrollToItem((count - 1).coerceAtLeast(0))
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(notice, sectionMenu, jumpMenu) {
+            if (notice.isNotEmpty() && !sectionMenu && !jumpMenu && !renderLab && !editing) {
+                onFollowingChange(false)
+                listState.scrollToItem(0)
+            }
+        }
+        val rotaryList =
+            when {
+                jumpMenu -> jumpListState
+                sectionMenu -> menuState
+                renderLab -> labState
+                else -> listState
+            }
+        // Single-coroutine debounced crown scroll accumulator; cancelled on dispose/editor takeover.
+        BindRotaryScrollAccumulator(
+            listState = rotaryList,
+            enabled = !editing,
+            onTick = { delta ->
+                // Only detach when the crown can actually move the list backwards: an upward
+                // tick on a conversation that fits on screen scrolled nothing, yet it used to
+                // hide following and raise the jump-to-latest arrow over an unmoved reader.
+                if (delta < 0f && !renderLab && !sectionMenu && !jumpMenu && rotaryList.canScrollBackward) {
+                    onFollowingChange(false)
+                    onFollowNewConversationChange(false)
+                }
+            },
+            onAfterScroll = { delta ->
+                if (!renderLab && !sectionMenu && !jumpMenu && delta > 0f && !rotaryList.canScrollForward) {
+                    onFollowingChange(true)
+                }
+            },
+            onSettled = {
+                if (!renderLab && !sectionMenu && !jumpMenu) {
+                    onSaveReaderPosition()
+                }
+            },
+            onRegister = { handler ->
+                rotary = handler
+                { if (rotary === handler) rotary = null }
+            },
+        )
+        val activeListState =
+            when {
+                jumpMenu -> jumpListState
+                sectionMenu -> menuState
+                renderLab -> labState
+                else -> listState
+            }
+        val baseDensity = LocalDensity.current
+        val readerDensity =
+            remember(baseDensity, providerState.textSize) {
+                Density(baseDensity.density, baseDensity.fontScale * providerState.textSize.scale)
+            }
+        val readerContentMaxWidthPx =
+            remember(baseDensity, metrics) {
+                with(baseDensity) {
+                    (metrics.widthDp.dp - metrics.readerHorizontalDp * 2)
+                        .roundToPx()
+                        .coerceAtLeast(0)
+                }
+            }
+        val readerOutline =
+            remember(historyBlocks, messageById, youLabel, answerLabel, jumpMenu, sectionMenu) {
+                if (jumpMenu || sectionMenu) {
+                    com.nirowear.chat.buildReaderOutline(
+                        historyBlocks = historyBlocks,
+                        messageById = messageById,
+                        youLabel = youLabel,
+                        answerLabel = answerLabel,
+                    )
+                } else {
+                    com.nirowear.chat.ReaderOutline(emptyList(), emptyList())
+                }
+            }
+        val dockFooterBottomDp =
+            if (chatState.generating && !renderLab && !following && !chatState.unsaved) {
+                metrics.footerBottomThreeIconsDp
+            } else {
+                metrics.footerBottomTwoIconsDp
+            }
+        val dockedFooterReserveDp =
+            (with(baseDensity) { footerHeight.toDp() } + dockFooterBottomDp).coerceAtLeast(56.dp)
+        LaunchedEffect(pendingJumpBlock, jumpMenu, sectionMenu, renderLab, noticeRowShown) {
+            val targetBlock = pendingJumpBlock ?: return@LaunchedEffect
+            if (jumpMenu || sectionMenu || renderLab) return@LaunchedEffect
+            withFrameNanos {}
+            jumpToReaderBlock(
+                listState = listState,
+                blockIndex = targetBlock,
+                unitRanges = unitRanges,
+                leadingItems = if (noticeRowShown) 1 else 0,
+                animate = true,
+            )
+            onSaveReaderPosition()
+            pendingJumpBlock = null
+        }
+        val copyToClipboard: (String) -> Unit = { value ->
+            val clipboard =
+                screenContext.getSystemService(
+                    Context.CLIPBOARD_SERVICE,
+                ) as android.content.ClipboardManager
+            val clip = android.content.ClipData.newPlainText("NiroWear", value)
+            markClipSensitive(clip)
+            clipboard.setPrimaryClip(clip)
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onNoticeChange(copiedNotice)
+        }
+        val jumpMenuLabel = stringResource(R.string.chat_jump_to)
+        val navMenuLabel = stringResource(R.string.chat_nav_menu)
+        val readerLabel = stringResource(R.string.chat_reader_description)
+        val menuLabel = stringResource(R.string.chat_menu)
+        val menuScope = rememberCoroutineScope()
+        val topClearanceDp =
+            if (headerHeightPx > 0) {
+                maxOf(metrics.headerHeightDp, with(baseDensity) { headerHeightPx.toDp() })
+            } else {
+                metrics.headerHeightDp
+            }
+        val headerStreamingDot = chatState.generating && !chatState.unsaved && !renderLab
+        Box(
+            Modifier
+                .align(Alignment.TopCenter)
+                // Bounds keep the 48 dp touch target while adapting width to the display chord
+                // so two-line headers stay inside the circular dial without bezel clipping.
+                .widthIn(min = 110.dp, max = metrics.headerMaxWidthDp)
+                .heightIn(min = metrics.headerHeightDp)
+                .onSizeChanged { onHeaderHeightPxChange(it.height) }
+                .semantics {
+                    traversalIndex = 0f
+                    contentDescription = menuLabel
+                }.clickable(role = Role.Button) {
                     if (jumpMenu) {
-                        jumpMenuItems(
-                            outline = readerOutline,
-                            onBack = { jumpMenu = false },
-                            onJumpToBlock = { blockIndex ->
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                jumpMenu = false
-                                sectionMenu = false
-                                following = false
-                                followNewConversation = false
-                                pendingJumpBlock = blockIndex
-                            },
-                        )
-                    } else if (sectionMenu) {
-                        sectionMenuItems(
-                            notice = notice,
-                            generating = chatState.generating,
-                            unsaved = chatState.unsaved,
-                            hasProfiles = providerState.profiles.isNotEmpty(),
-                            renderLab = renderLab,
-                            hasHistoryBlocks = historyBlocks.isNotEmpty(),
-                            textSize = providerState.textSize,
-                            voiceLanguagePref = providerState.voiceLanguagePref,
-                            mathKeyboardEnabled = providerState.mathKeyboardEnabled,
-                            onOpenProviders = { openPicker ->
-                                if (openPicker) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                                providerOpenModelPicker = openPicker
-                                providerScreen = true
-                                sectionMenu = false
-                            },
-                            onOpenHistory = {
-                                historyScreen = true
-                                sectionMenu = false
-                            },
-                            onNewChat = {
-                                chat.newChat()
-                                renderLab = false
-                                sectionMenu = false
-                                following = true
-                                followNewConversation = false
-                            },
-                            onOpenJumpMenu = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                sectionMenu = false
-                                jumpMenu = true
-                            },
-                            onCycleTextSize = {
-                                val next = providerState.textSize.next()
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                menuScope.launch {
-                                    runCatching {
-                                        (screenContext.applicationContext as NiroApplication)
-                                            .settings
-                                            .setTextSize(next)
-                                    }
-                                }
-                            },
-                            onCycleVoiceLanguage = {
-                                val next = providerState.voiceLanguagePref.next()
-                                val settingsFailed = errorResources.getString(R.string.failure_settings_unavailable)
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                menuScope.launch {
-                                    runCatching {
-                                        (screenContext.applicationContext as NiroApplication)
-                                            .settings
-                                            .setVoiceLanguagePref(next)
-                                    }.onSuccess {
-                                        if (notice == settingsFailed) notice = ""
-                                    }.onFailure { error ->
-                                        if (error is CancellationException) throw error
-                                        notice = settingsFailed
-                                    }
-                                }
-                            },
-                            onToggleMathKeyboard = {
-                                val next = !providerState.mathKeyboardEnabled
-                                val mathToggleFailed = errorResources.getString(R.string.chat_math_toggle_failed)
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                menuScope.launch {
-                                    runCatching {
-                                        (screenContext.applicationContext as NiroApplication)
-                                            .settings
-                                            .setMathKeyboardEnabled(next)
-                                    }.onSuccess {
-                                        if (notice == mathToggleFailed) notice = ""
-                                    }.onFailure { error ->
-                                        if (error is CancellationException) throw error
-                                        notice = mathToggleFailed
-                                    }
-                                }
-                            },
-                            onOpenRenderLabSection = { name ->
-                                section = name
-                                renderLab = true
-                                sectionMenu = false
-                            },
-                            onStreamFixture = {
-                                renderLab = false
-                                sectionMenu = false
-                                following = true
-                                chat.start("RenderLab streaming fixture", fixture)
-                            },
-                        )
+                        onJumpMenuChange(false)
                     } else {
-                        if (noticeRowShown) {
-                            item {
-                                Text(
-                                    notice,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier =
-                                        Modifier.semantics {
-                                            liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite
-                                        },
-                                )
+                        if (!sectionMenu) onSaveReaderPosition()
+                        onSectionMenuChange(!sectionMenu)
+                    }
+                },
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .heightIn(min = metrics.headerHeightDp)
+                        .padding(
+                            start = 12.dp,
+                            top = metrics.headerInnerTopDp,
+                            end = 12.dp,
+                            bottom = 4.dp,
+                        ).wrapContentHeight(Alignment.CenterVertically),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            ) {
+                if (headerStreamingDot) {
+                    HeaderStreamingDot(MaterialTheme.colorScheme.primary)
+                }
+                Text(
+                    if (renderLab) {
+                        "RenderLab · $section"
+                    } else {
+                        providerState.selected?.let { "${it.displayName} · ${it.selectedModelId}" }
+                            ?: stringResource(R.string.chat_header_add_provider)
+                    },
+                    modifier = Modifier.weight(1f, fill = false),
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    // Two lines at 2.0x instead of one clipped line. The parent's contentDescription
+                    // still carries the full text for TalkBack, so nothing is lost if it wraps.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        val isMenuOrJump = sectionMenu || jumpMenu
+        LazyColumn(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = topClearanceDp)
+                    .semantics {
+                        traversalIndex = 1f
+                        contentDescription =
+                            when {
+                                jumpMenu -> jumpMenuLabel
+
+                                sectionMenu -> navMenuLabel
+
+                                renderLab -> "RenderLab reader"
+
+                                // Debug-only RenderLab surface.
+                                else -> readerLabel
+                            }
+                        if (BuildConfig.DEBUG) {
+                            stateDescription =
+                                "viewport=${listState.layoutInfo.let {
+                                    (it.viewportEndOffset - it.viewportStartOffset - it.afterContentPadding)
+                                        .coerceAtLeast(1)
+                                }};answer=" +
+                                answerIndices.joinToString(",") { blockIndex ->
+                                    val range = unitRanges.getOrNull(blockIndex) ?: IntRange.EMPTY
+                                    if (range.isEmpty()) {
+                                        "unknown"
+                                    } else {
+                                        range
+                                            .sumOf { unit ->
+                                                blockHeights[renderUnits.getOrNull(unit)?.key] ?: 0
+                                            }.toString()
+                                    }
+                                } +
+                                ";index=${listState.firstVisibleItemIndex}" +
+                                ";offset=${listState.firstVisibleItemScrollOffset}" +
+                                ";forward=${listState.canScrollForward}" +
+                                // Forward extent in PIXELS above content bottom padding.
+                                ";remaining=" +
+                                listState.layoutInfo.let { info ->
+                                    val last = info.visibleItemsInfo.lastOrNull()
+                                    if (last == null) {
+                                        0
+                                    } else {
+                                        (last.offset + last.size) -
+                                            (info.viewportEndOffset - info.afterContentPadding)
+                                    }
+                                } +
+                                ";scrolling=${listState.isScrollInProgress}" +
+                                ";following=$following" +
+                                ";footer=$footerHeight" +
+                                ";visible=${listState.layoutInfo.visibleItemsInfo.joinToString {
+                                    "${it.index}:${it.offset}:${it.size}"
+                                }}"
+                        }
+                    },
+            state = activeListState,
+            contentPadding =
+                PaddingValues(
+                    start = if (isMenuOrJump) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
+                    end = if (isMenuOrJump) metrics.menuHorizontalDp else metrics.readerHorizontalDp,
+                    top =
+                        if (isMenuOrJump) {
+                            4.dp
+                        } else if (metrics.isRound) {
+                            16.dp
+                        } else {
+                            4.dp
+                        },
+                    bottom =
+                        if (isMenuOrJump) {
+                            metrics.listVerticalDp + if (metrics.isRound) 44.dp else 0.dp
+                        } else {
+                            dockedFooterReserveDp + 8.dp
+                        },
+                ),
+            verticalArrangement = if (isMenuOrJump) Arrangement.spacedBy(4.dp) else Arrangement.Top,
+        ) {
+            if (jumpMenu) {
+                jumpMenuItems(
+                    outline = readerOutline,
+                    onBack = { onJumpMenuChange(false) },
+                    onJumpToBlock = { blockIndex ->
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onJumpMenuChange(false)
+                        onSectionMenuChange(false)
+                        onFollowingChange(false)
+                        onFollowNewConversationChange(false)
+                        pendingJumpBlock = blockIndex
+                    },
+                )
+            } else if (sectionMenu) {
+                sectionMenuItems(
+                    notice = notice,
+                    generating = chatState.generating,
+                    unsaved = chatState.unsaved,
+                    hasProfiles = providerState.profiles.isNotEmpty(),
+                    renderLab = renderLab,
+                    hasHistoryBlocks = historyBlocks.isNotEmpty(),
+                    textSize = providerState.textSize,
+                    voiceLanguagePref = providerState.voiceLanguagePref,
+                    mathKeyboardEnabled = providerState.mathKeyboardEnabled,
+                    onOpenProviders = { openPicker ->
+                        if (openPicker) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        onOpenProviders(openPicker)
+                        onSectionMenuChange(false)
+                    },
+                    onOpenHistory = {
+                        onOpenHistory()
+                        onSectionMenuChange(false)
+                    },
+                    onNewChat = {
+                        chat.newChat()
+                        onRenderLabChange(false)
+                        onSectionMenuChange(false)
+                        onFollowingChange(true)
+                        onFollowNewConversationChange(false)
+                    },
+                    onOpenJumpMenu = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSectionMenuChange(false)
+                        onJumpMenuChange(true)
+                    },
+                    onCycleTextSize = {
+                        val next = providerState.textSize.next()
+                        val settingsFailed = errorResources.getString(R.string.failure_settings_unavailable)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        menuScope.launch {
+                            runCatching {
+                                (screenContext.applicationContext as NiroApplication)
+                                    .settings
+                                    .setTextSize(next)
+                            }.onSuccess {
+                                if (notice == settingsFailed) onNoticeChange("")
+                            }.onFailure { error ->
+                                if (error is CancellationException) throw error
+                                onNoticeChange(settingsFailed)
                             }
                         }
-                        // The newest USER row is already rendered from Room. Painting the composer
-                        // prompt again as a second copy ("You · hold to edit" heading plus this line)
-                        // showed every question twice.
-                        if (!renderLab && parsedConversation == chatState.conversationId) {
-                            itemsIndexed(
-                                renderUnits,
-                                key = { _, unit -> unit.key },
-                                contentType = { _, unit ->
-                                    when (unit) {
-                                        is com.nirowear.renderer.RenderUnit.Whole -> unit.block::class
-                                        else -> unit::class
-                                    }
+                    },
+                    onCycleVoiceLanguage = {
+                        val next = providerState.voiceLanguagePref.next()
+                        val settingsFailed = errorResources.getString(R.string.failure_settings_unavailable)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        menuScope.launch {
+                            runCatching {
+                                (screenContext.applicationContext as NiroApplication)
+                                    .settings
+                                    .setVoiceLanguagePref(next)
+                            }.onSuccess {
+                                if (notice == settingsFailed) onNoticeChange("")
+                            }.onFailure { error ->
+                                if (error is CancellationException) throw error
+                                onNoticeChange(settingsFailed)
+                            }
+                        }
+                    },
+                    onToggleMathKeyboard = {
+                        val next = !providerState.mathKeyboardEnabled
+                        val mathToggleFailed = errorResources.getString(R.string.chat_math_toggle_failed)
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        menuScope.launch {
+                            runCatching {
+                                (screenContext.applicationContext as NiroApplication)
+                                    .settings
+                                    .setMathKeyboardEnabled(next)
+                            }.onSuccess {
+                                if (notice == mathToggleFailed) onNoticeChange("")
+                            }.onFailure { error ->
+                                if (error is CancellationException) throw error
+                                onNoticeChange(mathToggleFailed)
+                            }
+                        }
+                    },
+                    onOpenRenderLabSection = { name ->
+                        onSectionChange(name)
+                        onRenderLabChange(true)
+                        onSectionMenuChange(false)
+                    },
+                    onStreamFixture = {
+                        onRenderLabChange(false)
+                        onSectionMenuChange(false)
+                        onFollowingChange(true)
+                        chat.start("RenderLab streaming fixture", fixture)
+                    },
+                )
+            } else {
+                if (noticeRowShown) {
+                    item {
+                        Text(
+                            notice,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier =
+                                Modifier.semantics {
+                                    liveRegion = LiveRegionMode.Polite
                                 },
-                            ) { index, unit ->
-                                val messageId = historyBlocks.getOrNull(unit.blockIndex)?.first
-                                val message = messageId?.let { messageById[it] }
-                                val turnHeading =
-                                    ((unit as? com.nirowear.renderer.RenderUnit.Whole)?.block as? ContentBlock.Heading)
-                                        ?.takeIf {
-                                            it.level == 4 &&
-                                                historyBlocks.getOrNull(unit.blockIndex - 1)?.first != messageId
-                                        }
-                                val turnFooterBlock =
-                                    (
-                                        (unit as? com.nirowear.renderer.RenderUnit.Whole)?.block
-                                            as? ContentBlock.Paragraph
-                                    )?.takeIf {
-                                        message != null &&
-                                            (message.status == "STOPPED" || message.error != null) &&
-                                            unit.blockIndex > 0 &&
-                                            historyBlocks.getOrNull(unit.blockIndex - 1)?.first == messageId &&
-                                            historyBlocks.getOrNull(unit.blockIndex + 1)?.first != messageId
-                                    }
-                                val editable =
-                                    message?.role == "USER" && !chatState.generating && !chatState.unsaved
-                                val editLabel =
-                                    if (editable) stringResource(R.string.chat_edit_message) else null
-                                val openEditor: () -> Unit = {
-                                    message?.let { target ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        saveReaderPosition()
-                                        composerNotice = ""
-                                        // Use a dedicated edit slot so abandoning an edit never alters the unsent draft.
-                                        editField = fieldOf(target.rawContent)
-                                        editedId = target.id
-                                        editing = true
-                                    }
+                        )
+                    }
+                }
+                // The newest USER row is already rendered from Room. Painting the composer
+                // prompt again as a second copy ("You · hold to edit" heading plus this line)
+                // showed every question twice.
+                if (!renderLab && parsedConversation == chatState.conversationId) {
+                    itemsIndexed(
+                        renderUnits,
+                        key = { _, unit -> unit.key },
+                        contentType = { _, unit ->
+                            when (unit) {
+                                is RenderUnit.Whole -> unit.block::class
+                                else -> unit::class
+                            }
+                        },
+                    ) { index, unit ->
+                        val messageId = historyBlocks.getOrNull(unit.blockIndex)?.first
+                        val message = messageId?.let { messageById[it] }
+                        val turnHeading =
+                            ((unit as? RenderUnit.Whole)?.block as? ContentBlock.Heading)
+                                ?.takeIf {
+                                    it.level == 4 &&
+                                        historyBlocks.getOrNull(unit.blockIndex - 1)?.first != messageId
                                 }
-                                val currentOpenEditor by rememberUpdatedState(openEditor)
-                                val editModifier =
-                                    if (editable) {
-                                        Modifier
-                                            .pointerInput(messageId) {
-                                                detectTapGestures(onLongPress = { currentOpenEditor() })
-                                            }
-                                            // Do not set mergeDescendants = true; reader bounds track
-                                            // individual child nodes.
-                                            .semantics {
-                                                onLongClick(label = editLabel, action = {
-                                                    currentOpenEditor()
-                                                    true
-                                                })
-                                            }
-                                    } else {
-                                        Modifier
+                        val turnFooterBlock =
+                            (
+                                (unit as? RenderUnit.Whole)?.block
+                                    as? ContentBlock.Paragraph
+                            )?.takeIf {
+                                message != null &&
+                                    (message.status == "STOPPED" || message.error != null) &&
+                                    unit.blockIndex > 0 &&
+                                    historyBlocks.getOrNull(unit.blockIndex - 1)?.first == messageId &&
+                                    historyBlocks.getOrNull(unit.blockIndex + 1)?.first != messageId
+                            }
+                        val editable =
+                            message?.role == "USER" && !chatState.generating && !chatState.unsaved
+                        val editLabel =
+                            if (editable) stringResource(R.string.chat_edit_message) else null
+                        val openEditor: () -> Unit = {
+                            message?.let { target ->
+                                onOpenComposerForEdit(target)
+                            }
+                        }
+                        val currentOpenEditor by rememberUpdatedState(openEditor)
+                        val editModifier =
+                            if (editable) {
+                                Modifier
+                                    .pointerInput(messageId) {
+                                        detectTapGestures(onLongPress = { currentOpenEditor() })
                                     }
-                                val topGap =
-                                    if ((index == 0 && !noticeRowShown) || isContinuedCodeChunk(renderUnits, index)) {
-                                        0.dp
-                                    } else {
-                                        12.dp
+                                    // Do not set mergeDescendants = true; reader bounds track
+                                    // individual child nodes.
+                                    .semantics {
+                                        onLongClick(label = editLabel, action = {
+                                            currentOpenEditor()
+                                            true
+                                        })
                                     }
-                                Column(Modifier.fillMaxWidth()) {
-                                    if (topGap > 0.dp) Spacer(Modifier.height(topGap))
-                                    Box(
-                                        Modifier
-                                            .roundEdgeTaper(activeListState, unit.key, metrics.isRound)
-                                            .onSizeChanged {
-                                                if (blockHeights[unit.key] != it.height) {
-                                                    blockHeights[unit.key] = it.height
-                                                }
-                                            }.then(editModifier),
-                                    ) {
-                                        CompositionLocalProvider(LocalDensity provides readerDensity) {
-                                            if (turnHeading != null) {
-                                                val headerText = turnHeading.content.joinToString("") { it.text }
-                                                val isUserTurn = message?.role == "USER"
-                                                Column(Modifier.fillMaxWidth()) {
-                                                    if (unit.blockIndex > 0) {
-                                                        Box(
-                                                            Modifier
-                                                                .fillMaxWidth()
-                                                                .padding(bottom = 8.dp)
-                                                                .height(1.dp)
-                                                                .background(
-                                                                    MaterialTheme.colorScheme.outlineVariant,
-                                                                ),
-                                                        )
-                                                    }
-                                                    Text(
-                                                        headerText,
-                                                        fontSize = 12.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color =
-                                                            if (isUserTurn) {
-                                                                MaterialTheme.colorScheme.primary
-                                                            } else {
-                                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                                            },
-                                                        modifier = Modifier.semantics { heading() },
-                                                    )
-                                                }
-                                            } else if (turnFooterBlock != null) {
-                                                val footerText = turnFooterBlock.content.joinToString("") { it.text }
-                                                val isErrorFooter =
-                                                    message?.error != null &&
-                                                        message.error != FailureToken.TRUNCATED
-                                                val accentColor =
+                            } else {
+                                Modifier
+                            }
+                        val topGap =
+                            if ((index == 0 && !noticeRowShown) || isContinuedCodeChunk(renderUnits, index)) {
+                                0.dp
+                            } else {
+                                12.dp
+                            }
+                        Column(Modifier.fillMaxWidth()) {
+                            if (topGap > 0.dp) Spacer(Modifier.height(topGap))
+                            Box(
+                                Modifier
+                                    .roundEdgeTaper(activeListState, unit.key, metrics.isRound)
+                                    .onSizeChanged {
+                                        if (blockHeights[unit.key] != it.height) {
+                                            blockHeights[unit.key] = it.height
+                                        }
+                                    }.then(editModifier),
+                            ) {
+                                CompositionLocalProvider(LocalDensity provides readerDensity) {
+                                    if (turnHeading != null) {
+                                        val headerText = turnHeading.content.joinToString("") { it.text }
+                                        val isUserTurn = message?.role == "USER"
+                                        Column(Modifier.fillMaxWidth()) {
+                                            if (unit.blockIndex > 0) {
+                                                Box(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(bottom = 8.dp)
+                                                        .height(1.dp)
+                                                        .background(
+                                                            MaterialTheme.colorScheme.outlineVariant,
+                                                        ),
+                                                )
+                                            }
+                                            Text(
+                                                headerText,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color =
+                                                    if (isUserTurn) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                modifier = Modifier.semantics { heading() },
+                                            )
+                                        }
+                                    } else if (turnFooterBlock != null) {
+                                        val footerText = turnFooterBlock.content.joinToString("") { it.text }
+                                        val isErrorFooter =
+                                            message?.error != null &&
+                                                message.error != FailureToken.TRUNCATED
+                                        val accentColor =
+                                            if (isErrorFooter) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                Color(0xFFD0A95B)
+                                            }
+                                        val surfaceBg =
+                                            if (isErrorFooter) {
+                                                Color(0xFF1F1012)
+                                            } else {
+                                                Color(0xFF131820)
+                                            }
+                                        Box(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(surfaceBg)
+                                                    .border(
+                                                        1.dp,
+                                                        accentColor.copy(alpha = 0.45f),
+                                                        RoundedCornerShape(8.dp),
+                                                    ).padding(horizontal = 10.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(
+                                                footerText,
+                                                fontSize = 16.sp,
+                                                lineHeight = 22.sp,
+                                                color =
                                                     if (isErrorFooter) {
                                                         MaterialTheme.colorScheme.error
                                                     } else {
-                                                        Color(0xFFD0A95B)
-                                                    }
-                                                val surfaceBg =
-                                                    if (isErrorFooter) {
-                                                        Color(0xFF1F1012)
-                                                    } else {
-                                                        Color(0xFF131820)
-                                                    }
-                                                Box(
-                                                    modifier =
-                                                        Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .background(surfaceBg)
-                                                            .border(
-                                                                1.dp,
-                                                                accentColor.copy(alpha = 0.45f),
-                                                                RoundedCornerShape(8.dp),
-                                                            ).padding(horizontal = 10.dp, vertical = 6.dp),
-                                                ) {
-                                                    Text(
-                                                        footerText,
-                                                        fontSize = 16.sp,
-                                                        lineHeight = 22.sp,
-                                                        color =
-                                                            if (isErrorFooter) {
-                                                                MaterialTheme.colorScheme.error
-                                                            } else {
-                                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                                            },
-                                                    )
-                                                }
-                                            } else {
-                                                RenderUnitView(
-                                                    unit,
-                                                    readerTextMeasurer,
-                                                    contentMaxWidthPx = readerContentMaxWidthPx,
-                                                )
-                                            }
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                            )
                                         }
-                                    }
-                                }
-                            }
-                        }
-                        if (liveBlocksShown) {
-                            itemsIndexed(blocks, contentType = { _, it -> it::class }) { blockIndex, block ->
-                                val topGap =
-                                    if (blockIndex == 0 && !noticeRowShown && renderUnits.isEmpty()) 0.dp else 12.dp
-                                Column(Modifier.fillMaxWidth()) {
-                                    if (topGap > 0.dp) Spacer(Modifier.height(topGap))
-                                    CompositionLocalProvider(LocalDensity provides readerDensity) {
-                                        DocumentBlock(
-                                            block,
+                                    } else {
+                                        RenderUnitView(
+                                            unit,
                                             readerTextMeasurer,
                                             contentMaxWidthPx = readerContentMaxWidthPx,
                                         )
@@ -2427,356 +2660,373 @@ private fun ChatReader(initialSection: String?) {
                                 }
                             }
                         }
-                        // One copy of the transient failure only. The same string also renders on
-                        // the persisted assistant row (:255-266), so a bare `error?.let` prints it
-                        // twice once the row exists. Cleared history (edit/retry/new chat) keeps the
-                        // transient row as the only copy.
-                        if (transientErrorShown) {
-                            transientErrorText?.let { message ->
-                                item {
-                                    Text(
-                                        message,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier =
-                                            Modifier
-                                                .padding(
-                                                    top =
-                                                        if (noticeRowShown || renderUnits.isNotEmpty() ||
-                                                            liveBlocksShown
-                                                        ) {
-                                                            12.dp
-                                                        } else {
-                                                            0.dp
-                                                        },
-                                                ).semantics { liveRegion = LiveRegionMode.Polite },
-                                    )
-                                }
-                            }
-                        }
-                        if (unsavedRowShown) {
-                            item {
-                                Column(
-                                    modifier = Modifier.padding(top = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Button(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = { copyToClipboard(chatState.rawMarkdown.orEmpty()) },
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.chat_copy_unsaved),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            textAlign = TextAlign.Center,
-                                        )
-                                    }
-                                    Button(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        enabled = !chatState.generating,
-                                        onClick = { chat.retrySaving() },
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.chat_retry_saving),
-                                            modifier = Modifier.fillMaxWidth(),
-                                            textAlign = TextAlign.Center,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (providerErrorShown) {
-                            providerErrorText?.let { message ->
-                                item {
-                                    Text(
-                                        message,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier =
-                                            Modifier
-                                                .padding(
-                                                    top =
-                                                        if (noticeRowShown ||
-                                                            renderUnits.isNotEmpty() ||
-                                                            liveBlocksShown ||
-                                                            transientErrorShown ||
-                                                            unsavedRowShown
-                                                        ) {
-                                                            12.dp
-                                                        } else {
-                                                            0.dp
-                                                        },
-                                                ).semantics { liveRegion = LiveRegionMode.Polite },
-                                    )
-                                }
-                            }
-                        }
-                        if (emptyPromptShown) {
-                            item {
-                                val topPad =
-                                    if (noticeRowShown || transientErrorShown || providerErrorShown) 12.dp else 0.dp
-                                var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
-                                LaunchedEffect(Unit) {
-                                    while (true) {
-                                        delay(30_000L)
-                                        clockNow = System.currentTimeMillis()
-                                    }
-                                }
-                                val formattedClock =
-                                    remember(clockNow) {
-                                        DateFormat.getTimeFormat(screenContext).format(java.util.Date(clockNow))
-                                    }
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = topPad),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.chat_ask_anything),
-                                        fontSize = if (compactChrome) 16.sp else 18.sp,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        if (providerState.selected == null) {
-                                            stringResource(R.string.chat_empty_add_provider)
-                                        } else {
-                                            stringResource(R.string.chat_empty_start)
-                                        },
-                                        fontSize = if (compactChrome) 13.sp else 14.sp,
-                                        lineHeight = if (compactChrome) 17.sp else 20.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                    Text(
-                                        formattedClock,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-                        }
-                        if (retryRowShown) {
-                            item {
-                                val lastAssistant = storedMessages.lastOrNull()?.takeIf { it.role == "ASSISTANT" }
-                                val isIncompleteLast =
-                                    lastAssistant != null &&
-                                        (lastAssistant.status == "STOPPED" || lastAssistant.error != null)
-                                val retryDesc = stringResource(R.string.reader_action_retry)
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 12.dp)
-                                            .wrapContentWidth(Alignment.CenterHorizontally),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (isIncompleteLast) {
-                                        Box(
-                                            modifier =
-                                                Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                    .border(
-                                                        1.dp,
-                                                        MaterialTheme.colorScheme.outline,
-                                                        RoundedCornerShape(999.dp),
-                                                    ).semantics { contentDescription = retryDesc }
-                                                    .clickable(role = Role.Button) {
-                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        anchors.remove(chatState.conversationId)
-                                                        following = true
-                                                        chat.retry()
-                                                    }.padding(horizontal = 16.dp, vertical = 10.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                stringResource(R.string.chat_retry),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    } else {
-                                        ReaderAction(retry = true, onClick = {
-                                            anchors.remove(chatState.conversationId)
-                                            following = true
-                                            chat.retry()
-                                        })
-                                    }
-                                }
-                            }
-                        }
-                        if (streamingRowShown) {
-                            item {
-                                val stoppingNow = chatState.generating && chatState.interrupted
-                                val waitingFirstDelta =
-                                    chatState.generating &&
-                                        !chatState.interrupted &&
-                                        (
-                                            chatState.working ||
-                                                (
-                                                    answerRow?.rawContent.isNullOrBlank() &&
-                                                        chatState.rawMarkdown.isNullOrEmpty()
-                                                )
-                                        )
-                                StreamingStatusRow(
-                                    pulsing = waitingFirstDelta || stoppingNow,
-                                    text =
-                                        when {
-                                            stoppingNow -> stoppingLabel
-                                            waitingFirstDelta -> thinkingLabel
-                                            chatState.generating -> streamingLabel
-                                            else -> stoppedPartial
-                                        },
+                    }
+                }
+                if (liveBlocksShown) {
+                    itemsIndexed(blocks, contentType = { _, it -> it::class }) { blockIndex, block ->
+                        val topGap =
+                            if (blockIndex == 0 && !noticeRowShown && renderUnits.isEmpty()) 0.dp else 12.dp
+                        Column(Modifier.fillMaxWidth()) {
+                            if (topGap > 0.dp) Spacer(Modifier.height(topGap))
+                            CompositionLocalProvider(LocalDensity provides readerDensity) {
+                                DocumentBlock(
+                                    block,
+                                    readerTextMeasurer,
+                                    contentMaxWidthPx = readerContentMaxWidthPx,
                                 )
                             }
                         }
                     }
                 }
-                if (!isMenuOrJump) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .padding(top = topClearanceDp)
-                            .height(14.dp)
-                            .background(TopScrimBrush),
-                    )
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(dockedFooterReserveDp + 8.dp)
-                            .background(BottomScrimBrush),
-                    )
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .semantics { traversalIndex = 2f }
-                            .padding(bottom = dockFooterBottomDp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        AnimatedVisibility(
-                            visible = idleLatest,
-                            enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
-                            exit = fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.9f),
-                        ) {
-                            ReaderAction(retry = false, onClick = { following = true })
+                // One copy of the transient failure only. The same string also renders on
+                // the persisted assistant row (:255-266), so a bare `error?.let` prints it
+                // twice once the row exists. Cleared history (edit/retry/new chat) keeps the
+                // transient row as the only copy.
+                if (transientErrorShown) {
+                    transientErrorText?.let { message ->
+                        item {
+                            Text(
+                                message,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier =
+                                    Modifier
+                                        .padding(
+                                            top =
+                                                if (noticeRowShown || renderUnits.isNotEmpty() ||
+                                                    (liveBlocksShown && blocks.isNotEmpty())
+                                                ) {
+                                                    12.dp
+                                                } else {
+                                                    0.dp
+                                                },
+                                        ).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                         }
-                        // The `semantics` lambdas below are not composable scopes.
-                        val keyboardInputLabel = stringResource(R.string.chat_keyboard_input)
-                        val voiceInputLabel = stringResource(R.string.chat_voice_input)
-                        Row(
-                            modifier = Modifier.onSizeChanged { footerHeight = it.height },
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    }
+                }
+                if (unsavedRowShown) {
+                    item {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (chatState.generating && !renderLab) {
-                                // `unsaved` means the turn is over and only the save is retrying: there
-                                // is no stream to stop, and offering Stop there invited a cancel that
-                                // was reported as a storage failure.
-                                if (!chatState.unsaved) {
-                                    // Minimums, not fixed sizes: at a 2.0x font scale "Stop" in a 72.dp box wraps
-                                    // and clips inside a 48.dp height. The touch target stays 48 dp (the
-                                    // platform minimum) while the label may grow. Centered pill Box avoids
-                                    // Wear M3 Button's start-aligned RowScope layout without expanding full width.
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .widthIn(min = 72.dp, max = (metrics.widthDp - 40).coerceAtLeast(72).dp)
-                                                .heightIn(min = 48.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (chatState.interrupted) {
-                                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                                    } else {
-                                                        MaterialTheme.colorScheme.primary
-                                                    },
-                                                ).clickable(enabled = !chatState.interrupted, role = Role.Button) {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    chat.stop()
-                                                }.padding(horizontal = 16.dp, vertical = 8.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            stringResource(
-                                                if (chatState.interrupted) {
-                                                    R.string.chat_stopping
-                                                } else {
-                                                    R.string.chat_stop
-                                                },
-                                            ),
-                                            color =
-                                                if (chatState.interrupted) {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                } else {
-                                                    MaterialTheme.colorScheme.onPrimary
-                                                },
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = TextAlign.Center,
-                                        )
-                                    }
-                                }
-                                AnimatedVisibility(
-                                    visible = !following,
-                                    enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
-                                    exit = fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.9f),
-                                ) {
-                                    ReaderAction(retry = false, onClick = { following = true })
-                                }
-                            } else {
-                                val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                Box(
-                                    Modifier
-                                        .testTag("reader_keyboard_input")
-                                        .size(48.dp)
-                                        .semantics { contentDescription = keyboardInputLabel }
-                                        // Keeps unsent draft intact on Back while dropping any stale edit target.
-                                        .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
-                                            saveReaderPosition()
-                                            openComposer(null)
-                                        }),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Image(
-                                        painterResource(R.drawable.ic_keyboard),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(24.dp),
-                                        colorFilter = ColorFilter.tint(iconColor),
-                                    )
-                                }
-                                Box(
-                                    Modifier
-                                        .testTag("reader_voice_input")
-                                        .size(48.dp)
-                                        .semantics { contentDescription = voiceInputLabel }
-                                        .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
-                                            saveReaderPosition()
-                                            launchVoiceInput()
-                                        }),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Image(
-                                        painterResource(R.drawable.ic_mic),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(24.dp),
-                                        colorFilter = ColorFilter.tint(iconColor),
-                                    )
-                                }
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { copyToClipboard(chatState.rawMarkdown.orEmpty()) },
+                            ) {
+                                Text(
+                                    stringResource(R.string.chat_copy_unsaved),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            Button(
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !chatState.generating,
+                                onClick = { chat.retrySaving() },
+                            ) {
+                                Text(
+                                    stringResource(R.string.chat_retry_saving),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
+                                )
                             }
                         }
                     }
                 }
-                WatchScrollIndicator(state = activeListState, isRound = metrics.isRound)
+                if (providerErrorShown) {
+                    providerErrorText?.let { message ->
+                        item {
+                            Text(
+                                message,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier =
+                                    Modifier
+                                        .padding(
+                                            top =
+                                                if (noticeRowShown ||
+                                                    renderUnits.isNotEmpty() ||
+                                                    (liveBlocksShown && blocks.isNotEmpty()) ||
+                                                    transientErrorShown ||
+                                                    unsavedRowShown
+                                                ) {
+                                                    12.dp
+                                                } else {
+                                                    0.dp
+                                                },
+                                        ).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    }
+                }
+                if (emptyPromptShown) {
+                    item {
+                        val topPad =
+                            if (noticeRowShown || transientErrorShown || providerErrorShown) 12.dp else 0.dp
+                        var clockNow by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                        LaunchedEffect(Unit) {
+                            while (true) {
+                                delay(30_000L)
+                                clockNow = System.currentTimeMillis()
+                            }
+                        }
+                        val formattedClock =
+                            remember(clockNow) {
+                                DateFormat.getTimeFormat(screenContext).format(java.util.Date(clockNow))
+                            }
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = topPad),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.chat_ask_anything),
+                                fontSize = if (compactChrome) 16.sp else 18.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                if (providerState.selected == null) {
+                                    stringResource(R.string.chat_empty_add_provider)
+                                } else {
+                                    stringResource(R.string.chat_empty_start)
+                                },
+                                fontSize = if (compactChrome) 13.sp else 14.sp,
+                                lineHeight = if (compactChrome) 17.sp else 20.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                formattedClock,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+                if (retryRowShown) {
+                    item {
+                        val lastAssistant = storedMessages.lastOrNull()?.takeIf { it.role == "ASSISTANT" }
+                        val isIncompleteLast =
+                            lastAssistant != null &&
+                                (lastAssistant.status == "STOPPED" || lastAssistant.error != null)
+                        val retryDesc = stringResource(R.string.reader_action_retry)
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
+                                    .wrapContentWidth(Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (isIncompleteLast) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                            .border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outline,
+                                                RoundedCornerShape(999.dp),
+                                            ).semantics { contentDescription = retryDesc }
+                                            .clickable(role = Role.Button) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                anchors.remove(chatState.conversationId)
+                                                onFollowingChange(true)
+                                                chat.retry()
+                                            }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        stringResource(R.string.chat_retry),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        modifier = Modifier.clearAndSetSemantics {},
+                                    )
+                                }
+                            } else {
+                                ReaderAction(retry = true, onClick = {
+                                    anchors.remove(chatState.conversationId)
+                                    onFollowingChange(true)
+                                    chat.retry()
+                                })
+                            }
+                        }
+                    }
+                }
+                if (streamingRowShown) {
+                    item {
+                        val stoppingNow = chatState.generating && chatState.interrupted
+                        val waitingFirstDelta =
+                            chatState.generating &&
+                                !chatState.interrupted &&
+                                (
+                                    chatState.working ||
+                                        (
+                                            answerRow?.rawContent.isNullOrBlank() &&
+                                                chatState.rawMarkdown.isNullOrEmpty()
+                                        )
+                                )
+                        StreamingStatusRow(
+                            pulsing = waitingFirstDelta || stoppingNow,
+                            text =
+                                when {
+                                    stoppingNow -> stoppingLabel
+                                    waitingFirstDelta -> thinkingLabel
+                                    chatState.generating -> streamingLabel
+                                    else -> stoppedPartial
+                                },
+                        )
+                    }
+                }
             }
         }
+        if (!isMenuOrJump) {
+            Box(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(top = topClearanceDp)
+                    .height(14.dp)
+                    .background(TopScrimBrush),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(dockedFooterReserveDp + 8.dp)
+                    .background(BottomScrimBrush),
+            )
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .semantics { traversalIndex = 2f }
+                    .padding(bottom = dockFooterBottomDp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = idleLatest,
+                    enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
+                    exit = fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.9f),
+                ) {
+                    ReaderAction(retry = false, onClick = { onFollowingChange(true) })
+                }
+                // The `semantics` lambdas below are not composable scopes.
+                val keyboardInputLabel = stringResource(R.string.chat_keyboard_input)
+                val voiceInputLabel = stringResource(R.string.chat_voice_input)
+                Row(
+                    modifier = Modifier.onSizeChanged { onFooterHeightChange(it.height) },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (chatState.generating && !renderLab) {
+                        // `unsaved` means the turn is over and only the save is retrying: there
+                        // is no stream to stop, and offering Stop there invited a cancel that
+                        // was reported as a storage failure.
+                        if (!chatState.unsaved) {
+                            // Minimums, not fixed sizes: at a 2.0x font scale "Stop" in a 72.dp box wraps
+                            // and clips inside a 48.dp height. The touch target stays 48 dp (the
+                            // platform minimum) while the label may grow. Centered pill Box avoids
+                            // Wear M3 Button's start-aligned RowScope layout without expanding full width.
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .widthIn(min = 72.dp, max = (metrics.widthDp - 40).coerceAtLeast(72).dp)
+                                        .heightIn(min = 48.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (chatState.interrupted) {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                            } else {
+                                                MaterialTheme.colorScheme.primary
+                                            },
+                                        ).clickable(enabled = !chatState.interrupted, role = Role.Button) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            chat.stop()
+                                        }.padding(horizontal = 16.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (chatState.interrupted) {
+                                            R.string.chat_stopping
+                                        } else {
+                                            R.string.chat_stop
+                                        },
+                                    ),
+                                    color =
+                                        if (chatState.interrupted) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = !following,
+                            enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
+                            exit = fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.9f),
+                        ) {
+                            ReaderAction(retry = false, onClick = { onFollowingChange(true) })
+                        }
+                    } else {
+                        val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        Box(
+                            Modifier
+                                .testTag("reader_keyboard_input")
+                                .size(48.dp)
+                                .semantics { contentDescription = keyboardInputLabel }
+                                // Keeps unsent draft intact on Back while dropping any stale edit target.
+                                .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
+                                    onSaveReaderPosition()
+                                    onOpenComposer(null)
+                                }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painterResource(R.drawable.ic_keyboard),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                colorFilter = ColorFilter.tint(iconColor),
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .testTag("reader_voice_input")
+                                .size(48.dp)
+                                .semantics { contentDescription = voiceInputLabel }
+                                .clickable(enabled = !chatState.unsaved, role = Role.Button, onClick = {
+                                    onSaveReaderPosition()
+                                    onLaunchVoiceInput()
+                                }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painterResource(R.drawable.ic_mic),
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp),
+                                colorFilter = ColorFilter.tint(iconColor),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        WatchScrollIndicator(state = activeListState, isRound = metrics.isRound)
     }
 }
 

@@ -1150,4 +1150,31 @@ class MathPaletteTest {
         assertEquals("\$abc\$", wordExit.text)
         assertEquals(TextRange(5), wordExit.selection)
     }
+
+    @Test
+    fun insertNewlineAtSpanInnerStartMovesWholeInlineSpanToNextLine() {
+        val dollarAtStart = MathPaletteEditor.insertNewline("\$x\$", TextRange(1))
+        assertEquals("\n\$x\$", dollarAtStart.text)
+        assertEquals(TextRange(2), dollarAtStart.selection)
+        val dollarSpans = MathSpanScanner.scanSpans(dollarAtStart.text, editingCaret = null)
+        assertEquals(1, dollarSpans.size)
+        assertEquals(MathDelimKind.INLINE_DOLLAR, dollarSpans[0].kind)
+        assertFalse(dollarAtStart.text.substring(dollarSpans[0].innerStart, dollarSpans[0].innerEnd).contains('\n'))
+
+        val prefixedDollar = MathPaletteEditor.insertNewline("a\$x\$", TextRange(2))
+        assertEquals("a\n\$x\$", prefixedDollar.text)
+        assertEquals(TextRange(3), prefixedDollar.selection)
+
+        val parenAtStart = MathPaletteEditor.insertNewline("\\(x\\)", TextRange(2))
+        assertEquals("\n\\(x\\)", parenAtStart.text)
+        assertEquals(TextRange(3), parenAtStart.selection)
+        val parenSpans = MathSpanScanner.scanSpans(parenAtStart.text, editingCaret = null)
+        assertEquals(1, parenSpans.size)
+        assertEquals(MathDelimKind.PAREN, parenSpans[0].kind)
+        assertFalse(parenAtStart.text.substring(parenSpans[0].innerStart, parenSpans[0].innerEnd).contains('\n'))
+
+        val prefixedParen = MathPaletteEditor.insertNewline("a\\(x\\)", TextRange(3))
+        assertEquals("a\n\\(x\\)", prefixedParen.text)
+        assertEquals(TextRange(4), prefixedParen.selection)
+    }
 }

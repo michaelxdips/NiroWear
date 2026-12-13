@@ -28,7 +28,7 @@ class ProviderSetupUiTest {
         // API 33+ serves a cached tree: measured on the Wear OS 37 AVD, `rootInActiveWindow` returned an
         // EMPTY tree (0 nodes) until `clearCache()` was called, which is why every lookup here timed out
         // with "Cannot activate Save securely" against a screen that was actually on display.
-        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
         node ?: return null
         node.refresh()
         if (node.text?.toString()?.contains(value) == true || node.contentDescription?.toString() == value) {
@@ -106,7 +106,7 @@ class ProviderSetupUiTest {
 
     /** Diagnostic only: one line per node so a failure says what was on screen. */
     private fun dumpTree(tag: String) {
-        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
         fun collect(n: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> =
             if (n == null) emptyList() else listOf(n) + (0 until n.childCount).flatMap { collect(n.getChild(it)) }
         collect(instrumentation.uiAutomation.rootInActiveWindow).forEach {
@@ -194,7 +194,7 @@ class ProviderSetupUiTest {
             fun assertCatalogAbsent(id: String) {
                 top()
                 repeat(12) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                     assertNull("Stale catalog entry: $id", find(id))
                     shell("input swipe 233 310 233 170 250")
                     instrumentation.waitForIdleSync()
@@ -205,7 +205,7 @@ class ProviderSetupUiTest {
                 scrollTo("Discover models")
                 val end = SystemClock.uptimeMillis() + 8000
                 do {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                     var node = find("Discover models")
                     while (node != null && !node.isClickable) node = node.parent
                     if (node?.isEnabled == true) return
@@ -307,7 +307,7 @@ class ProviderSetupUiTest {
             val end = SystemClock.uptimeMillis() + 8000
             var editor: AccessibilityNodeInfo? = null
             do {
-                if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                 editor = find(label, editableOnly = true)
                 if (editor != null && editor.isPassword == password &&
                     (value == null || editor.text?.toString() == value)
@@ -332,7 +332,7 @@ class ProviderSetupUiTest {
             )) {
                 var bounds = android.graphics.Rect()
                 repeat(12) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                     val field = find(label, editableOnly = true)
                     if (field != null) field.getBoundsInScreen(bounds)
                     if (field == null || bounds.top < 90 || bounds.bottom > 350) {
@@ -350,7 +350,7 @@ class ProviderSetupUiTest {
                 assertTrue("Field not touchable: $label $bounds", bounds.top >= 90 && bounds.bottom <= 350)
                 shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
                 instrumentation.waitForIdleSync()
-                if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                 val focused = find(label, editableOnly = true) ?: error("Focused editor missing: $label")
                 assertTrue("Editor focus: $label", focused.isFocused)
                 instrumentation.runOnMainSync {

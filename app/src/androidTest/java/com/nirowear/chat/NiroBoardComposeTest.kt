@@ -16,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -27,8 +29,8 @@ import androidx.compose.ui.test.down
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.moveTo
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -1320,6 +1322,54 @@ class NiroBoardComposeTest {
         composeRule.onNodeWithTag("niroboard_review_mode_source").performClick()
         awaitTag("niroboard_review_math_preview")
         composeRule.onNodeWithTag("niroboard_review_math_preview").assertIsDisplayed()
+    }
+
+    @Test
+    fun draftReviewPreviewPreservesSingleNewlinesAndRowThreeLeftEdgeKeysStayAccurate() {
+        val harness = NiroBoardHarness(initialField = TextFieldValue("line1\nline2", TextRange(11)))
+        setNiroBoardContent(harness)
+
+        awaitTag("niroboard_draft")
+        composeRule.onNodeWithTag("niroboard_draft").performClick()
+        awaitTag("niroboard_review")
+
+        composeRule.onNodeWithTag("niroboard_review_mode_preview").assertIsSelected()
+        val previewParagraph = composeRule.onNodeWithText("line1", substring = true)
+        previewParagraph.assertIsDisplayed()
+        val rawParagraphText =
+            previewParagraph
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString("") { it.text }
+                .orEmpty()
+        val visibleText =
+            rawParagraphText
+                .replace("\u200E", "")
+                .replace("\u200F", "")
+                .replace("\u2068", "")
+                .replace("\u2069", "")
+        assertEquals("line1\nline2", visibleText)
+
+        // Close overlay and test Row 3 left-edge click accuracy (Shift/ABC must not steal Z or `(`).
+        composeRule.onNodeWithTag("niroboard_review_edit").performClick()
+        harness.field = TextFieldValue("", TextRange(0))
+        awaitTag("niroboard_alpha_z")
+        composeRule.onNodeWithTag("niroboard_alpha_z").performTouchInput {
+            click(Offset(2f, centerY))
+        }
+        composeRule.waitForIdle()
+        assertEquals("Z", harness.field.text)
+
+        composeRule.onNodeWithTag("niroboard_punct").performClick()
+        awaitTag("niroboard_alpha_p_lparen")
+        composeRule.onNodeWithTag("niroboard_alpha_p_lparen").performTouchInput {
+            click(Offset(2f, centerY))
+        }
+        composeRule.waitForIdle()
+        assertEquals("Z()", harness.field.text)
+        assertEquals(TextRange(2), harness.field.selection)
+        assertTrue(harness.pageState.punctuationLayer)
     }
 }
 

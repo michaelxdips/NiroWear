@@ -62,7 +62,7 @@ class RendererLocalizationTest {
                     }
                 }
                 SystemClock.sleep(500)
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 val descriptions = nodes(i.uiAutomation.rootInActiveWindow).mapNotNull { it.contentDescription?.toString() }
                 assertTrue("Missing localized math description for $locale: $descriptions", descriptions.contains(expected))
             }
@@ -88,7 +88,7 @@ class RendererLocalizationTest {
                         }
                     }
                     SystemClock.sleep(350)
-                    if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                     val texts = nodes(i.uiAutomation.rootInActiveWindow).mapNotNull { it.text?.toString() }
                         .map { it.replace("\u2068", "").replace("\u2069", "").replace("\u200E", "").replace("\u200F", "") }
                     if (count == 0) {

@@ -24,7 +24,7 @@ class MathPanEndpointTest {
         val i = InstrumentationRegistry.getInstrumentation()
 
         fun freshNodes(): List<AccessibilityNodeInfo> {
-            if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+            if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
             return i.uiAutomation.rootInActiveWindow
                 ?.let(::nodes)
                 .orEmpty()
@@ -51,8 +51,10 @@ class MathPanEndpointTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             ) as MainActivity
         try {
+            val density = i.targetContext.resources.displayMetrics.density
+            val viewportWidthPx = activity.resources.displayMetrics.widthPixels - (80f * density).toInt()
             val renderWidthPx =
-                (306 - (16f * i.targetContext.resources.displayMetrics.density).toInt())
+                (viewportWidthPx - (16f * density).toInt())
                     .coerceAtLeast(1)
             var pannedCount = 0
             formulas.forEachIndexed { index, source ->

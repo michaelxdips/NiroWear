@@ -46,7 +46,7 @@ class TalkBackTraversalOrderTest {
         ): AccessibilityNodeInfo {
             val end = SystemClock.uptimeMillis() + timeoutMs
             while (SystemClock.uptimeMillis() < end) {
-                i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 val hit = dfsNodes().firstOrNull { effectiveLabel(it) == label }
                 if (hit != null) return hit
                 SystemClock.sleep(100)
@@ -60,7 +60,7 @@ class TalkBackTraversalOrderTest {
         ): AccessibilityNodeInfo {
             val end = SystemClock.uptimeMillis() + timeoutMs
             while (SystemClock.uptimeMillis() < end) {
-                i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 val hit = dfsNodes().firstOrNull { it.isClickable && effectiveLabel(it) == label }
                 if (hit != null) return hit
                 SystemClock.sleep(100)
@@ -69,7 +69,7 @@ class TalkBackTraversalOrderTest {
         }
 
         fun assertAllInteractiveLabelled(screen: String) {
-            i.uiAutomation.clearCache()
+            if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
             val clickable = dfsNodes().filter { it.isClickable }
             assertTrue("$screen must have interactive controls", clickable.isNotEmpty())
             for (node in clickable) {
@@ -86,7 +86,7 @@ class TalkBackTraversalOrderTest {
 
             // Walk Compose accessibility traversal links starting from Menu -> Reader -> Footer.
             val visitedLabels = mutableListOf<String>()
-            i.uiAutomation.clearCache()
+            if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
             val root = i.uiAutomation.rootInActiveWindow
             assertNotNull("Expected root accessibility window", root)
             val all = dfsNodes(root)

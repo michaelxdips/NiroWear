@@ -24,7 +24,7 @@ class MenuTargetUiTest {
         fun find(desc: String): AccessibilityNodeInfo {
             val end = SystemClock.uptimeMillis() + 10000
             while (SystemClock.uptimeMillis() < end) {
-                i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 nodes().firstOrNull { it.contentDescription?.toString() == desc }?.let { return it }
                 SystemClock.sleep(100)
             }

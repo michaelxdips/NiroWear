@@ -2232,6 +2232,14 @@ internal object MathPaletteEditor {
                 val updated = text.take(span.outerEnd) + "\n" + text.substring(span.outerEnd)
                 return TextFieldValue(updated, TextRange(span.outerEnd + 1))
             }
+            if (start == end &&
+                start == span.innerStart &&
+                span.closed &&
+                activeMathEnv(text, TextRange(start)) == null
+            ) {
+                val updated = text.take(span.outerStart) + "\n" + text.substring(span.outerStart)
+                return TextFieldValue(updated, TextRange(span.innerStart + 1))
+            }
             if (activeMathEnv(text, TextRange(start)) != null || start > span.innerStart) {
                 // Inline `$...$` / `\(...\)` cannot span newlines; promote to display delimiters so the env stays valid.
                 val openReplacement = "$$"

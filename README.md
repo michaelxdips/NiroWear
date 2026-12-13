@@ -13,7 +13,7 @@
 
 [Install](#install) · [Capabilities](#capabilities) · [Providers](#provider-setup) · [Architecture](#architecture) · [Build](#build-from-source) · [Evidence](#testing-and-evidence) · [Limitations](#known-limitations)
 
-[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.5.2 notes](docs/release/RELEASE_NOTES_0.5.2.md)
+[michaelxdips.github.io/NiroWear](https://michaelxdips.github.io/NiroWear/) · [Release 0.5.3 notes](docs/release/RELEASE_NOTES_0.5.3.md)
 
 </div>
 
@@ -114,7 +114,7 @@ Further documentation: [`ARCHITECTURE.md`](docs/memory/ARCHITECTURE.md) · [`PRO
 
 ## Build from source
 
-Requirements: JDK 17+ (built against Android Studio JBR), Android SDK 37 (`minSdk 30`), and Gradle dependencies. On Windows, run `gradlew.bat` with `JAVA_HOME` set.
+Requirements: JDK 25, Android SDK 37 (minor API level 1, `minSdk 30`), and Gradle dependencies. On Windows, run `gradlew.bat` with `JAVA_HOME` set.
 
 ```bash
 git clone https://github.com/michaelxdips/NiroWear.git

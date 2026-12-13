@@ -115,7 +115,7 @@ class SelfSignedCertTest {
             pairing.start()
             assertTrue("the page needs https or WebCrypto is undefined", pairing.url.startsWith("https://"))
             val connection =
-                (java.net.URL(pairing.url).openConnection() as HttpsURLConnection).apply {
+                (java.net.URI(pairing.url).toURL().openConnection() as HttpsURLConnection).apply {
                     sslSocketFactory = trustAll.socketFactory
                     requestMethod = "GET"
                 }

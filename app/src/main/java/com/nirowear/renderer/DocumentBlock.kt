@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,7 +29,6 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
@@ -193,6 +190,17 @@ internal fun openHttpLink(
 /** Maximum link buttons extracted per paragraph; extra links stay inline in text. */
 private const val MAX_LINK_ACTIONS = 6
 
+@Composable
+private fun subtractWidthPx(
+    contentMaxWidthPx: Int,
+    insetDp: Dp,
+): Int {
+    if (contentMaxWidthPx <= 0) return 0
+    val insetPx = with(LocalDensity.current) { insetDp.roundToPx() }
+    val remaining = contentMaxWidthPx - insetPx
+    return if (remaining > 0) remaining else 0
+}
+
 private fun Modifier.quoteAccentBar(): Modifier =
     drawBehind {
         val barWidth = 2.dp.toPx()
@@ -256,17 +264,23 @@ fun DocumentBlock(
                     softWrap = false,
                     modifier = Modifier.widthIn(min = 22.dp),
                 )
+                val itemMaxWidthPx =
+                    subtractWidthPx(
+                        contentMaxWidthPx,
+                        depthPadding + (if (block.quoted) 10.dp else 0.dp) + 22.dp + 6.dp,
+                    )
                 RichText(
                     block.content,
                     modifier = Modifier.weight(1f),
                     measurer = measurer,
-                    contentMaxWidthPx = contentMaxWidthPx,
+                    contentMaxWidthPx = itemMaxWidthPx,
                 )
             }
         }
 
         is ContentBlock.Quote -> {
             val quoteLabel = LocalResources.current.getString(R.string.renderer_quote)
+            val quoteMaxWidthPx = subtractWidthPx(contentMaxWidthPx, 10.dp)
             // Drawn directly via drawBehind instead of Row(IntrinsicSize.Min) + child Box so inline math
             // inside quotes (which uses BoxWithConstraints/SubcomposeLayout) never throws an intrinsics
             // IllegalStateException, while saving two layout nodes and a double measure pass.
@@ -276,7 +290,7 @@ fun DocumentBlock(
                     .semantics(mergeDescendants = true) { contentDescription = quoteLabel }
                     .quoteAccentBar(),
             ) {
-                RichText(block.content, measurer = measurer, contentMaxWidthPx = contentMaxWidthPx)
+                RichText(block.content, measurer = measurer, contentMaxWidthPx = quoteMaxWidthPx)
             }
         }
 
@@ -373,6 +387,7 @@ private fun TableRowCard(
                         .semantics { contentDescription = rowDesc },
             )
         }
+        val cellMaxWidthPx = subtractWidthPx(contentMaxWidthPx, 22.dp)
         cells.forEachIndexed { index, cell ->
             val label = headers.getOrNull(index).orEmpty()
             // Heading semantics only on the first row, so a 100-row table does not become
@@ -384,7 +399,7 @@ private fun TableRowCard(
                     semanticsHeading = rowIndex == 0,
                     textColor = Color(0xFFB8C4D4),
                     measurer = measurer,
-                    contentMaxWidthPx = contentMaxWidthPx,
+                    contentMaxWidthPx = cellMaxWidthPx,
                 )
             }
             if (cell.isEmpty()) {
@@ -394,7 +409,7 @@ private fun TableRowCard(
                     cell,
                     measurer = measurer,
                     compactLinks = true,
-                    contentMaxWidthPx = contentMaxWidthPx,
+                    contentMaxWidthPx = cellMaxWidthPx,
                 )
             }
         }
@@ -815,11 +830,11 @@ private fun CompactLinkChips(links: List<String>) {
             Box(
                 modifier =
                     Modifier
-                        .heightIn(max = 28.dp)
+                        .heightIn(min = 36.dp)
                         .clip(chipShape)
                         .background(Color(0xFF1A2636))
                         .border(1.dp, Color(0xFF3A4F6B), chipShape)
-                        .clickable {
+                        .clickable(role = Role.Button) {
                             openHttpLink(context, link)?.let {
                                 Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
                             }

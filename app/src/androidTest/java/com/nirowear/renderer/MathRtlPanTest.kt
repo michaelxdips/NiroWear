@@ -34,7 +34,7 @@ class MathRtlPanTest {
                     val deadline = SystemClock.uptimeMillis() + 10000
                     var scroller: AccessibilityNodeInfo? = null
                     while (SystemClock.uptimeMillis() < deadline) {
-                        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                         val tree = nodes(i.uiAutomation.rootInActiveWindow)
                         val rendered = if (complete) {
                             tree.any { it.contentDescription?.toString() == activity.getString(com.nirowear.R.string.renderer_math_description, source) }
@@ -81,7 +81,7 @@ class MathRtlPanTest {
             val deadline = SystemClock.uptimeMillis() + 10000
             var mathNode: AccessibilityNodeInfo? = null
             while (SystemClock.uptimeMillis() < deadline) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 val tree = nodes(i.uiAutomation.rootInActiveWindow)
                 mathNode = tree.firstOrNull { it.contentDescription?.toString() == activity.getString(com.nirowear.R.string.renderer_math_description, source) }
                 if (mathNode != null) break
@@ -96,7 +96,7 @@ class MathRtlPanTest {
             val modalDeadline = SystemClock.uptimeMillis() + 5000
             var zoomBtn: AccessibilityNodeInfo? = null
             fun findZoomNode(label: String): AccessibilityNodeInfo? {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 val roots =
                     i.uiAutomation.windows.mapNotNull { it.root } +
                         listOfNotNull(i.uiAutomation.rootInActiveWindow)

@@ -17,7 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.net.URL
+import java.net.URI
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.SecureRandom
@@ -133,7 +133,7 @@ class PairingUiTest {
         url: String,
         body: String? = null,
     ): Pair<Int, String> {
-        val uri = URL(url)
+        val uri = URI(url).toURL()
         val host = uri.host
         val port = if (uri.port > 0) uri.port else 443
         val path = uri.file.ifEmpty { "/" }

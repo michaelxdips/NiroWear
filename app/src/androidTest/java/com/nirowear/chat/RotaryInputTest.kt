@@ -45,12 +45,12 @@ class RotaryInputTest {
                 }
 
             fun state(): String {
-                i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 return reader()?.stateDescription?.toString().orEmpty()
             }
 
             fun find(label: String): AccessibilityNodeInfo? {
-                i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
 
                 fun scan(n: AccessibilityNodeInfo?): AccessibilityNodeInfo? =
                     if (n == null) {
