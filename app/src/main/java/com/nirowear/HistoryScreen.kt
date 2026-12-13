@@ -32,11 +32,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +61,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -67,7 +71,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -175,7 +178,8 @@ internal fun HistoryScreen(
     val resources = LocalResources.current
     val haptics = LocalHapticFeedback.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val queryState = rememberTextFieldState()
+    val queryText = queryState.text.toString()
     var searchLimit by rememberSaveable { mutableIntStateOf(SEARCH_LIMIT) }
     var searchRetryNonce by remember { mutableIntStateOf(0) }
     var hits by remember { mutableStateOf<List<SearchHit>>(emptyList()) }
@@ -184,12 +188,10 @@ internal fun HistoryScreen(
     var searchFailed by remember { mutableStateOf(false) }
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
-    var renameField by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val renamingConversation = conversations.firstOrNull { it.id == renamingId }
 
     BackHandler(renamingConversation != null) {
         renamingId = null
-        renameField = TextFieldValue()
     }
     BackHandler(confirmDeleteId != null && renamingConversation == null) { confirmDeleteId = null }
     LaunchedEffect(confirmDeleteId) {
@@ -198,12 +200,12 @@ internal fun HistoryScreen(
             confirmDeleteId = null
         }
     }
-    LaunchedEffect(query.text) {
+    LaunchedEffect(queryText) {
         searchLimit = SEARCH_LIMIT
     }
     // Debounced so a fast typist does not issue one SQL query per keystroke on a watch.
-    LaunchedEffect(query.text, searchLimit, searchRetryNonce) {
-        val rawQuery = query.text
+    LaunchedEffect(queryText, searchLimit, searchRetryNonce) {
+        val rawQuery = queryText
         if (likeTerms(rawQuery).isEmpty()) {
             hits = emptyList()
             searched = ""
@@ -249,83 +251,87 @@ internal fun HistoryScreen(
         }
     }
     if (renamingConversation != null) {
-        val renameFocusRequester = remember { FocusRequester() }
-        LaunchedEffect(renamingConversation.id) {
-            renameFocusRequester.requestFocus()
-            keyboardController?.show()
-        }
-        val canSaveRename = renameField.text.isNotBlank()
-        val submitRename = {
-            if (canSaveRename) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onRename(renamingConversation.id, renameField.text)
-                renamingId = null
-                renameField = TextFieldValue()
-                keyboardController?.hide()
+        key(renamingConversation.id) {
+            val renameState = rememberTextFieldState(initialText = renamingConversation.title)
+            val renameFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(renamingConversation.id) {
+                renameFocusRequester.requestFocus()
+                keyboardController?.show()
             }
-        }
-        val renameLabel = stringResource(R.string.chat_history_rename)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .imePadding()
-                .padding(horizontal = metrics.composerHorizontalDp, vertical = metrics.composerVerticalDp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                renameLabel,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
-            BasicTextField(
-                value = renameField,
-                onValueChange = { renameField = it },
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(1.dp, Color(0xFF3A4450), RoundedCornerShape(10.dp))
-                        .background(Color(0xFF161B22))
-                        .padding(10.dp)
-                        .focusRequester(renameFocusRequester)
-                        .semantics { contentDescription = renameLabel },
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submitRename() }),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        renamingId = null
-                        renameField = TextFieldValue()
-                        keyboardController?.hide()
-                    },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.chat_cancel),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            val renameText = renameState.text.toString()
+            val canSaveRename = renameText.isNotBlank()
+            val submitRename = {
+                if (canSaveRename) {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onRename(renamingConversation.id, renameText)
+                    renamingId = null
+                    keyboardController?.hide()
                 }
-                Button(
-                    enabled = canSaveRename,
-                    onClick = submitRename,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            }
+            val renameLabel = stringResource(R.string.chat_history_rename)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .imePadding()
+                    .padding(horizontal = metrics.composerHorizontalDp, vertical = metrics.composerVerticalDp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    renameLabel,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier =
+                        Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .clearAndSetSemantics {},
+                )
+                BasicTextField(
+                    state = renameState,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0xFF3A4450), RoundedCornerShape(10.dp))
+                            .background(Color(0xFF161B22))
+                            .padding(10.dp)
+                            .focusRequester(renameFocusRequester)
+                            .semantics { contentDescription = renameLabel },
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    onKeyboardAction = { submitRename() },
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        stringResource(R.string.chat_history_rename_save),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    OutlinedButton(
+                        onClick = {
+                            renamingId = null
+                            keyboardController?.hide()
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.chat_cancel),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Button(
+                        enabled = canSaveRename,
+                        onClick = submitRename,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.chat_history_rename_save),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -454,34 +460,33 @@ internal fun HistoryScreen(
                             .heightIn(min = 48.dp)
                             .background(Color(0xFF161B22), RoundedCornerShape(10.dp))
                             .border(1.dp, Color(0xFF3A4450), RoundedCornerShape(10.dp))
-                            .padding(start = 12.dp, end = if (query.text.isNotEmpty()) 4.dp else 12.dp),
+                            .padding(start = 12.dp, end = if (queryText.isNotEmpty()) 4.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
+                        state = queryState,
                         modifier =
                             Modifier
                                 .weight(1f)
                                 .padding(vertical = 12.dp)
                                 .semantics { contentDescription = searchLabel },
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
+                        onKeyboardAction = { keyboardController?.hide() },
                         textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
                         cursorBrush = SolidColor(Color.White),
-                        decorationBox = { field ->
-                            if (query.text.isEmpty()) {
+                        decorator = { innerTextField ->
+                            if (queryText.isEmpty()) {
                                 Text(
                                     stringResource(R.string.chat_search_placeholder),
                                     fontSize = 15.sp,
                                     color = Color(0xFF8E939B),
                                 )
                             }
-                            field()
+                            innerTextField()
                         },
                     )
-                    if (query.text.isNotEmpty()) {
+                    if (queryText.isNotEmpty()) {
                         Box(
                             modifier =
                                 Modifier
@@ -489,7 +494,7 @@ internal fun HistoryScreen(
                                     .clip(CircleShape)
                                     .semantics { contentDescription = clearSearchLabel }
                                     .clickable(role = Role.Button) {
-                                        query = TextFieldValue()
+                                        queryState.clearText()
                                     },
                             contentAlignment = Alignment.Center,
                         ) {
@@ -497,6 +502,7 @@ internal fun HistoryScreen(
                                 "×",
                                 fontSize = 18.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                         }
                     }
@@ -515,8 +521,8 @@ internal fun HistoryScreen(
                     )
                 }
             }
-            if (query.text.isNotBlank()) {
-                val plainTerms = unescapeLikeTerms(likeTerms(searched.ifBlank { query.text }))
+            if (queryText.isNotBlank()) {
+                val plainTerms = unescapeLikeTerms(likeTerms(searched.ifBlank { queryText }))
                 if (searching) {
                     item {
                         Text(
@@ -819,7 +825,6 @@ internal fun HistoryScreen(
                                                 .clickable(enabled = !isDeleting, role = Role.Button) {
                                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     renamingId = conversation.id
-                                                    renameField = fieldOf(conversation.title)
                                                 }.padding(horizontal = 10.dp, vertical = 6.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {

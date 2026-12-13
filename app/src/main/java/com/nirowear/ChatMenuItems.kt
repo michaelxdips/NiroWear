@@ -8,6 +8,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -140,7 +143,11 @@ internal fun LazyListScope.sectionMenuItems(
                 notice,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.testTag("menu_notice").fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .testTag("menu_notice")
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .fillMaxWidth(),
             )
         }
     }

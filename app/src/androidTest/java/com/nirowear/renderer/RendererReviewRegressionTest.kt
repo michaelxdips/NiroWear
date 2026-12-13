@@ -31,7 +31,7 @@ class RendererReviewRegressionTest {
             val deadline = SystemClock.uptimeMillis() + 10000
             var rendered: String? = null
             while (SystemClock.uptimeMillis() < deadline) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 rendered = nodes(i.uiAutomation.rootInActiveWindow).mapNotNull { it.text?.toString() }.firstOrNull { it.contains("אב") && it.contains("גד") }
                 if (rendered != null) break
                 SystemClock.sleep(100)
@@ -40,7 +40,7 @@ class RendererReviewRegressionTest {
             val marker = rendered!!.first()
             assertEquals("Paragraph direction marker missing", '\u200F', marker)
             val expected = Bidi("12 אב גד", Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).paraLevel
-            val actual = Bidi(rendered!!, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).paraLevel
+            val actual = Bidi(rendered, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).paraLevel
             assertEquals("Styled spans changed paragraph direction", expected, actual)
         } finally {
             i.runOnMainSync { activity.finish() }

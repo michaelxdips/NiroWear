@@ -66,7 +66,7 @@ class ProviderValidationRaceTest {
         value: String,
         editableOnly: Boolean = false,
     ): AccessibilityNodeInfo? {
-        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
         return find(value, editableOnly = editableOnly)
     }
 

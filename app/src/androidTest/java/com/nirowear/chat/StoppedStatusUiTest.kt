@@ -76,7 +76,7 @@ class StoppedStatusUiTest {
                         // viewport, but the budget is raised until the list bottom is reachable.
                         repeat(120) {
                             SystemClock.sleep(250)
-                            i.uiAutomation.clearCache()
+                            if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                             val all = nodes()
                             val viewport =
                                 all

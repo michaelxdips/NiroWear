@@ -32,7 +32,7 @@ class ReaderSemanticsTest {
                 if (n == null) emptyList() else listOf(n) + (0 until n.childCount).flatMap { nodes(n.getChild(it)) }
             var header: AccessibilityNodeInfo? = null
             for (attempt in 1..20) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 header =
                     nodes(
                         i.uiAutomation.rootInActiveWindow,

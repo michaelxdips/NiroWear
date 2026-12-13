@@ -16,7 +16,7 @@ class RoundNavigationTest {
         label: String,
         n: AccessibilityNodeInfo? =
             run {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 i.uiAutomation.rootInActiveWindow
             },
     ): AccessibilityNodeInfo? {

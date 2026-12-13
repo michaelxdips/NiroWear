@@ -36,7 +36,7 @@ class InputResultUiTest {
         if (n == null) emptyList() else listOf(n) + (0 until n.childCount).flatMap { nodes(n.getChild(it)) }
 
     private fun find(label: String): AccessibilityNodeInfo? {
-        i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         return nodes().firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }
     }
 
@@ -54,7 +54,7 @@ class InputResultUiTest {
      * window and wait, exactly as a screen reader would.
      */
     private fun findEditable(): AccessibilityNodeInfo? {
-        i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         val roots =
             i.uiAutomation.windows.mapNotNull { it.root } +
                 listOfNotNull(i.uiAutomation.rootInActiveWindow)
@@ -81,11 +81,11 @@ class InputResultUiTest {
         SystemClock.sleep(500)
     }
 
-    private fun launch() =
-        i.startActivitySync(
+    private fun launch(): MainActivity =
+        (i.startActivitySync(
             Intent(i.targetContext, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
-        ).also {
+        ) as MainActivity).also {
             // Wait for WearShellTransitionRunner's ~550 ms OPEN transition so the first raw `input tap` is not dropped.
             SystemClock.sleep(800)
         }
@@ -109,7 +109,7 @@ class InputResultUiTest {
                     },
                 ),
             )
-            i.runOnMainSync { activity.onBackPressed() }
+            i.runOnMainSync { activity.onBackPressedDispatcher.onBackPressed() }
             await("Keyboard input")
             SystemClock.sleep(600)
             click("Keyboard input")
@@ -164,7 +164,7 @@ class InputResultUiTest {
                             },
                         ),
                     )
-                    i.runOnMainSync { first.onBackPressed() }
+                    i.runOnMainSync { first.onBackPressedDispatcher.onBackPressed() }
                     // A failed save leaves the editor open, so this await is the close assertion.
                     await("Keyboard input")
                     assertEquals("Draft must be on disk once the editor closed", text, dao.readComposerDraft())

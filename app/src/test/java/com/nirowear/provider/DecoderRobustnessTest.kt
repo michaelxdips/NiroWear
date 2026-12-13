@@ -2,7 +2,7 @@ package com.nirowear.provider
 
 import kotlinx.serialization.json.JsonNull
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -109,8 +109,9 @@ class DecoderRobustnessTest {
 
     @Test
     fun jsonNullIsDistinctFromKotlinNull() {
-        assertFalse(JsonNull == null)
-        assertTrue(JsonNull is kotlinx.serialization.json.JsonElement)
+        val elem: kotlinx.serialization.json.JsonElement? = JsonNull
+        assertNotNull(elem)
+        assertTrue(elem is JsonNull)
     }
 
     @Test

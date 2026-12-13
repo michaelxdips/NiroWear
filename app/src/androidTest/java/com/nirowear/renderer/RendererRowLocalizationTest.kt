@@ -86,7 +86,7 @@ class RendererRowLocalizationTest {
             val deadline = SystemClock.uptimeMillis() + 20000
             var stuckAtEnd = 0
             while (SystemClock.uptimeMillis() < deadline) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 val tree = nodes(i.uiAutomation.rootInActiveWindow)
                 tree.mapNotNull { it.text?.toString() }.filter { it.isNotBlank() }.forEach { seen += norm(it) }
                 if (seen.contains("row 119")) break

@@ -122,7 +122,7 @@ jobs:
 
       - name: Verify pairing page script syntax
         run: |
-          node -e "const fs=require('fs');const s=fs.readFileSync('app/src/main/java/com/nirowear/settings/PairingServer.kt','utf8');const m=[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)];if(m.length<2)process.exit(1);new Function(m[1][1]);console.log('Pairing JS syntax OK, chars:', m[1][1].length);"
+          node -e "const fs=require('fs');const s=fs.readFileSync('app/src/main/java/com/nirowear/settings/PairingServer.kt','utf8');const scripts=[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).sort((a,b)=>b.length-a.length);if(!scripts.length||scripts[0].length<5000)process.exit(1);new Function(scripts[0]);console.log('Pairing JS syntax OK, chars:', scripts[0].length);"
 
       - name: Assemble debug and release
         run: ./gradlew :app:assembleDebug :app:assembleRelease --console=plain
@@ -265,6 +265,8 @@ jobs:
           SMOKE="$SMOKE,com.nirowear.renderer.RendererTapAndPanTest"
           SMOKE="$SMOKE,com.nirowear.renderer.LinkActionsTest"
           SMOKE="$SMOKE,com.nirowear.data.UnicodeSearchTest"
+          SMOKE="$SMOKE,com.nirowear.data.ChatDatabaseMigrationTest"
+          SMOKE="$SMOKE,com.nirowear.renderer.NativeMathTest"
           echo "smoke classes: $SMOKE"
           # The runner is driven directly instead of through the AGP connected task: that task
           # re-serialises the class filter and the runner arrived holding only the first class

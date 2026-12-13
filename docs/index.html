@@ -278,7 +278,7 @@
               Both debug and release APKs compile native JLaTeXMath rendering. Wide equations pan horizontally first and scale modestly before falling back to readable source.
             </p>
             <ul class="reader-points">
-              <li>v0.4.0 adds an optional in-app Math Keyboard behind the Menu setting toggle.</li>
+              <li>v0.4.0–0.5.x adds an optional in-app NiroBoard QWERTY + Math Keyboard behind the Menu setting toggle, with slide-to-correct touch arbitration, <code>\macro</code> autocomplete, reversible math shorthands, and a <code>PREVIEW &harr; SOURCE</code> Draft Review overlay.</li>
               <li>Inserts clean Unicode outside math blocks and JLaTeXMath syntax inside dollar delimiters.</li>
               <li>Includes a live rendered MathCanvas preview bar, next-slot navigation across braces and matrix cells, undo stack, and circular bezel chord fitting from 384 px up to 480 px.</li>
             </ul>
@@ -405,7 +405,7 @@
               <text x="358" y="156" text-anchor="middle" fill="var(--ink)" font-size="11" font-weight="600" font-family="IBM Plex Sans, sans-serif">Direct TLS</text>
             </svg>
             <p class="diagram-caption">
-              LAN HTTPS pairing stays on your local router for at most 120 seconds, binds explicitly to TRANSPORT_WIFI, and never uses an external relay.
+              LAN HTTPS pairing stays on your local router for at most 5 minutes, binds explicitly to TRANSPORT_WIFI, and never uses an external relay.
             </p>
           </div>
 
@@ -424,7 +424,7 @@
             </div>
             <div class="ledger-row">
               <dt>Zero Backup Exposure</dt>
-              <dd>Ships with allowBackup="false" and release non-debuggable builds because Keystore entries are device-bound. Read <a href="adr/0002-local-storage-and-keystore-policy.md">ADR-0002</a> and <a href="release/PRIVACY.md">Privacy Policy</a>.</dd>
+              <dd>Ships with allowBackup="false" and release non-debuggable builds because Keystore entries are device-bound. Read <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/adr/0002-local-storage-and-keystore-policy.md">ADR-0002</a> and <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/release/PRIVACY.md">Privacy Policy</a>.</dd>
             </div>
           </dl>
         </div>
@@ -468,7 +468,7 @@
             <tr>
               <td data-label="Surface"><strong>CPU Architectures</strong></td>
               <td data-label="Supported">32-bit ARM (armeabi-v7a) and 64-bit ARM (arm64-v8a), plus x86 / x86_64 emulators</td>
-              <td data-label="Details">Standalone watch APK with Baseline Profile (8,174 B) and R8 release optimization enabled.</td>
+              <td data-label="Details">Standalone watch APK with Baseline Profile (9,075 B) and R8 release optimization enabled.</td>
             </tr>
           </tbody>
         </table>
@@ -481,7 +481,7 @@
           <span class="section-kicker">Engineering Evidence</span>
           <h2 id="evidence-heading">Measured numbers only, from emulators and real hardware.</h2>
           <p>
-            Every figure below comes directly from CI runs, disposable API 30 to 37 Wear OS emulators, or Xiaomi Watch 2 hardware logs recorded in <a href="VERIFICATION_HISTORY.md">VERIFICATION_HISTORY.md</a>.
+            Every figure below comes directly from CI runs, disposable API 30 to 37 Wear OS emulators, or Xiaomi Watch 2 hardware logs recorded in <a href="https://github.com/michaelxdips/NiroWear/blob/main/docs/VERIFICATION_HISTORY.md">VERIFICATION_HISTORY.md</a>.
           </p>
         </div>
 
@@ -539,7 +539,7 @@
               <tr>
                 <td data-label="Emulator"><strong>Wear OS 5 / API 34 (466 x 466)</strong></td>
                 <td data-label="Suites">Full UI matrix incl. StopButtonCenterTest, StreamingUiTest, MathPaletteUiTest, ModelSwitcherUiTest, PairingUiTest, ProviderSetupUiTest</td>
-                <td data-label="Result" class="tnum">20/20 passed (356.89s) on v0.4.0 cut; post-fix PR #158 re-verified 4/4 targeted UI tests (29.197s) plus full CI smoke in 5m59s.</td>
+                <td data-label="Result" class="tnum">71/71 passed across full instrumented suite on v0.5.2 pre-tag API 34 emulator (28/28 + 22/22 + 21/21); CI run 49107854121 smoke gate green in 7m55s.</td>
               </tr>
               <tr>
                 <td data-label="Emulator"><strong>Wear OS 5 / API 34 Small (384 x 384)</strong></td>
@@ -604,7 +604,7 @@
               </tr>
               <tr>
                 <td data-label="Constraint"><strong>Open Hardware Issue #152 (Item 1)</strong></td>
-                <td data-label="Observed">Off-ADB, off-charger wrist-down sleep test during the 120 s pairing window remains open on <a href="https://github.com/michaelxdips/NiroWear/issues/152">GitHub Issue #152</a> for physical user verification.</td>
+                <td data-label="Observed">Off-ADB, off-charger wrist-down sleep test during the 300 s pairing window remains open on <a href="https://github.com/michaelxdips/NiroWear/issues/152">GitHub Issue #152</a> for physical user verification.</td>
               </tr>
               <tr>
                 <td data-label="Constraint"><strong>Release Non-Debuggable Boundaries</strong></td>

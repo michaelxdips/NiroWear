@@ -29,7 +29,7 @@ class QuoteSemanticsTest {
             // flushed first (measured: nodes=0 without, 13 with). Every read below flushes.
             var tree = emptyList<AccessibilityNodeInfo>()
             for (attempt in 1..20) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 tree = nodes(i.uiAutomation.rootInActiveWindow)
                 if (tree.isNotEmpty()) break
                 SystemClock.sleep(200)

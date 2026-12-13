@@ -51,7 +51,7 @@ class ComposerImeCommitTest {
 
     /** On API 34 the IME window can be the active root, so scan every window. */
     private fun scan(): List<AccessibilityNodeInfo> {
-        i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         val roots = i.uiAutomation.windows.mapNotNull { it.root } + listOfNotNull(i.uiAutomation.rootInActiveWindow)
         return roots.flatMap { nodes(it) }
     }
@@ -161,7 +161,7 @@ class ComposerImeCommitTest {
                     )
                     server.enqueue(
                         MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
-                            "data: {\"choices\":[{\"delta\":{\"content\":\"Both words arrived.\"}}\n\n" +
+                            "data: {\"choices\":[{\"delta\":{\"content\":\"Both words arrived.\"}}]}\n\n" +
                                 "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
                         ),
                     )

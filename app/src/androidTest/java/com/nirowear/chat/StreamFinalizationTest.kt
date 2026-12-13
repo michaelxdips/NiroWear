@@ -210,7 +210,7 @@ class StreamFinalizationTest {
                 val deadline = SystemClock.uptimeMillis() + 8000
                 var steps = 0
                 while (SystemClock.uptimeMillis() < deadline) {
-                    i.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                     if (find(text)) return true
                     if (++steps % 10 == 0) {
                         i.uiAutomation.executeShellCommand("input swipe 233 280 233 200 300").use {

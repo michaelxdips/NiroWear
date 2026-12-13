@@ -86,6 +86,10 @@ jobs:
           results=$(find app/build/test-results/testDebugUnitTest -name 'TEST-*.xml' | wc -l)
           test "${results:-0}" -gt 0 || { echo "::error::no unit test result XMLs produced"; exit 1; }
 
+      - name: Verify pairing page script syntax
+        run: |
+          node -e "const fs=require('fs');const s=fs.readFileSync('app/src/main/java/com/nirowear/settings/PairingServer.kt','utf8');const scripts=[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]).sort((a,b)=>b.length-a.length);if(!scripts.length||scripts[0].length<5000)process.exit(1);new Function(scripts[0]);console.log('Pairing JS syntax OK, chars:', scripts[0].length);"
+
       - name: Decode the release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.NIROWEAR_KEYSTORE_BASE64 }}

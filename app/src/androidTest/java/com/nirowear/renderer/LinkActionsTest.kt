@@ -33,7 +33,7 @@ class LinkActionsTest {
             val deadline = SystemClock.uptimeMillis() + 10000
             var tree = emptyList<AccessibilityNodeInfo>()
             while (SystemClock.uptimeMillis() < deadline) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 tree = nodes(i.uiAutomation.rootInActiveWindow)
                 if (tree.any { it.text?.contains("Before") == true }) break
                 SystemClock.sleep(100)

@@ -1,6 +1,5 @@
 package com.nirowear.chat
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
@@ -193,11 +192,20 @@ internal fun buildReaderOutline(
                         .joinToString(" · ")
                         .ifBlank { answerLabel }
                 }
+            val raw = message?.rawContent.orEmpty()
+            var start = 0
+            while (start < raw.length && raw[start].isWhitespace()) start++
+            var end = (start + 256).coerceAtMost(raw.length)
+            if (end in (start + 1) until raw.length &&
+                raw[end - 1].isHighSurrogate() &&
+                raw[end].isLowSurrogate()
+            ) {
+                end--
+            }
             val preview =
-                message
-                    ?.rawContent
-                    .orEmpty()
-                    .trim()
+                raw
+                    .substring(start, end)
+                    .trimEnd()
                     .replace(WHITESPACE_RUN, " ")
                     .take(64)
             turns +=

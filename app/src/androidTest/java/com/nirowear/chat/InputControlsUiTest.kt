@@ -25,7 +25,7 @@ class InputControlsUiTest {
     }
 
     private fun find(desc: String): AccessibilityNodeInfo? {
-        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         return nodes().firstOrNull { it.contentDescription?.toString() == desc }
     }
 
@@ -55,7 +55,7 @@ class InputControlsUiTest {
             val end = SystemClock.uptimeMillis() + 10000
             var newChat: AccessibilityNodeInfo? = null
             while (newChat == null && SystemClock.uptimeMillis() < end) {
-                if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                 newChat = nodes().firstOrNull { it.text?.toString() == "New chat" }
                 if (newChat == null) SystemClock.sleep(100)
             }

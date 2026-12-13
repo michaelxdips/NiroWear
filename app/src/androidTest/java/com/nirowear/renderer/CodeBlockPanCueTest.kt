@@ -38,7 +38,7 @@ class CodeBlockPanCueTest {
     }
 
     private fun freshNodes(): List<AccessibilityNodeInfo> {
-        if (Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+        if (Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         return nodes()
     }
 

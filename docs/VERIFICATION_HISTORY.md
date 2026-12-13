@@ -3,6 +3,17 @@
 Historical device, emulator, and benchmark records preserved from earlier releases (moved from
 [README.md](../README.md) for `#132`). Live CI gates run per push/PR on [ci.yml](../.github/workflows/ci.yml).
 
+## Release `v0.5.3` pre-tag host & API 34 emulator baseline (2026-12-13)
+
+- **Host release gate (`versionCode 29`, `versionName 0.5.3`, `app-release-unsigned.apk` = `4,948,501 B`)**:
+  - **0 Kotlin compiler warnings** across `compileDebugKotlin`, `compileReleaseKotlin`, `compileDebugUnitTestKotlin`, and `compileDebugAndroidTestKotlin`.
+  - `:app:ktlintCheck`: **0** violations; `:app:lintDebug`: `No issues found.`; Pairing JS syntax OK (`17,563` chars); `python docs/licenses/verify.py --current`: `PASS` (`26` material hashes, `28` legal notice files, PSL asset matched).
+  - `:app:testDebugUnitTest --rerun-tasks`: **452** tests across **63** suites (**451** passed, **0** failed, **0** errors, **1** skipped `LiveProviderSmokeTest`); EN/`in-ID` parity **479** / **479** `<string>` + `renderer_strings.xml` (**15** `<string>`, **4** `<plurals>` each).
+  - `:app:assembleRelease`: **passed** (`assets/dexopt/baseline.prof = 9,075 B`, `baseline.profm = 1,098 B`, `mapping.txt = 54,643,443 B`, `RENDER_TORTURE_FIXTURE.md` absent).
+- **Disposable API 34 (`sdk_gwear_x86_64`, `466×466 @ 320 dpi`, SwiftShader)**:
+  - `NiroBoardMainActivityComposeTest` (`3/3`), `ComposerImeCommitTest` (`1/1`), `InputResultUiTest` (`8/8`), `ComposerSendReachabilityTest` (`2/2`), `HistoryReadFailureTest` (`1/1`), `UnicodeSearchTest` (`3/3`), `ChatDatabaseMigrationTest` (`1/1`), `ProviderSetupUiTest` (`6/6`), `PairingUiTest` (`1/1`) = **26/26** passed.
+  - `NiroBoardComposeTest` (`22/22`) + `ReaderNavigationTest` (`7/7`) + `StoppedStatusUiTest` (`1/1`) + `MenuTargetUiTest` (`1/1`) + all 14 Renderer suites (`20/20`) = **51/51** passed (`696.53s`), with `0` `ChatReader` ART JIT instruction-limit warnings in `logcat` (total **77/77** instrumented tests passed).
+
 ## Release `v0.5.2` signed artifact & Xiaomi Watch 2 upgrade (2026-12-13)
 
 - **Published signed release (`versionCode 28`, `versionName 0.5.2`, PR [`#172`](https://github.com/michaelxdips/NiroWear/pull/172), CI run [`49107854121`](https://github.com/michaelxdips/NiroWear/actions/runs/49107854121), release run [`49108698850`](https://github.com/michaelxdips/NiroWear/actions/runs/49108698850), `2026-12-13T12:26:41Z`)**:

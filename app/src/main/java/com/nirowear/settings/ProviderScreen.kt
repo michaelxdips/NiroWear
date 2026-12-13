@@ -30,19 +30,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -64,8 +70,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -862,14 +866,15 @@ fun ProviderScreen(
                                             } else {
                                                 // Empty string sentinel means success; null from withTimeoutOrNull means timeout.
                                                 val deferred = CompletableDeferred<String>()
-                                                lateinit var saveJob: Job
-                                                saveJob =
+                                                val saveJob =
                                                     scope.launch {
+                                                        val selfJob = currentCoroutineContext()[Job]
+                                                        if (pairing !== created || !isActive) {
+                                                            deferred.complete("WATCH_SAVE_FAILED")
+                                                            return@launch
+                                                        }
+                                                        pairingAcceptJob = selfJob
                                                         try {
-                                                            if (pairing !== created || !isActive) {
-                                                                deferred.complete("WATCH_SAVE_FAILED")
-                                                                return@launch
-                                                            }
                                                             editId = wasEditingId
                                                             adding = wasEditingId == null
                                                             reveal = false
@@ -901,10 +906,9 @@ fun ProviderScreen(
                                                         } catch (_: Exception) {
                                                             deferred.complete("WATCH_SAVE_FAILED")
                                                         } finally {
-                                                            if (pairingAcceptJob === saveJob) pairingAcceptJob = null
+                                                            if (pairingAcceptJob === selfJob) pairingAcceptJob = null
                                                         }
                                                     }
-                                                pairingAcceptJob = saveJob
                                                 val outcome =
                                                     runBlocking {
                                                         withTimeoutOrNull(
@@ -1801,20 +1805,16 @@ fun ProviderScreen(
                 }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // ponytail: recreate password semantics; remove when Compose fixes dynamic isPassword updates.
-                        key(reveal) {
-                            Entry(
-                                stringResource(R.string.provider_label_api_key),
-                                key,
-                                keyboardType = KeyboardType.Password,
-                                visualTransformation =
-                                    if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                            ) {
-                                // Trim at the boundary: a trailing newline from a clipboard bridge otherwise
-                                // surfaces as an invisible character that only fails at save time.
-                                key = sanitizeKey(it)
-                                validated = false
-                            }
+                        SecretEntry(
+                            label = stringResource(R.string.provider_label_api_key),
+                            value = key,
+                            reveal = reveal,
+                            resetKey = edit?.id to adding,
+                        ) {
+                            // Trim at the boundary: a trailing newline from a clipboard bridge otherwise
+                            // surfaces as an invisible character that only fails at save time.
+                            key = sanitizeKey(it)
+                            validated = false
                         }
                         if (edit != null) {
                             Text(
@@ -2260,12 +2260,42 @@ fun ProviderScreen(
 }
 
 @Composable
-private fun Entry(
-    label: String,
+private fun rememberSyncedTextFieldState(
     value: String,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    resetKey: Any? = Unit,
     onChange: (String) -> Unit,
+): TextFieldState {
+    val state = remember(resetKey) { TextFieldState(value) }
+    val currentValue by rememberUpdatedState(value)
+    val currentOnChange by rememberUpdatedState(onChange)
+    val pendingEchoes = remember(resetKey) { ArrayDeque<String>() }
+    LaunchedEffect(value) {
+        val idx = pendingEchoes.indexOf(value)
+        if (idx >= 0) {
+            repeat(idx + 1) { pendingEchoes.removeFirst() }
+        } else {
+            pendingEchoes.clear()
+            if (state.text.toString() != value) {
+                state.setTextAndPlaceCursorAtEnd(value)
+            }
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }
+            .collect { text ->
+                if (text != currentValue) {
+                    pendingEchoes.addLast(text)
+                    currentOnChange(text)
+                }
+            }
+    }
+    return state
+}
+
+@Composable
+private fun LabeledFieldShell(
+    label: String,
+    field: @Composable (Modifier) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2278,9 +2308,7 @@ private fun Entry(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clearAndSetSemantics {},
         )
-        BasicTextField(
-            value,
-            onChange,
+        field(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
@@ -2289,11 +2317,49 @@ private fun Entry(
                 .border(1.dp, if (focused) Color(0xFFA8C7FA) else Color(0xFF41454D), RoundedCornerShape(14.dp))
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .semantics { contentDescription = label },
-            singleLine = true,
-            visualTransformation = visualTransformation,
+        )
+    }
+}
+
+@Composable
+private fun Entry(
+    label: String,
+    value: String,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    onChange: (String) -> Unit,
+) {
+    val state = rememberSyncedTextFieldState(value = value, onChange = onChange)
+    LabeledFieldShell(label) { modifier ->
+        BasicTextField(
+            state = state,
+            modifier = modifier,
+            lineLimits = TextFieldLineLimits.SingleLine,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
             textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
             cursorBrush = SolidColor(Color.White),
+        )
+    }
+}
+
+@Composable
+private fun SecretEntry(
+    label: String,
+    value: String,
+    reveal: Boolean,
+    resetKey: Any?,
+    onChange: (String) -> Unit,
+) {
+    // Non-saveable by contract: secret text must never be persisted to SavedStateRegistry.
+    val state = rememberSyncedTextFieldState(value = value, resetKey = resetKey, onChange = onChange)
+    LabeledFieldShell(label) { modifier ->
+        BasicSecureTextField(
+            state = state,
+            modifier = modifier,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+            textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
+            cursorBrush = SolidColor(Color.White),
+            textObfuscationMode =
+                if (reveal) TextObfuscationMode.Visible else TextObfuscationMode.Hidden,
         )
     }
 }

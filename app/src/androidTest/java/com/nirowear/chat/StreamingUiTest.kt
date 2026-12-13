@@ -61,7 +61,7 @@ class StreamingUiTest {
             // previous test left behind; a fixed count passed in isolation and failed in-suite.
             var swipes = 0
             while (swipes < 30) {
-                instrumentation.uiAutomation.clearCache()
+                if (android.os.Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
                 if (find("Stream fixture") != null) break
                 shell("input swipe 233 290 233 110 200")
                 SystemClock.sleep(300)

@@ -41,7 +41,7 @@ class ReaderNavigationTest {
     }
 
     private fun allWindowNodes(): Sequence<AccessibilityNodeInfo> {
-        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         val roots =
             i.uiAutomation.windows.mapNotNull { it.root } +
                 listOfNotNull(i.uiAutomation.rootInActiveWindow)
@@ -96,7 +96,7 @@ class ReaderNavigationTest {
             .replace("\u200F", "")
 
     private fun find(label: String): AccessibilityNodeInfo? {
-        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
         return nodes().firstOrNull { norm(it.text) == norm(label) || norm(it.contentDescription) == norm(label) }
     }
 
@@ -122,7 +122,7 @@ class ReaderNavigationTest {
     private fun awaitPrefix(prefix: String): AccessibilityNodeInfo {
         val end = SystemClock.uptimeMillis() + 10000
         while (SystemClock.uptimeMillis() < end) {
-            if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+            if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
             nodes().firstOrNull { norm(it.text).startsWith(norm(prefix)) }?.let { return it }
             SystemClock.sleep(100)
         }
@@ -357,7 +357,7 @@ class ReaderNavigationTest {
 
                     fun retryBounds(): Rect? {
                         // Scrolling can leave cached parent bounds behind current pixels/list offset.
-                        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                         var node = find("Retry response") ?: return null
                         while (!node.isClickable) node = node.parent ?: return null
                         return Rect().also(node::getBoundsInScreen)
@@ -392,7 +392,7 @@ class ReaderNavigationTest {
                         val toY = viewportBounds.top + 20
                         shell("input swipe 233 $fromY 233 $toY 350")
                         SystemClock.sleep(300)
-                        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                         val afterSwipe = await("Conversation reader").stateDescription.toString()
                         val afterPosition = afterSwipe.substringAfter(";index=").substringBefore(";forward=")
                         android.util.Log.i(
@@ -424,7 +424,7 @@ class ReaderNavigationTest {
                         if (retryNode != null) break
                         shell("input swipe 233 190 233 110 350")
                         SystemClock.sleep(300)
-                        if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                        if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                         retryNode = find("Retry response")
                     }
                     await("Retry response")
@@ -715,7 +715,7 @@ class ReaderNavigationTest {
                     history()
                     tap("Visual edit", true)
                     repeat(12) { swipe(false) }
-                    if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                     val original = Rect().also(await("Original first prompt")::getBoundsInScreen)
                     shell(
                         "input swipe ${original.centerX()} ${original.centerY()} ${original.centerX()} ${original.centerY()} 1200",

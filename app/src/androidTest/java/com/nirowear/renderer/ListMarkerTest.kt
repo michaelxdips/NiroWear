@@ -41,7 +41,7 @@ class ListMarkerTest {
                 val deadline = SystemClock.uptimeMillis() + 5000
                 var node: AccessibilityNodeInfo? = null
                 while (SystemClock.uptimeMillis() < deadline) {
-                    if (android.os.Build.VERSION.SDK_INT >= 33) i.uiAutomation.clearCache()
+                    if (android.os.Build.VERSION.SDK_INT >= 34) i.uiAutomation.clearCache()
                     node = nodes(i.uiAutomation.rootInActiveWindow).firstOrNull {
                         it.text?.toString()?.replace("\u2068", "")?.replace("\u2069", "")
                             ?.replace("\u200E", "")?.replace("\u200F", "")

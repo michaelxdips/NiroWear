@@ -12,7 +12,7 @@ plugins {
 //
 // standard:function-naming is disabled deliberately, not to make a number green. All seven hits
 // are @Composable functions (DocumentBlock, RichText, ...), and PascalCase is the documented
-// Compose convention for composables â€” a composable that returns Unit is not a factory and is
+// Compose convention for composables — a composable that returns Unit is not a factory and is
 // named like a type on purpose. Renaming them to camelCase would make the code non-idiomatic to
 // satisfy a rule that does not model Compose. Every other standard rule stays on.
 ktlint {
@@ -35,8 +35,8 @@ android {
         applicationId = "com.nirowear"
         minSdk = 30
         targetSdk = 37
-        versionCode = 28
-        versionName = "0.5.2"
+        versionCode = 29
+        versionName = "0.5.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testInstrumentationRunnerArguments["notAnnotation"] = "com.nirowear.HostDrivenGate"
     }
