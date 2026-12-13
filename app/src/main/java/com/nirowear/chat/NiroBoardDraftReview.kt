@@ -182,7 +182,11 @@ internal fun DraftReviewOverlay(
     val measurer = rememberTextMeasurer()
     val blocks =
         remember(draftText) {
-            ResponseParser.parse(draftText, allowIncompleteDisplayMath = false)
+            ResponseParser.parse(
+                draftText,
+                allowIncompleteDisplayMath = false,
+                preserveSingleNewlines = true,
+            )
         }
     val reviewTitle = stringResource(R.string.chat_math_review_title)
     val editLabel = stringResource(R.string.chat_math_review_edit)
