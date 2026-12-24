@@ -51,4 +51,18 @@ class ProviderSettingsEffortTest {
         val unknown = encoded.replace("\"high\"", "\"turbo\"")
         assertNull(decode(s, "[$unknown]").single().reasoningEffort)
     }
+
+    @Test
+    fun manualEffortOverridesRoundTripThroughPreferencesJson() {
+        val key = reasoningOverrideKey("p1", "https://example.com/v1", "m1")
+        val raw =
+            encodeReasoningOverrides(
+                mapOf(
+                    key to listOf(ReasoningEffort.MAX, ReasoningEffort.LOW, ReasoningEffort.LOW),
+                ),
+            )
+        val decoded = decodeReasoningOverrides(raw)
+        assertEquals(listOf(ReasoningEffort.LOW, ReasoningEffort.MAX), decoded[key])
+        assertTrue(decodeReasoningOverrides("not-json").isEmpty())
+    }
 }

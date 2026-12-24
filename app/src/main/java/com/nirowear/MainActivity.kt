@@ -161,6 +161,7 @@ import com.nirowear.chat.putBoundedAnchor
 import com.nirowear.chat.voiceLanguageTag
 import com.nirowear.data.ProviderSettingsState
 import com.nirowear.data.StoredMessage
+import com.nirowear.data.reasoningOverrideKey
 import com.nirowear.provider.ReasoningEffortSupport
 import com.nirowear.renderer.ContentBlock
 import com.nirowear.renderer.DocumentBlock
@@ -1907,6 +1908,12 @@ private fun ChatReaderContent(
         var menuEffortSupport by remember { mutableStateOf<ReasoningEffortSupport?>(null) }
         var menuEffortLoading by remember { mutableStateOf(false) }
         val activeProfile = providerState.selected
+        val activeReasoningOverride =
+            activeProfile?.let {
+                providerState.reasoningOverrides[
+                    reasoningOverrideKey(it.id, it.baseUrl, it.selectedModelId),
+                ]
+            }
         LaunchedEffect(
             sectionMenu,
             renderLab,
@@ -1915,13 +1922,19 @@ private fun ChatReaderContent(
             activeProfile?.baseUrl,
             activeProfile?.selectedModelId,
             activeProfile?.allowLanHttp,
+            activeReasoningOverride,
         ) {
             menuEffortLoading = false
             if (!sectionMenu || renderLab || activeProfile == null) {
                 menuEffortSupport = null
                 return@LaunchedEffect
             }
-            menuEffortSupport = ReasoningEffortSupportCache.get(activeProfile)
+            menuEffortSupport =
+                if (!activeReasoningOverride.isNullOrEmpty()) {
+                    ReasoningEffortSupport.Supported(activeReasoningOverride)
+                } else {
+                    ReasoningEffortSupportCache.get(activeProfile)
+                }
             if (menuEffortSupport == null && activeProfile.type == com.nirowear.provider.ProviderType.OPENAI) {
                 val app = screenContext.applicationContext as? NiroApplication
                 if (app != null) {

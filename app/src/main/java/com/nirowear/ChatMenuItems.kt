@@ -26,7 +26,7 @@ import com.nirowear.data.VoiceLanguagePref
 import com.nirowear.provider.ReasoningEffort
 import com.nirowear.provider.ReasoningEffortSupport
 import com.nirowear.settings.effectiveReasoningEffort
-import com.nirowear.settings.reasoningEffortLabelRes
+import com.nirowear.settings.reasoningEffortStatusLabel
 
 /**
  * Lazy list items for the Reader "Jump to..." outline overlay (Top, Turns, H1-H3 headings).
@@ -204,7 +204,11 @@ internal fun LazyListScope.sectionMenuItems(
     } else if (!generating && supportedEfforts.isNotEmpty()) {
         item {
             val effort = effectiveReasoningEffort(activeReasoningEffort, supportedEfforts)
-            val effortLabel = stringResource(reasoningEffortLabelRes(effort))
+            val effortLabel =
+                reasoningEffortStatusLabel(
+                    effort,
+                    (reasoningSupport as? ReasoningEffortSupport.Supported)?.defaultEffort,
+                )
             OutlinedButton(
                 onClick = onCycleReasoningEffort,
                 modifier =

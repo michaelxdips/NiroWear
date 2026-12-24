@@ -67,6 +67,7 @@ sealed interface ReasoningEffortSupport {
 
     data class Supported(
         val efforts: List<ReasoningEffort>,
+        val defaultEffort: ReasoningEffort? = null,
     ) : ReasoningEffortSupport
 
     data class Unavailable(

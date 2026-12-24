@@ -476,6 +476,10 @@
     <string name="provider_error_check_fields">Periksa URL, model dan API key.</string>
     <string name="provider_reasoning_effort">Tingkat penalaran: %1$s</string>
     <string name="provider_reasoning_check">Periksa opsi penalaran</string>
+    <string name="provider_reasoning_edit_levels">Ubah tingkat penalaran</string>
+    <string name="provider_reasoning_set_levels">Atur tingkat penalaran</string>
+    <string name="provider_reasoning_title">Tingkat penalaran</string>
+    <string name="provider_effort_default_with">Default (%1$s)</string>
     <string name="provider_reasoning_checking">Memeriksa opsi penalaran&#8230;</string>
     <string name="provider_reasoning_save_failed">Tidak dapat menyimpan tingkat penalaran. Coba lagi.</string>
     <string name="provider_effort_default">Default</string>

@@ -28,6 +28,11 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+internal data class HttpProbeResult(
+    val code: Int,
+    val body: String,
+)
+
 internal data class CleartextAllowance(
     val allowLocalHttp: Boolean = false,
     val allowLanHttp: Boolean = false,
@@ -148,6 +153,52 @@ internal class ProviderHttp(
                                         throw SafeProviderException(ProviderError.PROTOCOL)
                                     }
                                     source.readUtf8()
+                                }
+                            }
+                        if (continuation.isActive) continuation.resumeWith(result)
+                    }
+                },
+            )
+        }
+
+    /**
+     * Minimal non-streaming check used only by explicit capability discovery. A 2xx response is
+     * closed immediately without reading the body so an unvalidated sentinel does not pull a whole
+     * generation; error bodies are capped and returned for allow-list parsing only (never logged).
+     */
+    suspend fun probe(
+        request: Request,
+        timeoutMs: Long = 15_000L,
+    ): HttpProbeResult =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            call.timeout().timeout(timeoutMs, TimeUnit.MILLISECONDS)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(
+                        call: Call,
+                        e: IOException,
+                    ) {
+                        if (continuation.isActive) {
+                            continuation.resumeWith(
+                                Result.failure(SafeProviderException(networkError(e))),
+                            )
+                        }
+                    }
+
+                    override fun onResponse(
+                        call: Call,
+                        response: Response,
+                    ) {
+                        val result =
+                            runCatching {
+                                response.use {
+                                    if (it.isSuccessful) {
+                                        HttpProbeResult(it.code, "")
+                                    } else {
+                                        HttpProbeResult(it.code, it.peekBody(8 * 1024).string())
+                                    }
                                 }
                             }
                         if (continuation.isActive) continuation.resumeWith(result)

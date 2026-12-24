@@ -1,8 +1,11 @@
 package com.nirowear.settings
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import com.nirowear.NiroApplication
 import com.nirowear.R
+import com.nirowear.data.reasoningOverrideKey
 import com.nirowear.provider.DISCOVERY_BUDGET_MS
 import com.nirowear.provider.ProviderError
 import com.nirowear.provider.ProviderProfile
@@ -13,6 +16,7 @@ import com.nirowear.provider.canonicalEfforts
 import com.nirowear.security.CredentialUnavailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -28,6 +32,20 @@ internal fun reasoningEffortLabelRes(effort: ReasoningEffort?): Int =
         ReasoningEffort.XHIGH -> R.string.provider_effort_xhigh
         ReasoningEffort.MAX -> R.string.provider_effort_max
     }
+
+/** Shows the model default next to Default when the provider/catalog supplied one. */
+@Composable
+internal fun reasoningEffortStatusLabel(
+    effort: ReasoningEffort?,
+    defaultEffort: ReasoningEffort?,
+): String {
+    val label = stringResource(reasoningEffortLabelRes(effort))
+    return if (effort == null && defaultEffort != null) {
+        stringResource(R.string.provider_effort_default_with, stringResource(reasoningEffortLabelRes(defaultEffort)))
+    } else {
+        label
+    }
+}
 
 /** The stored choice only applies while the active model still advertises it. */
 internal fun effectiveReasoningEffort(
@@ -84,6 +102,17 @@ internal suspend fun discoverReasoningEffortSupport(
     app: NiroApplication,
     profile: ProviderProfile,
 ): ReasoningEffortSupport {
+    val manual =
+        runCatching {
+            app.settings.state
+                .first()
+                .reasoningOverrides[
+                reasoningOverrideKey(profile.id, profile.baseUrl, profile.selectedModelId),
+            ]
+        }.getOrNull()
+    if (!manual.isNullOrEmpty()) {
+        return ReasoningEffortSupport.Supported(manual.canonicalEfforts())
+    }
     val adapter =
         app.provider(profile.type)
             ?: return ReasoningEffortSupport.Unavailable(ProviderError.PROVIDER_UNSUPPORTED)

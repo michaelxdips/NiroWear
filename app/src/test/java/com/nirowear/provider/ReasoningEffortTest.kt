@@ -118,9 +118,36 @@ class ReasoningEffortTest {
             openRouter,
         )
         assertEquals(
-            ReasoningEffortSupport.Supported(ReasoningEffort.entries.toList()),
+            ReasoningEffortSupport.Unsupported,
             parseCompatibleReasoningSupport(
                 Json.parseToJsonElement("""{"id":"x","reasoning":{"supported_efforts":null}}""").jsonObject,
+            ),
+        )
+        assertEquals(
+            ReasoningEffortSupport.Supported(
+                listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                defaultEffort = ReasoningEffort.HIGH,
+            ),
+            parseCompatibleReasoningSupport(
+                Json.parseToJsonElement(
+                    """{"id":"deepseek-v4.1-flash-1214","effort":{"supported_levels":["low","high","max"],"default_level":"high"}}""",
+                ).jsonObject,
+            ),
+        )
+        assertEquals(
+            ReasoningEffortSupport.Supported(
+                listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            ),
+            parseCompatibleReasoningSupport(
+                Json.parseToJsonElement(
+                    """{"id":"tokenharbor","reasoning_options":[{"type":"toggle"},{"type":"effort","values":["low","high","max"]}]}""",
+                ).jsonObject,
+            ),
+        )
+        assertEquals(
+            ReasoningEffortSupport.Unsupported,
+            parseCompatibleReasoningSupport(
+                Json.parseToJsonElement("""{"id":"x","reasoning_options":[{"type":"toggle"}]}""").jsonObject,
             ),
         )
         assertEquals(
@@ -138,6 +165,109 @@ class ReasoningEffortTest {
             ),
         )
     }
+
+    @Test
+    fun modelsDevTomlParserReadsEffortValuesAndIgnoresToggle() {
+        val toml =
+            """
+            schema = 2
+            base_model = "deepseek/deepseek-v4.1-flash-1214"
+            [capabilities]
+            reasoning = { supported = true, toggle = true, effort = ["low", "high", "max"] }
+            top_k = false
+            """.trimIndent()
+        assertEquals(
+            ModelsDevLookup.Found(
+                listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+            ),
+            parseModelsDevModelToml(toml),
+        )
+        assertEquals(
+            ModelsDevLookup.NoEffort,
+            parseModelsDevModelToml("""[capabilities]
+reasoning = { supported = true, toggle = true }
+"""),
+        )
+        assertEquals(
+            "https://tokenharbor.ai/v1",
+            parseModelsDevProviderApi("""name = "Token Harbor"
+api = "https://tokenharbor.ai/v1"
+"""),
+        )
+    }
+
+    @Test
+    fun modelsDevCatalogMatchesProviderBaseAndFetchesOnlySmallTomlFiles() =
+        runBlocking {
+            MockWebServer().use { server ->
+                server.enqueue(
+                    MockResponse().setBody(
+                        """name = "Token Harbor"
+api = "https://tokenharbor.ai/v1"
+""",
+                    ),
+                )
+                server.enqueue(
+                    MockResponse().setBody(
+                        """[capabilities]
+reasoning = { supported = true, toggle = true, effort = ["low", "high", "max"] }
+""",
+                    ),
+                )
+                val catalog = ModelsDevCatalog(ProviderHttp(providerHttpClient()), server.url("/").toString().trimEnd('/'))
+                val result = catalog.lookup("https://tokenharbor.ai/v1", "deepseek-v4.1-flash-1214")
+                assertEquals(
+                    ModelsDevLookup.Found(
+                        listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                    ),
+                    result,
+                )
+                val first = server.takeRequest().path.orEmpty()
+                val second = server.takeRequest().path.orEmpty()
+                assertTrue(first.endsWith("/providers/tokenharbor/provider.toml"))
+                assertTrue(second.endsWith("/providers/tokenharbor/models/deepseek-v4.1-flash-1214.toml"))
+            }
+        }
+
+    @Test
+    fun compatibleDiscoveryFallsBackToDeepSeekEffortMetadataAndProbe() =
+        runBlocking {
+            MockWebServer().use { server ->
+                val provider = OpenAiCompatibleProvider(allowLocalHttp = true)
+                val p = profile(ProviderType.OPENAI_COMPATIBLE, server.url("/v1").toString(), "deepseek-flash")
+                server.enqueue(
+                    MockResponse().setBody(
+                        """{"data":[{"id":"deepseek-flash","effort":{"supported_levels":["low","high","max"],"default_level":"high"}}]}""",
+                    ),
+                )
+                assertEquals(
+                    ReasoningEffortSupport.Supported(
+                        listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                        defaultEffort = ReasoningEffort.HIGH,
+                    ),
+                    provider.reasoningEfforts(p, secret),
+                )
+                server.takeRequest()
+
+                val q = profile(ProviderType.OPENAI_COMPATIBLE, server.url("/v1").toString(), "probe-model")
+                server.enqueue(MockResponse().setBody("""{"data":[{"id":"probe-model"}]}"""))
+                server.enqueue(
+                    MockResponse().setResponseCode(400).setBody(
+                        """{"error":{"message":"Unsupported value: 'reasoning_effort' does not support this value. Supported values are: 'low', 'high', and 'max'.","param":"reasoning_effort","code":"unsupported_value"}}""",
+                    ),
+                )
+                assertEquals(
+                    ReasoningEffortSupport.Supported(
+                        listOf(ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX),
+                    ),
+                    provider.reasoningEfforts(q, secret),
+                )
+                server.takeRequest()
+                val probe = server.takeRequest()
+                assertTrue(probe.path.orEmpty().endsWith("/v1/chat/completions"))
+                assertTrue(probe.body.readUtf8().contains("__nirowear_probe__"))
+            }
+        }
 
     @Test
     fun openAiRequestSendsReasoningEffortOnlyWhenSelected() =

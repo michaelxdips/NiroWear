@@ -141,7 +141,11 @@ internal object ReasoningEffortCatalog {
 
 internal fun List<ReasoningEffort>.canonicalEfforts(): List<ReasoningEffort> = distinct().sortedBy { it.ordinal }
 
-internal fun List<ReasoningEffort>?.supportedOrUnsupported(): ReasoningEffortSupport {
+internal fun List<ReasoningEffort>?.supportedOrUnsupported(
+    defaultEffort: ReasoningEffort? = null,
+): ReasoningEffortSupport {
     val canonical = this?.canonicalEfforts().orEmpty()
-    return if (canonical.isEmpty()) ReasoningEffortSupport.Unsupported else ReasoningEffortSupport.Supported(canonical)
+    if (canonical.isEmpty()) return ReasoningEffortSupport.Unsupported
+    val validDefault = defaultEffort?.takeIf { it in canonical }
+    return ReasoningEffortSupport.Supported(canonical, validDefault)
 }
