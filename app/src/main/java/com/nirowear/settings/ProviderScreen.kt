@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -90,14 +91,19 @@ import com.nirowear.NiroApplication
 import com.nirowear.R
 import com.nirowear.chat.errorText
 import com.nirowear.data.ProviderSettingsState
+import com.nirowear.data.reasoningOverrideKey
 import com.nirowear.provider.DISCOVERY_BUDGET_MS
 import com.nirowear.provider.Endpoints
 import com.nirowear.provider.ModelDiscoveryResult
 import com.nirowear.provider.ProviderError
 import com.nirowear.provider.ProviderProfile
 import com.nirowear.provider.ProviderType
+import com.nirowear.provider.ReasoningEffort
+import com.nirowear.provider.ReasoningEffortSupport
 import com.nirowear.provider.SafeProviderException
 import com.nirowear.provider.SecretValue
+import com.nirowear.provider.canonicalEfforts
+import com.nirowear.provider.supportedOrUnsupported
 import com.nirowear.security.CredentialUnavailable
 import com.nirowear.ui.WatchScrollIndicator
 import com.nirowear.ui.rememberWatchMetrics
@@ -287,6 +293,10 @@ fun ProviderScreen(
     var pickerForceRefreshId by remember { mutableStateOf<String?>(null) }
     var pickingProvider by remember(inPickerMode) { mutableStateOf(false) }
     var pendingLocalNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var effortSupport by remember { mutableStateOf<ReasoningEffortSupport?>(null) }
+    var effortLoading by remember { mutableStateOf(false) }
+    var editingEffortLevels by remember { mutableStateOf(false) }
+    var effortLevelsDraft by remember { mutableStateOf<Set<ReasoningEffort>>(emptySet()) }
     val localNetworkPermissionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val action = pendingLocalNetworkAction
@@ -373,6 +383,55 @@ fun ProviderScreen(
             pickerLoading = false
         }
     }
+    LaunchedEffect(
+        state.selected?.id,
+        state.selected?.type,
+        state.selected?.baseUrl,
+        state.selected?.selectedModelId,
+        state.selected?.allowLanHttp,
+        state.error,
+        state.reasoningOverrides,
+        adding,
+        editId,
+        modelPicker,
+        pairing != null,
+    ) {
+        val target = state.selected
+        effortLoading = false
+        if (target == null || adding || editId != null || modelPicker || pairing != null || state.error != null) {
+            effortSupport = null
+            return@LaunchedEffect
+        }
+        val manual = state.reasoningOverrides[reasoningOverrideKey(target.id, target.baseUrl, target.selectedModelId)]
+        effortSupport =
+            if (!manual.isNullOrEmpty()) {
+                ReasoningEffortSupport.Supported(manual)
+            } else {
+                ReasoningEffortSupportCache.get(target)
+            }
+        if (effortSupport == null && target.type == ProviderType.OPENAI) {
+            effortSupport = discoverReasoningEffortSupport(app, target)
+        }
+    }
+
+    fun checkReasoningSupport(target: ProviderProfile) {
+        if (effortLoading) return
+        effortLoading = true
+        scope.launch {
+            val result = discoverReasoningEffortSupport(app, target)
+            val current = state.selected
+            if (current != null &&
+                current.id == target.id &&
+                current.type == target.type &&
+                current.baseUrl == target.baseUrl &&
+                current.selectedModelId == target.selectedModelId &&
+                current.allowLanHttp == target.allowLanHttp
+            ) {
+                effortSupport = result
+            }
+            effortLoading = false
+        }
+    }
     LaunchedEffect(pairing) {
         val server = pairing ?: return@LaunchedEffect
         var elapsedTicks = 0
@@ -445,14 +504,22 @@ fun ProviderScreen(
     fun profile(): ProviderProfile {
         val currentEdit = editId?.let { id -> state.profiles.find { it.id == id } }
         val lanHttp = effectiveAllowLanHttp()
+        val normalizedBase = Endpoints.normalize(base, BuildConfig.DEBUG, lanHttp)
+        val trimmedModel = model.trim()
+        val keepEffort =
+            currentEdit != null &&
+                currentEdit.type == type &&
+                currentEdit.baseUrl == normalizedBase &&
+                currentEdit.selectedModelId == trimmedModel
         return ProviderProfile(
             currentEdit?.id ?: UUID.randomUUID().toString(),
             type,
             name.trim(),
-            Endpoints.normalize(base, BuildConfig.DEBUG, lanHttp),
-            model.trim(),
+            normalizedBase,
+            trimmedModel,
             currentEdit?.credentialRef ?: UUID.randomUUID().toString(),
             allowLanHttp = lanHttp,
+            reasoningEffort = if (keepEffort) currentEdit.reasoningEffort else null,
         )
     }
 
@@ -695,6 +762,7 @@ fun ProviderScreen(
     }
 
     val inFormMode = adding || editId != null
+    BackHandler(editingEffortLevels) { editingEffortLevels = false }
     BackHandler(inFormMode || inPickerMode) {
         when {
             inPickerMode && pickingProvider -> pickingProvider = false
@@ -1008,6 +1076,114 @@ fun ProviderScreen(
     val fontScale = LocalDensity.current.fontScale
     val haptics = LocalHapticFeedback.current
 
+    if (editingEffortLevels) {
+        val target = selectedProfile
+        val effortLevelsListState = rememberLazyListState()
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = effortLevelsListState,
+                contentPadding =
+                    PaddingValues(
+                        start = metrics.listHorizontalDp,
+                        end = metrics.listHorizontalDp,
+                        top = metrics.listVerticalDp,
+                        bottom = metrics.listVerticalDp + if (metrics.isRound) 44.dp else 0.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    Text(
+                        stringResource(R.string.provider_reasoning_title),
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                        fontSize = 17.sp,
+                    )
+                }
+                item {
+                    Button(
+                        onClick = { editingEffortLevels = false },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(R.string.provider_back),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                items(ReasoningEffort.entries, key = { it.name }) { level ->
+                    val checked = level in effortLevelsDraft
+                    OutlinedButton(
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            effortLevelsDraft =
+                                if (checked) effortLevelsDraft - level else effortLevelsDraft + level
+                        },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("effort_level_${level.wire}"),
+                    ) {
+                        Text(
+                            (if (checked) "☑ " else "☐ ") + stringResource(reasoningEffortLabelRes(level)),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            fontSize = 14.sp,
+                        )
+                    }
+                }
+                item {
+                    Button(
+                        enabled = target != null && !busy,
+                        onClick = {
+                            val profile = target ?: return@Button
+                            val efforts = effortLevelsDraft.toList().canonicalEfforts()
+                            val updated = efforts.supportedOrUnsupported()
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            scope.launch {
+                                busy = true
+                                try {
+                                    stopPairing()
+                                    app.settings.setReasoningOverride(
+                                        profile.id,
+                                        profile.baseUrl,
+                                        profile.selectedModelId,
+                                        efforts.takeIf { it.isNotEmpty() },
+                                    )
+                                    if (efforts.isNotEmpty()) {
+                                        ReasoningEffortSupportCache.put(profile, updated)
+                                    }
+                                    effortSupport = if (efforts.isNotEmpty()) updated else null
+                                    if (profile.reasoningEffort != null && profile.reasoningEffort !in efforts) {
+                                        app.settings.setReasoningEffort(profile.id, null)
+                                    }
+                                    editingEffortLevels = false
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    message = resources.getString(R.string.provider_reasoning_save_failed)
+                                    editingEffortLevels = false
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("effort_levels_save"),
+                    ) {
+                        Text(
+                            stringResource(R.string.provider_save),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            WatchScrollIndicator(state = effortLevelsListState, isRound = metrics.isRound)
+        }
+        return
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         LazyColumn(
             // imePadding: targetSdk 37 means edge-to-edge on Android 15+, where adjustResize no longer
@@ -1093,7 +1269,18 @@ fun ProviderScreen(
                             busy = true
                             pickerError = ""
                             try {
-                                app.settings.save(active.copy(selectedModelId = chosenId), null)
+                                app.settings.save(
+                                    active.copy(
+                                        selectedModelId = chosenId,
+                                        reasoningEffort =
+                                            if (chosenId == active.selectedModelId) {
+                                                active.reasoningEffort
+                                            } else {
+                                                null
+                                            },
+                                    ),
+                                    null,
+                                )
                                 runCatching { app.settings.recordRecentModel(active.id, chosenId) }
                                 if (formOpJob === job) {
                                     message = resources.getString(R.string.provider_saved_ok)
@@ -1465,6 +1652,119 @@ fun ProviderScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            }
+                            val support = effortSupport
+                            val supportedEfforts =
+                                (support as? ReasoningEffortSupport.Supported)?.efforts.orEmpty()
+                            if (effortLoading) {
+                                Text(
+                                    stringResource(R.string.provider_reasoning_checking),
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else if (supportedEfforts.isNotEmpty()) {
+                                val activeEffort =
+                                    effectiveReasoningEffort(selectedProfile.reasoningEffort, supportedEfforts)
+                                val effortLabel =
+                                    reasoningEffortStatusLabel(
+                                        activeEffort,
+                                        (support as? ReasoningEffortSupport.Supported)?.defaultEffort,
+                                    )
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val next = cycleReasoningEffort(activeEffort, supportedEfforts)
+                                        scope.launch {
+                                            try {
+                                                app.settings.setReasoningEffort(selectedProfile.id, next)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                message = resources.getString(R.string.provider_reasoning_save_failed)
+                                            }
+                                        }
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .testTag("provider_reasoning_effort"),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.provider_reasoning_effort, effortLabel),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        effortLevelsDraft = supportedEfforts.toSet()
+                                        editingEffortLevels = true
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .testTag("provider_reasoning_edit"),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.provider_reasoning_edit_levels),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else if (support !is ReasoningEffortSupport.Unsupported) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val runCheck = { checkReasoningSupport(selectedProfile) }
+                                        if (needsLocalNetworkPermission(
+                                                selectedProfile.baseUrl,
+                                                selectedProfile.allowLanHttp,
+                                            )
+                                        ) {
+                                            withLocalNetworkPermission { runCheck() }
+                                        } else {
+                                            runCheck()
+                                        }
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .testTag("provider_reasoning_check"),
+                                ) {
+                                    Text(
+                                        stringResource(R.string.provider_reasoning_check),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (support is ReasoningEffortSupport.Unavailable) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            effortLevelsDraft = emptySet()
+                                            editingEffortLevels = true
+                                        },
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .testTag("provider_reasoning_set"),
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.provider_reasoning_set_levels),
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -935,7 +935,11 @@ class ChatViewModel private constructor(
                         val context = rows.map { ChatMessage(ChatRole.valueOf(it.role), it.rawContent) }
                         provider
                             .streamChat(
-                                ChatRequest(context, openAiContinuation = continuation),
+                                ChatRequest(
+                                    messages = context,
+                                    openAiContinuation = continuation,
+                                    reasoningEffort = profile.reasoningEffort,
+                                ),
                                 profile,
                                 secret,
                             ).collect { event ->

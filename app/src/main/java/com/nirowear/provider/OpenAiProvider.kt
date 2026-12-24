@@ -72,6 +72,15 @@ class OpenAiProvider(
             ModelDiscoveryResult.Unavailable(ProviderError.PROTOCOL)
         }
 
+    override suspend fun reasoningEfforts(
+        profile: ProviderProfile,
+        secret: SecretValue,
+    ): ReasoningEffortSupport =
+        ReasoningEffortCatalog
+            .openAi(profile.selectedModelId)
+            ?.let { ReasoningEffortSupport.Supported(it.canonicalEfforts()) }
+            ?: ReasoningEffortSupport.Unsupported
+
     override fun streamChat(
         request: ChatRequest,
         profile: ProviderProfile,
@@ -84,6 +93,14 @@ class OpenAiProvider(
                 put("model", profile.selectedModelId)
                 put("stream", true)
                 put("store", false)
+                request.reasoningEffort?.let { effort ->
+                    put(
+                        "reasoning",
+                        buildJsonObject {
+                            put("effort", effort.wire)
+                        },
+                    )
+                }
                 if (request.systemInstruction.isNotBlank()) put("instructions", request.systemInstruction)
                 put(
                     "input",

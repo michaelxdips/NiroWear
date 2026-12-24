@@ -32,6 +32,7 @@ class OpenAiCompatibleProvider(
     private val allowLocalHttp: Boolean = false,
 ) : LlmProvider {
     private val http = ProviderHttp(client)
+    private val modelsDev = ModelsDevCatalog(http)
 
     override suspend fun validate(
         profile: ProviderProfile,
@@ -56,23 +57,7 @@ class OpenAiCompatibleProvider(
                     maxBytes = 8L * 1024L * 1024L,
                     decodeError = { _, errBody -> openAiHttpError(errBody) },
                 )
-            val parsed = Json.parseToJsonElement(body)
-            val entries =
-                when (parsed) {
-                    is JsonArray -> {
-                        parsed
-                    }
-
-                    is JsonObject -> {
-                        parsed["data"]?.jsonArray
-                            ?: parsed["models"]?.jsonArray
-                            ?: throw IllegalStateException("Missing model array")
-                    }
-
-                    else -> {
-                        throw IllegalStateException("Unexpected model payload")
-                    }
-                }
+            val entries = compatibleModelEntries(Json.parseToJsonElement(body))
             val ids =
                 entries
                     .mapNotNull { (it as? JsonObject)?.get("id").stringOrNull() }
@@ -94,6 +79,154 @@ class OpenAiCompatibleProvider(
             ModelDiscoveryResult.Unavailable(ProviderError.PROTOCOL)
         }
 
+    override suspend fun reasoningEfforts(
+        profile: ProviderProfile,
+        secret: SecretValue,
+    ): ReasoningEffortSupport {
+        val normalizedBase =
+            try {
+                Endpoints.normalize(profile.baseUrl, allowLocalHttp, profile.allowLanHttp)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+            }
+        when (val catalog = modelsDev.lookup(normalizedBase, profile.selectedModelId)) {
+            is ModelsDevLookup.Found -> {
+                return ReasoningEffortSupport.Supported(catalog.efforts, catalog.defaultEffort)
+            }
+
+            ModelsDevLookup.NoEffort -> {
+                return ReasoningEffortSupport.Unsupported
+            }
+
+            ModelsDevLookup.NotFound -> {
+                Unit
+            }
+        }
+        when (val metadata = fetchProviderReasoningCapability(profile, normalizedBase, secret)) {
+            is CompatibleCapability.Supported -> {
+                return ReasoningEffortSupport.Supported(metadata.efforts, metadata.defaultEffort)
+            }
+
+            CompatibleCapability.Unsupported -> {
+                return ReasoningEffortSupport.Unsupported
+            }
+
+            CompatibleCapability.Unknown -> {
+                Unit
+            }
+
+            is CompatibleCapability.Failed -> {
+                if (metadata.error != ProviderError.MODEL_UNAVAILABLE &&
+                    metadata.error != ProviderError.PROTOCOL
+                ) {
+                    return ReasoningEffortSupport.Unavailable(metadata.error)
+                }
+            }
+        }
+        return probeProviderReasoningEfforts(profile, normalizedBase, secret)
+    }
+
+    private suspend fun fetchProviderReasoningCapability(
+        profile: ProviderProfile,
+        normalizedBase: String,
+        secret: SecretValue,
+    ): CompatibleCapability =
+        try {
+            val request =
+                Request
+                    .Builder()
+                    .url(Endpoints.compatible(normalizedBase, "models", allowLocalHttp, profile.allowLanHttp))
+                    .header("Authorization", "Bearer ${secret.forRequest()}")
+                    .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, profile.allowLanHttp))
+                    .build()
+            val body =
+                http.fetch(
+                    request,
+                    maxBytes = 8L * 1024L * 1024L,
+                    decodeError = { _, errBody -> openAiHttpError(errBody) },
+                )
+            val entry =
+                compatibleModelEntries(Json.parseToJsonElement(body))
+                    .mapNotNull { it as? JsonObject }
+                    .firstOrNull { it["id"].stringOrNull() == profile.selectedModelId }
+                    ?: return CompatibleCapability.Unknown
+            parseCompatibleReasoningCapability(entry)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SafeProviderException) {
+            CompatibleCapability.Failed(error.error)
+        } catch (_: Exception) {
+            CompatibleCapability.Failed(ProviderError.PROTOCOL)
+        }
+
+    private suspend fun probeProviderReasoningEfforts(
+        profile: ProviderProfile,
+        normalizedBase: String,
+        secret: SecretValue,
+    ): ReasoningEffortSupport {
+        val payload =
+            buildJsonObject {
+                put("model", profile.selectedModelId)
+                put("stream", false)
+                put("max_tokens", 1)
+                put("reasoning_effort", "__nirowear_probe__")
+                put(
+                    "messages",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("role", "user")
+                                put("content", "ping")
+                            },
+                        )
+                    },
+                )
+            }
+        val request =
+            Request
+                .Builder()
+                .url(Endpoints.compatible(normalizedBase, "chat/completions", allowLocalHttp, profile.allowLanHttp))
+                .header("Authorization", "Bearer ${secret.forRequest()}")
+                .header("Accept", "application/json")
+                .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, profile.allowLanHttp))
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+        return try {
+            val result = http.probe(request, timeoutMs = 15_000L)
+            when {
+                result.code == 400 || result.code == 422 -> {
+                    val levels = parseSupportedEffortsFromError(result.body)
+                    if (levels.isNotEmpty()) {
+                        levels.supportedOrUnsupported()
+                    } else if (
+                        result.body.contains("does not support reasoning", ignoreCase = true) ||
+                        result.body.contains("unsupported_parameter", ignoreCase = true)
+                    ) {
+                        ReasoningEffortSupport.Unsupported
+                    } else {
+                        ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+                    }
+                }
+
+                result.code in 200..299 -> {
+                    ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+                }
+
+                else -> {
+                    ReasoningEffortSupport.Unavailable(openAiHttpError(result.body) ?: httpError(result.code))
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SafeProviderException) {
+            ReasoningEffortSupport.Unavailable(error.error)
+        } catch (_: Exception) {
+            ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+        }
+    }
+
     override fun streamChat(
         request: ChatRequest,
         profile: ProviderProfile,
@@ -104,6 +237,7 @@ class OpenAiCompatibleProvider(
             buildJsonObject {
                 put("model", profile.selectedModelId)
                 put("stream", true)
+                request.reasoningEffort?.let { effort -> put("reasoning_effort", effort.wire) }
                 put(
                     "messages",
                     buildJsonArray {
@@ -148,6 +282,178 @@ class OpenAiCompatibleProvider(
             )
         }
     }
+}
+
+private fun compatibleModelEntries(parsed: JsonElement): JsonArray =
+    when (parsed) {
+        is JsonArray -> {
+            parsed
+        }
+
+        is JsonObject -> {
+            parsed["data"]?.jsonArray
+                ?: parsed["models"]?.jsonArray
+                ?: throw IllegalStateException("Missing model array")
+        }
+
+        else -> {
+            throw IllegalStateException("Unexpected model payload")
+        }
+    }
+
+internal sealed interface CompatibleCapability {
+    data class Supported(
+        val efforts: List<ReasoningEffort>,
+        val defaultEffort: ReasoningEffort? = null,
+    ) : CompatibleCapability
+
+    data object Unsupported : CompatibleCapability
+
+    data object Unknown : CompatibleCapability
+
+    data class Failed(
+        val error: ProviderError,
+    ) : CompatibleCapability
+}
+
+private fun parseEffortsCapability(
+    element: JsonElement?,
+    defaultElement: JsonElement? = null,
+): CompatibleCapability {
+    val array = element as? JsonArray ?: return CompatibleCapability.Unsupported
+    val efforts =
+        array
+            .mapNotNull { ReasoningEffort.fromWire(it.stringOrNull()) }
+            .toList()
+            .canonicalEfforts()
+    if (efforts.isEmpty()) return CompatibleCapability.Unsupported
+    val defaultEffort = ReasoningEffort.fromWire(defaultElement?.stringOrNull())?.takeIf { it in efforts }
+    return CompatibleCapability.Supported(efforts, defaultEffort)
+}
+
+/**
+ * Reads explicit effort metadata from a compatible `/models` entry. Precedence follows how specific
+ * the declaration is: DeepSeek-style `effort.supported_levels`, then `reasoning.supported_efforts`,
+ * `reasoning_options`, and flat `reasoning_efforts` arrays. `null` never means "every level"; with no
+ * explicit list the result is [CompatibleCapability.Unknown] so the caller can probe or stay hidden.
+ */
+internal fun parseCompatibleReasoningCapability(entry: JsonObject): CompatibleCapability {
+    val effort = entry["effort"] as? JsonObject
+    if (effort != null && effort.containsKey("supported_levels")) {
+        return parseEffortsCapability(effort["supported_levels"], effort["default_level"])
+    }
+    val reasoning = entry["reasoning"] as? JsonObject
+    if (reasoning != null && reasoning.containsKey("supported_efforts")) {
+        return parseEffortsCapability(reasoning["supported_efforts"], reasoning["default_effort"])
+    }
+    val options = entry["reasoning_options"] as? JsonArray
+    if (options != null) {
+        val effortOption =
+            options.mapNotNull { it as? JsonObject }.firstOrNull { it["type"].stringOrNull() == "effort" }
+                ?: return CompatibleCapability.Unsupported
+        return parseEffortsCapability(
+            effortOption["values"],
+            effortOption["default"] ?: effortOption["default_value"],
+        )
+    }
+    for (key in listOf("supported_reasoning_efforts", "reasoning_efforts")) {
+        if (entry.containsKey(key)) return parseEffortsCapability(entry[key])
+    }
+    return CompatibleCapability.Unknown
+}
+
+internal fun parseCompatibleReasoningSupport(entry: JsonObject): ReasoningEffortSupport =
+    when (val capability = parseCompatibleReasoningCapability(entry)) {
+        is CompatibleCapability.Supported -> {
+            ReasoningEffortSupport.Supported(capability.efforts, capability.defaultEffort)
+        }
+
+        else -> {
+            ReasoningEffortSupport.Unsupported
+        }
+    }
+
+private fun findEffortArray(element: JsonElement?): List<ReasoningEffort>? {
+    when (element) {
+        is JsonObject -> {
+            for ((key, value) in element) {
+                val lower = key.lowercase()
+                if (value is JsonArray &&
+                    (
+                        lower.contains("supported") ||
+                            lower.contains("allowed") ||
+                            lower.contains("valid") ||
+                            lower == "enum" ||
+                            lower.contains("values") ||
+                            lower.contains("efforts") ||
+                            lower.contains("levels")
+                    )
+                ) {
+                    val parsed =
+                        value
+                            .mapNotNull { ReasoningEffort.fromWire(it.stringOrNull()) }
+                            .toList()
+                            .canonicalEfforts()
+                    if (parsed.isNotEmpty()) return parsed
+                }
+                findEffortArray(value)?.let { return it }
+            }
+        }
+
+        is JsonArray -> {
+            for (item in element) {
+                findEffortArray(item)?.let { return it }
+            }
+        }
+
+        else -> {
+            Unit
+        }
+    }
+    return null
+}
+
+private fun collectStrings(
+    element: JsonElement?,
+    out: MutableList<String>,
+) {
+    when (element) {
+        is JsonObject -> element.values.forEach { collectStrings(it, out) }
+        is JsonArray -> element.forEach { collectStrings(it, out) }
+        is JsonPrimitive -> element.takeIf { it.isString }?.content?.let { out += it }
+        else -> Unit
+    }
+}
+
+internal fun parseSupportedEffortsFromError(body: String): List<ReasoningEffort> {
+    if (!body.contains("reasoning", ignoreCase = true) && !body.contains("effort", ignoreCase = true)) {
+        return emptyList()
+    }
+    val json = runCatching { Json.parseToJsonElement(body) }.getOrNull()
+    findEffortArray(json)?.let { return it }
+    val strings = mutableListOf<String>()
+    collectStrings(json, strings)
+    strings += body
+    val phrases =
+        listOf(
+            Regex(
+                """(?i)(?:supported|allowed|valid|available)\s+(?:values?|efforts?|levels?|choices?)?\s*(?:are|is|:|=|includes?)?\s*[:=]?\s*([^\n\r}]{1,300})""",
+            ),
+            Regex("""(?i)must be one of\s*[:=]?\s*([^\n\r}]{1,300})"""),
+        )
+    for (text in strings) {
+        for (phrase in phrases) {
+            val captured = phrase.find(text)?.groupValues?.get(1) ?: continue
+            val levels =
+                Regex("""(?i)(?<![a-z0-9_])(none|minimal|low|medium|high|xhigh|max)(?![a-z0-9_])""")
+                    .findAll(captured)
+                    .mapNotNull { ReasoningEffort.fromWire(it.groupValues[1]) }
+                    .toList()
+                    .canonicalEfforts()
+            if (levels.isNotEmpty()) return levels
+        }
+    }
+    return emptyList()
 }
 
 class SafeProviderException(

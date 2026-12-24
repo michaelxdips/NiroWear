@@ -481,6 +481,22 @@
     <string name="provider_error_partial">%1$s Partial answer kept.</string>
     <!-- Unclassified Validate/Save failure: no ProviderError reached the screen. -->
     <string name="provider_error_check_fields">Check URL, model and API key.</string>
+    <string name="provider_reasoning_effort">Reasoning effort: %1$s</string>
+    <string name="provider_reasoning_check">Check reasoning options</string>
+    <string name="provider_reasoning_edit_levels">Edit effort levels</string>
+    <string name="provider_reasoning_set_levels">Set effort levels</string>
+    <string name="provider_reasoning_title">Reasoning effort levels</string>
+    <string name="provider_effort_default_with">Default (%1$s)</string>
+    <string name="provider_reasoning_checking">Checking reasoning options&#8230;</string>
+    <string name="provider_reasoning_save_failed">Could not save reasoning effort. Try again.</string>
+    <string name="provider_effort_default">Default</string>
+    <string name="provider_effort_none">None</string>
+    <string name="provider_effort_minimal">Minimal</string>
+    <string name="provider_effort_low">Low</string>
+    <string name="provider_effort_medium">Medium</string>
+    <string name="provider_effort_high">High</string>
+    <string name="provider_effort_xhigh">Extra high</string>
+    <string name="provider_effort_max">Max</string>
 
     <!--
       Failures that are not a provider cause (FailureToken). Same rule: the stored value is a token and

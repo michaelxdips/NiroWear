@@ -36,6 +36,47 @@ Each adapter proves success from its own terminal event:
 
 **EOF is not success.** A stream that merely stops is an interruption and must be surfaced as such. `[DONE]` alone is not proof of a completed answer in the compatible subset.
 
+## Reasoning effort
+
+Reasoning depth is an optional per-profile preference (`reasoningEffort` in DataStore /
+`ProviderProfile`), sent as `ChatRequest.reasoningEffort` only when the user selected a level for the
+active model. Absence means "Default": the provider field is omitted so the model's own default applies.
+
+Options are discovered per model before the UI enables a control — never guessed from a model-name
+prefix. OpenAI-compatible discovery runs in layers, only on explicit user action:
+
+1. **models.dev** (community catalog, matched by exact normalized API base URL via `provider.toml`,
+   then exact model ID). Only the small raw `provider.toml` and model TOML files are fetched
+   (no credentials, short timeout, failures fall through silently). `effort` values are used;
+   `toggle` is a thinking on/off switch, not an effort level.
+2. **Provider `/models` metadata**: DeepSeek `effort.supported_levels` + `effort.default_level`,
+   `reasoning_options` effort values, explicit `reasoning.supported_efforts` arrays, or flat
+   `reasoning_efforts`. `null` never means "all levels"; missing lists are unknown, not expanded.
+3. **API probe**: a tiny non-streaming request with an invalid `reasoning_effort` sentinel; a 400/422
+   allow-list error is parsed into supported levels. A 2xx response is closed immediately and treated
+   as inconclusive; auth/network failures are never misread as unsupported.
+4. **Manual override**: `Edit effort levels` (or `Set effort levels` after an inconclusive check)
+   stores a per-profile+base+model list in DataStore, so an opaque or stale gateway can be corrected
+   once and stays fixed.
+
+Native adapters remain metadata-driven:
+- **OpenAI Responses**: `reasoning.effort`; `/v1/models` exposes no capability metadata, so exact
+  documented model IDs are mapped in `ReasoningEffortCatalog` from the OpenAI model pages. Unknown
+  or dated snapshot IDs show no effort control.
+- **Anthropic Messages**: `output_config.effort`; discovery reads
+  `GET /models/{id}` → `capabilities.effort.{low,medium,high,xhigh,max}.supported`.
+- **Gemini**: `generationConfig.thinkingConfig.thinkingLevel`; discovery reads
+  `GET /models/{id}` (`thinking` boolean, optional level arrays) and maps the documented supported
+  levels for that exact model ID.
+- **OpenAI-compatible**: `reasoning_effort`, as above.
+
+In Providers, non-OpenAI models expose an explicit **Check reasoning options** action rather than
+spending a radio wakeup on every screen open; OpenAI capabilities resolve statically without a
+request. Verified capabilities are cached for the process so the Reader Menu shows a quick cycling
+control once known; when the source supplies a default (`default_level`), Default displays it
+(`Default (High)`). Switching models clears a stored effort that belonged to the previous model;
+capability discovery failure hides the control instead of inventing options.
+
 ## Stop and retry
 
 `Stop` cancels the underlying OkHttp call, keeps whatever text already arrived, and persists it as stopped content. The next send waits for that settlement. Visible output is **never** replayed automatically — a retry is always an explicit user action that replaces the assistant continuation.

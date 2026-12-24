@@ -9,6 +9,7 @@ import com.nirowear.FailureToken
 import com.nirowear.provider.ProviderError
 import com.nirowear.provider.ProviderProfile
 import com.nirowear.provider.ProviderType
+import com.nirowear.provider.ReasoningEffort
 import com.nirowear.provider.SafeProviderException
 import com.nirowear.provider.SecretValue
 import com.nirowear.security.CredentialPromotionProbe
@@ -88,9 +89,16 @@ data class ProviderSettingsState(
     val mathMruIds: List<String> = emptyList(),
     val voiceLanguagePref: VoiceLanguagePref = VoiceLanguagePref.AUTO,
     val recentModelsByProfile: Map<String, List<String>> = emptyMap(),
+    val reasoningOverrides: Map<String, List<ReasoningEffort>> = emptyMap(),
 ) {
     val selected: ProviderProfile? get() = profiles.find { it.id == selectedId }
 }
+
+internal fun reasoningOverrideKey(
+    profileId: String,
+    baseUrl: String,
+    modelId: String,
+): String = "$profileId|$baseUrl|$modelId"
 
 class ProviderSettings(
     context: Context,
@@ -104,6 +112,7 @@ class ProviderSettings(
     private val mathMruKey = stringPreferencesKey("math_mru_ids")
     private val voiceLanguagePrefKey = stringPreferencesKey("voice_language_pref")
     private val recentModelsKey = stringPreferencesKey("recent_models_by_profile")
+    private val reasoningOverridesKey = stringPreferencesKey("reasoning_overrides_v1")
     private val mutex = Mutex()
     val state =
         store.data
@@ -128,6 +137,7 @@ class ProviderSettings(
                         mathMruIds = decodeMathMruIds(prefs[mathMruKey]),
                         voiceLanguagePref = VoiceLanguagePref.fromStored(prefs[voiceLanguagePrefKey]),
                         recentModelsByProfile = decodeRecentModelsByProfile(prefs[recentModelsKey]),
+                        reasoningOverrides = decodeReasoningOverrides(prefs[reasoningOverridesKey]),
                     )
                 } catch (
                     _: Exception,
@@ -274,6 +284,47 @@ class ProviderSettings(
             }
         }
 
+    /**
+     * Updates only the active model's reasoning preference. [effort] is null for "Default" (omit the
+     * provider field entirely). The capability check happens at discovery/UI time; this stores the
+     * user's explicit choice without touching the selection or credentials.
+     */
+    suspend fun setReasoningEffort(
+        id: String,
+        effort: ReasoningEffort?,
+    ) = mutex.withLock {
+        store.edit { prefs ->
+            val raw = prefs[profilesKey] ?: "[]"
+            val decoded = decode(raw)
+            require(decoded.any { it.id == id }) { "Provider not found" }
+            val updated =
+                decoded.map { profile ->
+                    if (profile.id == id) profile.copy(reasoningEffort = effort) else profile
+                }
+            prefs[profilesKey] = encodePreserving(updated, raw)
+        }
+    }
+
+    /** Stores (or clears, when null/empty) a user-curated effort list for one profile+base+model. */
+    suspend fun setReasoningOverride(
+        profileId: String,
+        baseUrl: String,
+        modelId: String,
+        efforts: List<ReasoningEffort>?,
+    ) = mutex.withLock {
+        store.edit { prefs ->
+            val key = reasoningOverrideKey(profileId, baseUrl, modelId)
+            val current = decodeReasoningOverrides(prefs[reasoningOverridesKey]).toMutableMap()
+            val cleaned =
+                efforts
+                    ?.distinct()
+                    ?.sortedBy { it.ordinal }
+                    ?.takeIf { it.isNotEmpty() }
+            if (cleaned == null) current.remove(key) else current[key] = cleaned
+            prefs[reasoningOverridesKey] = encodeReasoningOverrides(current)
+        }
+    }
+
     suspend fun setTextSize(size: ReaderTextSize) =
         mutex.withLock {
             store.edit { prefs ->
@@ -359,6 +410,11 @@ class ProviderSettings(
                         if (id in recent) {
                             prefs[recentModelsKey] = encodeRecentModelsByProfile(recent - id)
                         }
+                        val overrides = decodeReasoningOverrides(prefs[reasoningOverridesKey])
+                        if (overrides.keys.any { it.startsWith("$id|") }) {
+                            prefs[reasoningOverridesKey] =
+                                encodeReasoningOverrides(overrides.filterKeys { !it.startsWith("$id|") })
+                        }
                     }
                 // Same rule as save() and recover(): cleanup deletes any ciphertext whose ref is absent, so
                 // the set must include entries this build cannot parse. Using the decoded refs here
@@ -377,6 +433,7 @@ class ProviderSettings(
             put("model", p.selectedModelId)
             put("credentialRef", p.credentialRef)
             if (p.allowLanHttp) put("allowLanHttp", true)
+            p.reasoningEffort?.let { put("effort", it.wire) }
         }
 
     /**
@@ -444,6 +501,11 @@ class ProviderSettings(
         val allowLanHttp =
             type == ProviderType.OPENAI_COMPATIBLE &&
                 ((p["allowLanHttp"] as? JsonPrimitive)?.booleanOrNull ?: false)
+        val reasoningEffort =
+            (p["effort"] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.let(ReasoningEffort::fromWire)
         return ProviderProfile(
             field("id"),
             type,
@@ -452,6 +514,7 @@ class ProviderSettings(
             field("model"),
             ref,
             allowLanHttp = allowLanHttp,
+            reasoningEffort = reasoningEffort,
         )
     }
 }
@@ -538,6 +601,40 @@ internal fun decodeMathMruIds(raw: String?): List<String> {
         .take(MAX_MATH_MRU_STORED)
         .toList()
 }
+
+internal fun decodeReasoningOverrides(raw: String?): Map<String, List<ReasoningEffort>> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    val obj = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyMap()
+    val out = linkedMapOf<String, List<ReasoningEffort>>()
+    for ((key, element) in obj) {
+        if (key.isBlank()) continue
+        val levels =
+            runCatching { element.jsonArray }
+                .getOrNull()
+                ?.mapNotNull { item ->
+                    ReasoningEffort.fromWire((item as? JsonPrimitive)?.takeIf { it.isString }?.content)
+                }?.toList()
+                ?.distinct()
+                ?.sortedBy { it.ordinal }
+                .orEmpty()
+        if (levels.isNotEmpty()) out[key] = levels
+    }
+    return out
+}
+
+internal fun encodeReasoningOverrides(map: Map<String, List<ReasoningEffort>>): String =
+    buildJsonObject {
+        for ((key, efforts) in map) {
+            if (key.isBlank()) continue
+            val clean =
+                efforts
+                    .distinct()
+                    .sortedBy { it.ordinal }
+                    .takeIf { it.isNotEmpty() }
+                    ?: continue
+            put(key, JsonArray(clean.map { JsonPrimitive(it.wire) }))
+        }
+    }.toString()
 
 internal fun decodeRecentModelsByProfile(raw: String?): Map<String, List<String>> {
     if (raw.isNullOrBlank()) return emptyMap()

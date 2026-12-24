@@ -161,6 +161,8 @@ import com.nirowear.chat.putBoundedAnchor
 import com.nirowear.chat.voiceLanguageTag
 import com.nirowear.data.ProviderSettingsState
 import com.nirowear.data.StoredMessage
+import com.nirowear.data.reasoningOverrideKey
+import com.nirowear.provider.ReasoningEffortSupport
 import com.nirowear.renderer.ContentBlock
 import com.nirowear.renderer.DocumentBlock
 import com.nirowear.renderer.InlineContent
@@ -170,6 +172,10 @@ import com.nirowear.renderer.ResponseParser
 import com.nirowear.renderer.renderUnitsFor
 import com.nirowear.renderer.unitRangeByBlock
 import com.nirowear.settings.ProviderScreen
+import com.nirowear.settings.ReasoningEffortSupportCache
+import com.nirowear.settings.cycleReasoningEffort
+import com.nirowear.settings.discoverReasoningEffortSupport
+import com.nirowear.settings.effectiveReasoningEffort
 import com.nirowear.ui.NiroWearColorScheme
 import com.nirowear.ui.WatchMetrics
 import com.nirowear.ui.WatchScrollIndicator
@@ -1899,6 +1905,48 @@ private fun ChatReaderContent(
                     }
                 }
             }
+        var menuEffortSupport by remember { mutableStateOf<ReasoningEffortSupport?>(null) }
+        var menuEffortLoading by remember { mutableStateOf(false) }
+        val activeProfile = providerState.selected
+        val activeReasoningOverride =
+            activeProfile?.let {
+                providerState.reasoningOverrides[
+                    reasoningOverrideKey(it.id, it.baseUrl, it.selectedModelId),
+                ]
+            }
+        LaunchedEffect(
+            sectionMenu,
+            renderLab,
+            activeProfile?.id,
+            activeProfile?.type,
+            activeProfile?.baseUrl,
+            activeProfile?.selectedModelId,
+            activeProfile?.allowLanHttp,
+            activeReasoningOverride,
+        ) {
+            menuEffortLoading = false
+            if (!sectionMenu || renderLab || activeProfile == null) {
+                menuEffortSupport = null
+                return@LaunchedEffect
+            }
+            menuEffortSupport =
+                if (!activeReasoningOverride.isNullOrEmpty()) {
+                    ReasoningEffortSupport.Supported(activeReasoningOverride)
+                } else {
+                    ReasoningEffortSupportCache.get(activeProfile)
+                }
+            if (menuEffortSupport == null && activeProfile.type == com.nirowear.provider.ProviderType.OPENAI) {
+                val app = screenContext.applicationContext as? NiroApplication
+                if (app != null) {
+                    menuEffortLoading = true
+                    try {
+                        menuEffortSupport = discoverReasoningEffortSupport(app, activeProfile)
+                    } finally {
+                        menuEffortLoading = false
+                    }
+                }
+            }
+        }
         var blocks by remember(
             renderLab,
             section,
@@ -2403,6 +2451,32 @@ private fun ChatReaderContent(
                     textSize = providerState.textSize,
                     voiceLanguagePref = providerState.voiceLanguagePref,
                     mathKeyboardEnabled = providerState.mathKeyboardEnabled,
+                    activeReasoningEffort = activeProfile?.reasoningEffort,
+                    reasoningSupport = menuEffortSupport,
+                    reasoningLoading = menuEffortLoading,
+                    onCycleReasoningEffort = {
+                        val target = providerState.selected
+                        val supported =
+                            (menuEffortSupport as? ReasoningEffortSupport.Supported)?.efforts.orEmpty()
+                        val app = screenContext.applicationContext as? NiroApplication
+                        if (target != null && supported.isNotEmpty() && app != null) {
+                            val current = effectiveReasoningEffort(target.reasoningEffort, supported)
+                            val next = cycleReasoningEffort(current, supported)
+                            val effortSaveFailed =
+                                errorResources.getString(R.string.provider_reasoning_save_failed)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            menuScope.launch {
+                                runCatching {
+                                    app.settings.setReasoningEffort(target.id, next)
+                                }.onSuccess {
+                                    if (notice == effortSaveFailed) onNoticeChange("")
+                                }.onFailure { error ->
+                                    if (error is CancellationException) throw error
+                                    onNoticeChange(effortSaveFailed)
+                                }
+                            }
+                        }
+                    },
                     onOpenProviders = { openPicker ->
                         if (openPicker) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
