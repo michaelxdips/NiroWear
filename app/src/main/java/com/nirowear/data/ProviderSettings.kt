@@ -9,6 +9,7 @@ import com.nirowear.FailureToken
 import com.nirowear.provider.ProviderError
 import com.nirowear.provider.ProviderProfile
 import com.nirowear.provider.ProviderType
+import com.nirowear.provider.ReasoningEffort
 import com.nirowear.provider.SafeProviderException
 import com.nirowear.provider.SecretValue
 import com.nirowear.security.CredentialPromotionProbe
@@ -274,6 +275,27 @@ class ProviderSettings(
             }
         }
 
+    /**
+     * Updates only the active model's reasoning preference. [effort] is null for "Default" (omit the
+     * provider field entirely). The capability check happens at discovery/UI time; this stores the
+     * user's explicit choice without touching the selection or credentials.
+     */
+    suspend fun setReasoningEffort(
+        id: String,
+        effort: ReasoningEffort?,
+    ) = mutex.withLock {
+        store.edit { prefs ->
+            val raw = prefs[profilesKey] ?: "[]"
+            val decoded = decode(raw)
+            require(decoded.any { it.id == id }) { "Provider not found" }
+            val updated =
+                decoded.map { profile ->
+                    if (profile.id == id) profile.copy(reasoningEffort = effort) else profile
+                }
+            prefs[profilesKey] = encodePreserving(updated, raw)
+        }
+    }
+
     suspend fun setTextSize(size: ReaderTextSize) =
         mutex.withLock {
             store.edit { prefs ->
@@ -377,6 +399,7 @@ class ProviderSettings(
             put("model", p.selectedModelId)
             put("credentialRef", p.credentialRef)
             if (p.allowLanHttp) put("allowLanHttp", true)
+            p.reasoningEffort?.let { put("effort", it.wire) }
         }
 
     /**
@@ -444,6 +467,11 @@ class ProviderSettings(
         val allowLanHttp =
             type == ProviderType.OPENAI_COMPATIBLE &&
                 ((p["allowLanHttp"] as? JsonPrimitive)?.booleanOrNull ?: false)
+        val reasoningEffort =
+            (p["effort"] as? JsonPrimitive)
+                ?.takeIf { it.isString }
+                ?.content
+                ?.let(ReasoningEffort::fromWire)
         return ProviderProfile(
             field("id"),
             type,
@@ -452,6 +480,7 @@ class ProviderSettings(
             field("model"),
             ref,
             allowLanHttp = allowLanHttp,
+            reasoningEffort = reasoningEffort,
         )
     }
 }

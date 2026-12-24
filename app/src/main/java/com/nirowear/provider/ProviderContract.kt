@@ -26,7 +26,53 @@ data class ProviderProfile(
     val selectedModelId: String,
     val credentialRef: String,
     val allowLanHttp: Boolean = false,
+    val reasoningEffort: ReasoningEffort? = null,
 )
+
+/**
+ * Provider-neutral reasoning depth. The wire spelling is shared by the OpenAI and compatible
+ * protocols; each adapter maps it to its native request field (Anthropic `output_config.effort`,
+ * Gemini `generationConfig.thinkingConfig.thinkingLevel`, ...).
+ *
+ * Order is low to high so UI cycling and metadata parsing are deterministic.
+ */
+enum class ReasoningEffort(
+    val wire: String,
+) {
+    NONE("none"),
+    MINIMAL("minimal"),
+    LOW("low"),
+    MEDIUM("medium"),
+    HIGH("high"),
+    XHIGH("xhigh"),
+    MAX("max"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): ReasoningEffort? {
+            val normalized = raw?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.wire == normalized }
+        }
+    }
+}
+
+/**
+ * What a model actually accepts for reasoning effort, as reported by provider metadata or the
+ * official model capabilities for endpoints that expose none (OpenAI). [Unsupported] is a definite
+ * "this model has no reasoning effort knob"; [Unavailable] means the capability could not be read
+ * right now and the UI must not invent options.
+ */
+sealed interface ReasoningEffortSupport {
+    data object Unsupported : ReasoningEffortSupport
+
+    data class Supported(
+        val efforts: List<ReasoningEffort>,
+    ) : ReasoningEffortSupport
+
+    data class Unavailable(
+        val error: ProviderError,
+    ) : ReasoningEffortSupport
+}
 
 data class ChatMessage(
     val role: ChatRole,
@@ -37,6 +83,7 @@ data class ChatRequest(
     val messages: List<ChatMessage>,
     val systemInstruction: String = SYSTEM_INSTRUCTION,
     val openAiContinuation: OpenAiContinuation? = null,
+    val reasoningEffort: ReasoningEffort? = null,
 )
 
 data class OpenAiPhase(
@@ -237,6 +284,15 @@ interface LlmProvider {
         profile: ProviderProfile,
         secret: SecretValue,
     ): ModelDiscoveryResult
+
+    /**
+     * Available reasoning effort levels for [ProviderProfile.selectedModelId]. Discovery must be
+     * model-specific and evidence-based: never guess from a model-name prefix.
+     */
+    suspend fun reasoningEfforts(
+        profile: ProviderProfile,
+        secret: SecretValue,
+    ): ReasoningEffortSupport
 
     fun streamChat(
         request: ChatRequest,

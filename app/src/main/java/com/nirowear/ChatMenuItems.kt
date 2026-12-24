@@ -23,6 +23,10 @@ import androidx.wear.compose.material3.Text
 import com.nirowear.chat.ReaderOutline
 import com.nirowear.data.ReaderTextSize
 import com.nirowear.data.VoiceLanguagePref
+import com.nirowear.provider.ReasoningEffort
+import com.nirowear.provider.ReasoningEffortSupport
+import com.nirowear.settings.effectiveReasoningEffort
+import com.nirowear.settings.reasoningEffortLabelRes
 
 /**
  * Lazy list items for the Reader "Jump to..." outline overlay (Top, Turns, H1-H3 headings).
@@ -127,6 +131,10 @@ internal fun LazyListScope.sectionMenuItems(
     textSize: ReaderTextSize,
     voiceLanguagePref: VoiceLanguagePref,
     mathKeyboardEnabled: Boolean,
+    activeReasoningEffort: ReasoningEffort?,
+    reasoningSupport: ReasoningEffortSupport?,
+    reasoningLoading: Boolean,
+    onCycleReasoningEffort: () -> Unit,
     onOpenProviders: (openModelPicker: Boolean) -> Unit,
     onOpenHistory: () -> Unit,
     onNewChat: () -> Unit,
@@ -173,6 +181,40 @@ internal fun LazyListScope.sectionMenuItems(
             ) {
                 Text(
                     stringResource(R.string.chat_menu_switch_model),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+    val supportedEfforts =
+        (reasoningSupport as? ReasoningEffortSupport.Supported)?.efforts.orEmpty()
+    if (!generating && reasoningLoading) {
+        item {
+            Text(
+                stringResource(R.string.provider_reasoning_checking),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("menu_reasoning_checking"),
+            )
+        }
+    } else if (!generating && supportedEfforts.isNotEmpty()) {
+        item {
+            val effort = effectiveReasoningEffort(activeReasoningEffort, supportedEfforts)
+            val effortLabel = stringResource(reasoningEffortLabelRes(effort))
+            OutlinedButton(
+                onClick = onCycleReasoningEffort,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("menu_reasoning_effort"),
+            ) {
+                Text(
+                    stringResource(R.string.provider_reasoning_effort, effortLabel),
+                    fontSize = 13.sp,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
                 )

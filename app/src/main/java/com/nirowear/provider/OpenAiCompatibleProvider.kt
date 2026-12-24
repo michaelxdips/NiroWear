@@ -56,23 +56,7 @@ class OpenAiCompatibleProvider(
                     maxBytes = 8L * 1024L * 1024L,
                     decodeError = { _, errBody -> openAiHttpError(errBody) },
                 )
-            val parsed = Json.parseToJsonElement(body)
-            val entries =
-                when (parsed) {
-                    is JsonArray -> {
-                        parsed
-                    }
-
-                    is JsonObject -> {
-                        parsed["data"]?.jsonArray
-                            ?: parsed["models"]?.jsonArray
-                            ?: throw IllegalStateException("Missing model array")
-                    }
-
-                    else -> {
-                        throw IllegalStateException("Unexpected model payload")
-                    }
-                }
+            val entries = compatibleModelEntries(Json.parseToJsonElement(body))
             val ids =
                 entries
                     .mapNotNull { (it as? JsonObject)?.get("id").stringOrNull() }
@@ -94,6 +78,38 @@ class OpenAiCompatibleProvider(
             ModelDiscoveryResult.Unavailable(ProviderError.PROTOCOL)
         }
 
+    override suspend fun reasoningEfforts(
+        profile: ProviderProfile,
+        secret: SecretValue,
+    ): ReasoningEffortSupport =
+        try {
+            val request =
+                Request
+                    .Builder()
+                    .url(Endpoints.compatible(profile.baseUrl, "models", allowLocalHttp, profile.allowLanHttp))
+                    .header("Authorization", "Bearer ${secret.forRequest()}")
+                    .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, profile.allowLanHttp))
+                    .build()
+            val body =
+                http.fetch(
+                    request,
+                    maxBytes = 8L * 1024L * 1024L,
+                    decodeError = { _, errBody -> openAiHttpError(errBody) },
+                )
+            val entry =
+                compatibleModelEntries(Json.parseToJsonElement(body))
+                    .mapNotNull { it as? JsonObject }
+                    .firstOrNull { it["id"].stringOrNull() == profile.selectedModelId }
+                    ?: return ReasoningEffortSupport.Unsupported
+            parseCompatibleReasoningSupport(entry)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SafeProviderException) {
+            ReasoningEffortSupport.Unavailable(error.error)
+        } catch (_: Exception) {
+            ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+        }
+
     override fun streamChat(
         request: ChatRequest,
         profile: ProviderProfile,
@@ -104,6 +120,7 @@ class OpenAiCompatibleProvider(
             buildJsonObject {
                 put("model", profile.selectedModelId)
                 put("stream", true)
+                request.reasoningEffort?.let { effort -> put("reasoning_effort", effort.wire) }
                 put(
                     "messages",
                     buildJsonArray {
@@ -148,6 +165,58 @@ class OpenAiCompatibleProvider(
             )
         }
     }
+}
+
+private fun compatibleModelEntries(parsed: JsonElement): JsonArray =
+    when (parsed) {
+        is JsonArray -> {
+            parsed
+        }
+
+        is JsonObject -> {
+            parsed["data"]?.jsonArray
+                ?: parsed["models"]?.jsonArray
+                ?: throw IllegalStateException("Missing model array")
+        }
+
+        else -> {
+            throw IllegalStateException("Unexpected model payload")
+        }
+    }
+
+/**
+ * Reads optional effort metadata from a compatible `/models` entry.
+ *
+ * Supported shapes: OpenRouter `reasoning.supported_efforts` (null means the gateway accepts all
+ * effort values), Vercel AI Gateway `reasoning_options: [{type:"effort", values:[...]}]`, and a
+ * simple `supported_reasoning_efforts` list. Anything else is treated as unknown/unsupported:
+ * sending a level the gateway rejects would break chat, so absence of evidence is never consent.
+ */
+internal fun parseCompatibleReasoningSupport(entry: JsonObject): ReasoningEffortSupport {
+    fun parseValues(element: JsonElement?): ReasoningEffortSupport {
+        if (element == JsonNull) return ReasoningEffortSupport.Supported(ReasoningEffort.entries.toList())
+        val array = element as? JsonArray ?: return ReasoningEffortSupport.Unsupported
+        val efforts = array.mapNotNull { ReasoningEffort.fromWire(it.stringOrNull()) }
+        return efforts.supportedOrUnsupported()
+    }
+
+    val reasoning = entry["reasoning"] as? JsonObject
+    if (reasoning != null) {
+        if (reasoning.containsKey("supported_efforts")) {
+            return parseValues(reasoning["supported_efforts"])
+        }
+        return ReasoningEffortSupport.Unsupported
+    }
+    val options = entry["reasoning_options"] as? JsonArray
+    if (options != null) {
+        val effortOption =
+            options.mapNotNull { it as? JsonObject }.firstOrNull { it["type"].stringOrNull() == "effort" }
+        return parseValues(effortOption?.get("values"))
+    }
+    for (key in listOf("supported_reasoning_efforts", "reasoning_efforts")) {
+        if (entry.containsKey(key)) return parseValues(entry[key])
+    }
+    return ReasoningEffortSupport.Unsupported
 }
 
 class SafeProviderException(

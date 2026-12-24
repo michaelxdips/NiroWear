@@ -36,6 +36,33 @@ Each adapter proves success from its own terminal event:
 
 **EOF is not success.** A stream that merely stops is an interruption and must be surfaced as such. `[DONE]` alone is not proof of a completed answer in the compatible subset.
 
+## Reasoning effort
+
+Reasoning depth is an optional per-profile preference (`reasoningEffort` in DataStore /
+`ProviderProfile`), sent as `ChatRequest.reasoningEffort` only when the user selected a level for the
+active model. Absence means "Default": the provider field is omitted so the model's own default applies.
+
+Options are discovered per model before the UI enables a control — never guessed from a model-name
+prefix:
+
+- **OpenAI Responses**: `reasoning.effort`; `/v1/models` exposes no capability metadata, so exact
+  documented model IDs are mapped in `ReasoningEffortCatalog` from the OpenAI model pages. Unknown
+  or dated snapshot IDs show no effort control.
+- **Anthropic Messages**: `output_config.effort`; discovery reads
+  `GET /models/{id}` → `capabilities.effort.{low,medium,high,xhigh,max}.supported`.
+- **Gemini**: `generationConfig.thinkingConfig.thinkingLevel`; discovery reads
+  `GET /models/{id}` (`thinking` boolean, optional level arrays) and maps the documented supported
+  levels for that exact model ID.
+- **OpenAI-compatible**: `reasoning_effort`; discovery reads the selected model's `/models` entry
+  (`reasoning.supported_efforts`, `reasoning_options` effort values, or `supported_reasoning_efforts`).
+  No metadata → no control, because strict gateways reject unknown request fields.
+
+In Providers, non-OpenAI models expose an explicit **Check reasoning options** action rather than
+spending a radio wakeup on every screen open; OpenAI capabilities resolve statically without a
+request. Verified capabilities are cached for the process so the Reader Menu shows a quick cycling
+control once known. Switching models clears a stored effort that belonged to the previous model;
+capability discovery failure hides the control instead of inventing options.
+
 ## Stop and retry
 
 `Stop` cancels the underlying OkHttp call, keeps whatever text already arrived, and persists it as stopped content. The next send waits for that settlement. Visible output is **never** replayed automatically — a retry is always an explicit user action that replaces the assistant continuation.

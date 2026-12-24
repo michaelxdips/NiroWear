@@ -40,6 +40,14 @@ private const val ANTHROPIC_VERSION = "2026-10-21"
 private const val METADATA_TIMEOUT_MS = 15_000L
 private const val MAX_METADATA_CACHE_ENTRIES = 64
 private const val DEFAULT_MAX_TOKENS = 8_192
+private val ANTHROPIC_EFFORT_LEVELS =
+    setOf(
+        ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH,
+        ReasoningEffort.XHIGH,
+        ReasoningEffort.MAX,
+    )
 
 class AnthropicProvider(
     client: OkHttpClient = providerHttpClient(),
@@ -140,6 +148,33 @@ class AnthropicProvider(
             ModelDiscoveryResult.Unavailable(ProviderError.PROTOCOL)
         }
 
+    override suspend fun reasoningEfforts(
+        profile: ProviderProfile,
+        secret: SecretValue,
+    ): ReasoningEffortSupport =
+        try {
+            val normalizedBase = Endpoints.normalize(profile.baseUrl, allowLocalHttp)
+            val modelUrl =
+                Endpoints
+                    .compatible(normalizedBase, "models", allowLocalHttp)
+                    .newBuilder()
+                    .addPathSegment(profile.selectedModelId)
+                    .build()
+            val body =
+                http.fetch(
+                    authenticated(modelUrl, secret).build(),
+                    METADATA_TIMEOUT_MS,
+                    decodeError = { _, body -> anthropicHttpError(body) },
+                )
+            parseAnthropicReasoningSupport(body)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SafeProviderException) {
+            ReasoningEffortSupport.Unavailable(error.error)
+        } catch (_: Exception) {
+            ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+        }
+
     override fun streamChat(
         request: ChatRequest,
         profile: ProviderProfile,
@@ -213,6 +248,16 @@ class AnthropicProvider(
                         put("model", profile.selectedModelId)
                         put("max_tokens", maxTokens)
                         put("stream", true)
+                        request.reasoningEffort
+                            ?.takeIf { it in ANTHROPIC_EFFORT_LEVELS }
+                            ?.let { effort ->
+                                put(
+                                    "output_config",
+                                    buildJsonObject {
+                                        put("effort", effort.wire)
+                                    },
+                                )
+                            }
                         if (request.systemInstruction.isNotBlank()) put("system", request.systemInstruction)
                         put(
                             "messages",
@@ -448,6 +493,28 @@ internal class AnthropicStreamDecoder {
         } catch (_: Exception) {
             listOf(StreamEvent.Failure(ProviderError.PROTOCOL))
         }
+}
+
+internal fun parseAnthropicReasoningSupport(body: String): ReasoningEffortSupport {
+    val root =
+        runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
+            ?: return ReasoningEffortSupport.Unsupported
+    val capabilities = root["capabilities"] as? JsonObject ?: return ReasoningEffortSupport.Unsupported
+    val effort = capabilities["effort"] as? JsonObject ?: return ReasoningEffortSupport.Unsupported
+    if ((effort["supported"] as? JsonPrimitive)?.booleanOrNull == false) {
+        return ReasoningEffortSupport.Unsupported
+    }
+    val levels =
+        listOf(
+            ReasoningEffort.LOW,
+            ReasoningEffort.MEDIUM,
+            ReasoningEffort.HIGH,
+            ReasoningEffort.XHIGH,
+            ReasoningEffort.MAX,
+        ).filter { level ->
+            ((effort[level.wire] as? JsonObject)?.get("supported") as? JsonPrimitive)?.booleanOrNull == true
+        }
+    return levels.supportedOrUnsupported()
 }
 
 /** One mapping for the error type, whether it arrives in the stream or in a non-2xx body. */

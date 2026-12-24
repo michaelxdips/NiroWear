@@ -21,6 +21,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+private val GEMINI_THINKING_LEVELS =
+    setOf(
+        ReasoningEffort.MINIMAL,
+        ReasoningEffort.LOW,
+        ReasoningEffort.MEDIUM,
+        ReasoningEffort.HIGH,
+        ReasoningEffort.XHIGH,
+    )
+
 class GeminiProvider(
     client: OkHttpClient = providerHttpClient(),
     private val allowLocalHttp: Boolean = false,
@@ -93,6 +102,37 @@ class GeminiProvider(
             ModelDiscoveryResult.Unavailable(ProviderError.PROTOCOL)
         }
 
+    override suspend fun reasoningEfforts(
+        profile: ProviderProfile,
+        secret: SecretValue,
+    ): ReasoningEffortSupport {
+        val model = profile.selectedModelId.removePrefix("models/")
+        if (model.isBlank() || model.length > 256 || '/' in model) {
+            return ReasoningEffortSupport.Unsupported
+        }
+        return try {
+            val url =
+                Endpoints
+                    .compatible(profile.baseUrl, "models", allowLocalHttp)
+                    .newBuilder()
+                    .addPathSegment(model)
+                    .build()
+            val bodyText =
+                http.fetch(
+                    authenticated(url, secret).build(),
+                    maxBytes = 8L * 1024L * 1024L,
+                    decodeError = { errCode, errBody -> geminiHttpError(errCode, errBody) },
+                )
+            parseGeminiReasoningSupport(model, Json.parseToJsonElement(bodyText).jsonObject)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: SafeProviderException) {
+            ReasoningEffortSupport.Unavailable(error.error)
+        } catch (_: Exception) {
+            ReasoningEffortSupport.Unavailable(ProviderError.PROTOCOL)
+        }
+    }
+
     override fun streamChat(
         request: ChatRequest,
         profile: ProviderProfile,
@@ -119,6 +159,21 @@ class GeminiProvider(
                 // Chat text must not be retained upstream, so the opt-out is sent explicitly.
                 put("store", false)
                 if (request.systemInstruction.isNotBlank()) put("systemInstruction", content(request.systemInstruction))
+                request.reasoningEffort
+                    ?.takeIf { it in GEMINI_THINKING_LEVELS }
+                    ?.let { effort ->
+                        put(
+                            "generationConfig",
+                            buildJsonObject {
+                                put(
+                                    "thinkingConfig",
+                                    buildJsonObject {
+                                        put("thinkingLevel", effort.wire.uppercase())
+                                    },
+                                )
+                            },
+                        )
+                    }
                 put(
                     "contents",
                     buildJsonArray {
@@ -178,6 +233,27 @@ class GeminiProvider(
         .url(url)
         .header("x-goog-api-key", secret.forRequest())
         .tag(CleartextAllowance::class.java, CleartextAllowance(allowLocalHttp, allowLanHttp))
+}
+
+internal fun parseGeminiReasoningSupport(
+    model: String,
+    metadata: JsonObject,
+): ReasoningEffortSupport {
+    val thinking = metadata["thinking"]
+    if (thinking is JsonPrimitive && !thinking.isString && thinking.booleanOrNull == false) {
+        return ReasoningEffortSupport.Unsupported
+    }
+    for (key in listOf("thinkingLevels", "supportedThinkingLevels")) {
+        val levels = metadata[key] as? JsonArray ?: continue
+        val parsed =
+            levels
+                .mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
+                .mapNotNull(ReasoningEffort::fromWire)
+        return parsed.supportedOrUnsupported()
+    }
+    val documented = ReasoningEffortCatalog.gemini(model) ?: return ReasoningEffortSupport.Unsupported
+    if (thinking is JsonPrimitive && thinking.isString) return ReasoningEffortSupport.Unsupported
+    return ReasoningEffortSupport.Supported(documented.canonicalEfforts())
 }
 
 private fun geminiStatusError(
