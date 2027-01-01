@@ -132,7 +132,7 @@ dependencies {
     // Pairing QR: the platform has no QR encoder, and this artifact is also the DECODER the JVM
     // test uses to prove the rendered pixels scan — an encoder alone could only prove
     // self-consistency. Apache-2.0, pure JVM (no Android dependency), ~340 KB.
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // 1-tap "Open on phone" over Wear OS Bluetooth bridge; official Jetpack Wear library (Apache-2.0), no companion phone app required.
     implementation("androidx.wear:wear-remote-interactions:1.2.0")
     testImplementation("junit:junit:4.13.2")
